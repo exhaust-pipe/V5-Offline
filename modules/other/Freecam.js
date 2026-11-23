@@ -59,6 +59,7 @@ class Freecam extends ModuleBase {
         this.lastRenderAt = Date.now();
         this.possessedUUID = null;
         forceGrab();
+        Client.unpressKeys();
         Client.setCameraRotation(wrapTo180(player.getYRot()), player.getXRot());
         Client.setFreecam(true);
         mc.setCameraEntity(player);
