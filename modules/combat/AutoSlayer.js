@@ -9,6 +9,8 @@ import { Raytrace } from '../../utils/Raytrace';
 import { getArea, getTabListNames, resetAreaCache } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
 import { CombatBot } from './CombatBot';
+import { AtonedHorrorBoss } from './slayer/AtonedHorrorBoss';
+import { GenericSlayerBoss } from './slayer/GenericSlayerBoss';
 
 const STATES = {
     IDLE: 'Idle',
@@ -36,24 +38,31 @@ const STATES = {
 const SLAYERS = {
     Zombie: {
         boss: 'Revenant Horror',
+        maxTier: 5,
+        bossModules: { 5: AtonedHorrorBoss },
         area: 'Crypts',
         destination: [-146, 56, -100],
-        names: ['Crypt Ghoul', 'Golden Ghoul', 'Revenant Sycophant', 'Revenant Champion', 'Deformed Revenant'],
+        names: ['Crypt Ghoul', 'Golden Ghoul', 'Revenant Sycophant', 'Revenant Champion', 'Deformed Revenant', 'Atoned Champion', 'Atoned Revenant'],
+        checkVisibility: false,
         boundaryCheck: (x, y, z) => x >= -180 && x <= -30 && y >= 30 && y <= 67 && z >= -160 && z <= -55,
     },
     Wolf: {
         boss: 'Sven Packmaster',
+        maxTier: 4,
         area: 'Ruins',
         destination: [-225, 91, 63],
         names: ['Wolf', 'Old Wolf', 'Pack Enforcer', 'Sven Follower', 'Sven Alpha'],
+        checkVisibility: false,
         boundaryCheck: (x, y, z) => x >= -300 && x <= -150 && y >= 55 && y <= 155 && z >= 25 && z <= 150,
     },
 };
-const TIERS = ['I', 'II', 'III', 'IV'];
+const TIERS = ['I', 'II', 'III', 'IV', 'V'];
 const HUB_SELECTOR = [-5.5, 69, -22.5];
 const MAX_ATTEMPTS = 4;
+const MAX_NO_TARGET_ATTEMPTS = 3;
 const RESPONSE_TIMEOUT_MS = 15000;
 const NO_TARGET_TIMEOUT_MS = 10000;
+const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
 const RESPAWN_SETTLE_MS = 1000;
 const BOSS_TURN_JITTER_DEGREES = 30;
 const clean = (value) => ChatLib.removeFormatting(String(value ?? '')).trim();
@@ -69,7 +78,7 @@ class AutoSlayer extends ModuleBase {
             name: 'Auto Slayer',
             subcategory: 'Combat',
             description: 'Automatically completes Zombie and Wolf Slayer quests.',
-            tooltip: 'Completes tier I-IV Slayer quests using Combat Bot. Toggle with the Auto Slayer keybind.',
+            tooltip: 'Completes Zombie tier I-V and Wolf tier I-IV Slayer quests. Toggle with the Auto Slayer keybind.',
             autoDisableOnWorldUnload: false,
             isMacro: true,
         });
@@ -78,38 +87,44 @@ class AutoSlayer extends ModuleBase {
         this.type = 'Zombie';
         this.tier = 1;
         this.phone = 'Maddox Batphone';
-        this.maxPlayers = 1;
-        this.populationCheckInterval = 5;
+        this.maxPlayers = 5;
+        this.maxAreaPlayers = 1;
         this.weaponSlot = 1;
         this.clickDelay = { low: 200, high: 400 };
         this.actionDelay = { low: 1, high: 3 };
         this.phoneSwap = null;
         this.pendingBoss = null;
+        this.bossModule = null;
         this.menuClickDelay = false;
         this.lastMobTarget = null;
         this.lastKilledMobPosition = null;
         this.recoveringSlayer = false;
+        this.questPhase = null;
         this.state = STATES.IDLE;
         this.revision = 0;
         this.guiStability = new GuiStability();
         this.players = null;
+        this.areaPlayers = null;
         this.completed = 0;
+        this.noTargetAttempts = 0;
+        this.restartQuestPending = false;
+        this.forceHubWarp = false;
 
         this.addMultiToggle(
             'Slayer Type',
             Object.keys(SLAYERS),
             true,
             (selected) => (this.type = selected.find((option) => option.enabled)?.name || 'Zombie'),
-            'Zombie: Revenant Horror in the Crypts. Wolf: Sven Packmaster in the Ruins. Applies on the next start.',
+            'Zombie: Revenant Horror / Atoned Horror in the Crypts. Wolf: Sven Packmaster in the Ruins. Applies on the next start.',
             'Zombie'
         );
         this.addSlider(
             'Slayer Tier',
             1,
-            4,
+            5,
             1,
-            (value) => (this.tier = Math.max(1, Math.min(4, Math.round(finiteNumber(value, 1))))),
-            'Tier I-IV. Applies on the next start.'
+            (value) => (this.tier = Math.max(1, Math.min(5, Math.round(finiteNumber(value, 1))))),
+            'Zombie: tier I-V. Wolf: tier I-IV. Zombie V uses safe-ground combat against Atoned Horror. Applies on the next start.'
         );
         this.addMultiToggle(
             'Slayer Phone',
@@ -121,19 +136,19 @@ class AutoSlayer extends ModuleBase {
         );
         this.addSlider(
             'Slayer Hub Player Limit',
-            1,
-            80,
-            1,
-            (value) => (this.maxPlayers = Math.max(1, Math.min(80, Math.round(finiteNumber(value, 1))))),
-            'Maximum Hub population, including yourself. Uses the Hub Selector to find a small random Hub.'
+            0,
+            60,
+            5,
+            (value) => (this.maxPlayers = Math.max(0, Math.min(60, Math.round(finiteNumber(value, 5))))),
+            'Maximum Hub population, including yourself. Checked on entering a Hub and after each completed quest. Uses the Hub Selector to find a small random Hub. 0 disables this check.'
         );
         this.addSlider(
-            'Slayer Player Check Interval (min)',
+            'Slayer Area Player Limit',
             0,
-            20,
             5,
-            (value) => (this.populationCheckInterval = Math.max(0, Math.min(20, finiteNumber(value, 5)))),
-            'Recheck the Hub population during Slayer quests and switch Hubs if the player limit is exceeded. 0 disables periodic checks; each new Hub is still checked.'
+            1,
+            (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
+            'Maximum loaded players in the Slayer area, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
         this.addSlider(
             'Slayer Weapon Slot',
@@ -168,7 +183,9 @@ class AutoSlayer extends ModuleBase {
                     Quest: () => this.questName || 'None',
                     Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
                     'Hub Players': () => this.players ?? 'Unknown',
+                    'Area Players': () => this.areaPlayers ?? 'Unknown',
                     'Bosses Slain': () => this.completed,
+                    'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
                 },
             },
         ]);
@@ -186,6 +203,7 @@ class AutoSlayer extends ModuleBase {
             this.phoneSwap = null;
             resetAreaCache();
             this.players = null;
+            this.areaPlayers = null;
             this.populationStableAt = 0;
             this.transition(this.state === STATES.STARTING ? STATES.STARTING : STATES.HUB, 5000);
         });
@@ -194,8 +212,11 @@ class AutoSlayer extends ModuleBase {
     onEnable() {
         if (CombatBot.enabled && CombatBot.isParentManaged) return this.fail('Combat Bot is already managed by another macro.');
         if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Auto Slayer.');
-        this.ownsCombat = true;
         this.config = SLAYERS[this.type] || SLAYERS.Zombie;
+        if (this.tier > this.config.maxTier) return this.fail(`${this.type} Slayer only supports tiers I-${TIERS[this.config.maxTier - 1]}.`);
+        this.ownsCombat = true;
+        const BossModule = this.config.bossModules?.[this.tier] || GenericSlayerBoss;
+        this.bossModule = new BossModule(this.config);
         this.questName = `${this.config.boss} ${TIERS[this.tier - 1]}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
@@ -205,11 +226,15 @@ class AutoSlayer extends ModuleBase {
         this.warpAttempts = 0;
         this.hopAttempts = 0;
         this.completed = 0;
+        this.noTargetAttempts = 0;
+        this.restartQuestPending = false;
+        this.forceHubWarp = false;
         this.lastCompletedAt = 0;
         this.players = null;
+        this.areaPlayers = null;
         this.populationStableAt = 0;
-        this.lastPopulationCheckAt = 0;
         this.questVerified = false;
+        this.questPhase = null;
         this.restartSeen = false;
         this.recoveringSlayer = false;
         Mouse.ungrab();
@@ -222,6 +247,7 @@ class AutoSlayer extends ModuleBase {
         this.revision++;
         this.state = STATES.IDLE;
         this.questVerified = false;
+        this.questPhase = null;
         this.recoveringSlayer = false;
         if (!this.ownsCombat) return;
         try {
@@ -242,10 +268,17 @@ class AutoSlayer extends ModuleBase {
         this.toggle(false);
     }
 
+    locationDetails(goals = [this.config.destination]) {
+        const position = [Player.getX(), Player.getY(), Player.getZ()].map((value) => value.toFixed(1)).join(', ');
+        const destinations = goals.map((point) => `(${point.join(', ')})`).join(' / ');
+        return `Player XYZ: (${position}); destination XYZ: ${destinations}.`;
+    }
+
     recoverSlayer(reason) {
         if (this.recoveringSlayer && !this.pathPending) return;
         this.recoveringSlayer = true;
         this.questVerified = false;
+        this.questPhase = null;
         this.restartSeen = false;
         this.staleScoreboardPhase = null;
         this.menuAttempts = 0;
@@ -283,6 +316,7 @@ class AutoSlayer extends ModuleBase {
         this.lastMobTarget = null;
         this.lastKilledMobPosition = null;
         if (!this.ownsCombat) return;
+        this.bossModule?.stop();
         CombatBot.toggle(false, true);
         CombatBot.clearExternalTargets();
         Pathfinder.resetPath();
@@ -290,7 +324,6 @@ class AutoSlayer extends ModuleBase {
         Client.setKey('leftclick', false);
         Client.setKey('rightclick', false);
         Rotations.stop();
-        this.bossTarget = null;
     }
 
     tick() {
@@ -304,7 +337,6 @@ class AutoSlayer extends ModuleBase {
             return;
         }
         const guiReady = this.guiStability.update();
-        if (this.checkPopulation()) return;
         if (Date.now() < this.readyAt) return;
 
         if (this.recoveringSlayer && this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL) {
@@ -334,20 +366,23 @@ class AutoSlayer extends ModuleBase {
                 this.transition(STATES.WARP);
                 break;
             }
-            case STATES.WARP:
+            case STATES.WARP: {
                 if (Client.isInGui()) {
                     closeInventory();
                     this.defer(150, true);
                     break;
                 }
-                if (getArea() === 'Hub') {
+                if (!this.forceHubWarp && getArea() === 'Hub') {
                     this.transition(STATES.HUB);
                     break;
                 }
                 if (++this.warpAttempts > MAX_ATTEMPTS) return this.fail('Could not travel to the Hub.');
-                ChatLib.command('hub');
+                const command = this.forceHubWarp ? 'warp hub' : 'hub';
+                this.forceHubWarp = false;
+                ChatLib.command(command);
                 this.transition(STATES.HUB, 3000);
                 break;
+            }
             case STATES.HUB:
                 this.checkHub();
                 break;
@@ -362,10 +397,11 @@ class AutoSlayer extends ModuleBase {
                 if (Date.now() >= this.deadline) {
                     if (this.hopAttempts >= MAX_ATTEMPTS) return this.fail('Random Hub did not transfer you. Check small-Hub access.');
                     this.selectorClicks = 0;
-                    this.transition(STATES.SELECTOR);
+                    this.transition(STATES.SELECTOR, 0, true);
                 }
                 break;
             case STATES.CALL:
+                if (!this.restartQuestPending && this.areaPlayers === null && this.checkAreaPopulation()) break;
                 if (guiReady) this.callMaddox();
                 else if (Date.now() >= this.deadline) this.retryMenu();
                 break;
@@ -395,20 +431,21 @@ class AutoSlayer extends ModuleBase {
     }
 
     checkPopulation() {
-        if (
-            this.populationCheckInterval <= 0 ||
-            Date.now() - this.lastPopulationCheckAt < this.populationCheckInterval * 60000 ||
-            this.phoneSwap ||
-            [STATES.STARTING, STATES.WARP, STATES.HUB, STATES.SELECTOR, STATES.HOP].includes(this.state) ||
-            (this.state === STATES.TRAVEL && this.afterTravel === STATES.SELECTOR) ||
-            getArea() !== 'Hub'
-        )
-            return false;
-
-        this.lastPopulationCheckAt = Date.now();
+        if (getArea() !== 'Hub') return false;
         this.players = this.readPopulation();
-        if (this.players === null || this.players <= this.maxPlayers) return false;
-        this.switchHub();
+        if (this.maxPlayers > 0 && this.players !== null && this.players > this.maxPlayers) {
+            this.switchHub();
+            return true;
+        }
+        return this.checkAreaPopulation();
+    }
+
+    checkAreaPopulation() {
+        this.areaPlayers = World.getAllPlayers().filter(
+            (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
+        ).length;
+        if (this.maxAreaPlayers <= 0 || this.areaPlayers <= this.maxAreaPlayers) return false;
+        this.switchHub(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
         return true;
     }
 
@@ -417,33 +454,40 @@ class AutoSlayer extends ModuleBase {
             if (Date.now() >= this.deadline) this.transition(STATES.WARP);
             return;
         }
+        if (this.restartQuestPending) {
+            this.beginMenu(true);
+            return;
+        }
         const count = this.readPopulation();
-        if (count === null) {
-            if (Date.now() >= this.deadline) this.fail('Cannot read the Hub player count from Tab. Enable the Players widget.');
-            return;
+        if (this.maxPlayers > 0) {
+            if (count === null) {
+                if (Date.now() >= this.deadline) this.fail('Cannot read the Hub player count from Tab. Enable the Players widget.');
+                return;
+            }
+            if (this.players !== count || !this.populationStableAt) {
+                this.players = count;
+                this.populationStableAt = Date.now() + 1000;
+                return;
+            }
+            if (Date.now() < this.populationStableAt) return;
         }
-        if (this.players !== count || !this.populationStableAt) {
-            this.players = count;
-            this.populationStableAt = Date.now() + 1000;
-            return;
-        }
-        if (Date.now() < this.populationStableAt) return;
+        this.players = count;
         this.warpAttempts = 0;
-        this.lastPopulationCheckAt = Date.now();
-        if (count > this.maxPlayers) {
+        const population = count === null ? 'Hub population check disabled.' : `Hub has ${count} player(s).`;
+        if (this.maxPlayers > 0 && count > this.maxPlayers) {
             this.switchHub();
         } else if (!this.recoveringSlayer && this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ())) {
-            this.message(`&aHub has ${count} player(s). Already in ${this.config.area}; calling Maddox.`);
+            this.message(`&a${population} Already in ${this.config.area}; calling Maddox.`);
             this.beginMenu();
         } else {
-            this.message(`&aHub has ${count} player(s). Traveling to ${this.config.area}.`);
+            this.message(`&a${population} Traveling to ${this.config.area}.`);
             this.menuAttempts = 0;
-            this.pathTo([this.config.destination], STATES.CALL, this.config.area);
+            this.pathTo([this.config.destination], STATES.CALL, this.config.area, 0, this.noTargetAttempts === 2);
         }
     }
 
-    switchHub() {
-        this.message(`Hub has ${this.players} players (limit ${this.maxPlayers}). Finding another Hub.`);
+    switchHub(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
+        this.message(`${reason} Finding another Hub.`);
         this.questVerified = false;
         this.restartSeen = false;
         this.selectorClicks = 0;
@@ -454,19 +498,20 @@ class AutoSlayer extends ModuleBase {
         this.pathTo(CombatBot.buildPathGoals(position), STATES.SELECTOR, 'Hub Selector');
     }
 
-    pathTo(goals, nextState, destination, minimum = 0) {
+    pathTo(goals, nextState, destination, minimum = 0, fromPlayer = false) {
         this.stopCombat();
         this.pathGoals = goals;
         this.afterTravel = nextState;
         this.destination = destination;
         this.pathPending = false;
         this.pathAttempts = 0;
+        this.pathFromPlayer = fromPlayer;
         this.transition(STATES.TRAVEL, minimum);
     }
 
     travel() {
         if (this.pathPending) {
-            if (Date.now() >= this.deadline) this.fail(`Travel to ${this.destination} timed out.`);
+            if (Date.now() >= this.deadline) this.fail(`Travel to ${this.destination} timed out. ${this.locationDetails(this.pathGoals)}`);
             return;
         }
         this.pathPending = true;
@@ -478,11 +523,21 @@ class AutoSlayer extends ModuleBase {
             (success) => {
                 if (!this.enabled || this.state !== STATES.TRAVEL || this.revision !== revision) return;
                 this.pathPending = false;
-                if (success) this.transition(this.afterTravel);
-                else if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(`No path to ${this.destination}.`);
-                else this.defer(1000);
+                if (success) this.transition(this.afterTravel, 0, this.afterTravel === STATES.SELECTOR);
+                else {
+                    const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
+                    if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(reason);
+                    else {
+                        this.message(`&e${reason} Retrying.`);
+                        this.defer(1000);
+                    }
+                }
             },
-            { walkArrivalRadius: 2 }
+            {
+                walkArrivalRadius: this.afterTravel === STATES.CALL ? 5 : 2,
+                walkArrivalHeightTolerance: this.afterTravel === STATES.CALL ? 5 : null,
+                allowWarpStarts: !this.pathFromPlayer,
+            }
         );
     }
 
@@ -534,7 +589,7 @@ class AutoSlayer extends ModuleBase {
         Rotations.onComplete(() => {
             if (!this.enabled || this.state !== STATES.SELECTOR || revision !== this.revision) return;
             this.selectorAimed = true;
-            this.defer();
+            this.defer(0, true);
         });
     }
 
@@ -701,6 +756,7 @@ class AutoSlayer extends ModuleBase {
         const completed = name === 'Slayer' ? this.findMenuItem('Slayer Quest Complete!') : null;
         if (completed && this.state !== STATES.CLAIM) {
             this.questVerified = false;
+            this.questPhase = null;
             this.click(completed, STATES.CLAIM);
             return;
         }
@@ -783,9 +839,13 @@ class AutoSlayer extends ModuleBase {
             const lore = this.lore(ongoing);
             const boss = lore.match(/^Boss:\s*(.+?)\s*$/m)?.[1];
             if (!boss) return false;
-            if (cleanLabel(boss) === this.questName) {
+            if (cleanLabel(boss) === this.questName && !this.restartQuestPending) {
+                const detectedPhase = this.scoreboardPhase();
+                if (detectedPhase === STATES.RESTART) return false;
+                const phase = detectedPhase || this.questPhase;
+                if (!phase) return false;
                 this.questVerified = true;
-                this.startCombat(STATES.MOBS);
+                this.startCombat(phase);
             } else {
                 this.questVerified = false;
                 this.click(ongoing, STATES.CANCEL);
@@ -794,26 +854,41 @@ class AutoSlayer extends ModuleBase {
         }
         const category = this.findMenuItem(this.config.boss);
         if (!category) return false;
+        this.questPhase = null;
+        if (this.restartQuestPending) {
+            this.stopCombat();
+            this.restartQuestPending = false;
+            this.recoveringSlayer = false;
+            this.forceHubWarp = false;
+            this.warpAttempts = 0;
+            this.hopAttempts = 0;
+            this.players = null;
+            this.areaPlayers = null;
+            this.populationStableAt = 0;
+            closeInventory();
+            this.transition(STATES.STARTING, 5000);
+            return true;
+        }
         this.questVerified = false;
         this.click(category, STATES.TIERS);
         return true;
     }
 
     startCombat(phase, newQuest = false) {
+        this.questPhase = phase;
         const switchingToBoss = this.state === STATES.MOBS && phase === STATES.BOSS;
         if (switchingToBoss) {
             if (!this.pendingBoss) {
                 const spawnPoint = this.lastKilledMobPosition;
                 const turnToBoss = Math.random() < 0.5 && spawnPoint !== null;
                 if (turnToBoss) this.stopCombat();
-                this.bossOrigin = spawnPoint || { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
                 this.pendingBoss = {
                     turnToBoss,
                     spawnPoint,
                     rotating: false,
                     readyAt: turnToBoss ? null : Date.now() + this.randomDelay(),
                     deadline: Date.now() + NO_TARGET_TIMEOUT_MS,
-                    origin: this.bossOrigin,
+                    origin: spawnPoint || { x: Player.getX(), y: Player.getY(), z: Player.getZ() },
                 };
             }
             const pending = this.pendingBoss;
@@ -850,15 +925,15 @@ class AutoSlayer extends ModuleBase {
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
         this.restartSeen = false;
-        this.bossOrigin = bossOrigin;
         this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
         this.combatOptions = {
-            roam: phase === STATES.MOBS,
+            roam: true,
+            allowWarpStarts: false,
             boundaryCheck: this.config.boundaryCheck,
-            travelClicks: phase === STATES.MOBS,
-            rightClickChance: phase === STATES.BOSS ? 0 : null,
+            travelClicks: true,
             blacklistOnPathFailure: true,
         };
+        if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
         setItemSlot(this.combatSlot);
         this.transition(phase);
         if (switchingToBoss) {
@@ -871,9 +946,9 @@ class AutoSlayer extends ModuleBase {
 
     scoreboardPhase() {
         const lines = (Scoreboard.getLines() || []).map((line) => cleanLabel(line?.getName?.() ?? line));
+        if (!lines.some((line) => /\bSlayer\s+Quest\b/i.test(line))) return null;
         if (lines.some((line) => /\bBoss slain\s*!/i.test(line))) return STATES.RESTART;
-        if (lines.some((line) => /\bSlay\s+the\s+boss\s*!/i.test(line))) return STATES.BOSS;
-        return null;
+        return lines.some((line) => /\bSlay\s+the\s+boss\b/i.test(line)) ? STATES.BOSS : STATES.MOBS;
     }
 
     rememberMobKill(entity) {
@@ -909,7 +984,8 @@ class AutoSlayer extends ModuleBase {
             return;
         }
         if (Client.isInGui()) {
-            CombatBot.toggle(false, true);
+            if (this.state === STATES.BOSS) this.bossModule.pause();
+            else CombatBot.toggle(false, true);
             this.noTargetSince = null;
             if (guiReady && this.isSlayerGui(getGuiName())) {
                 closeInventory();
@@ -918,54 +994,52 @@ class AutoSlayer extends ModuleBase {
             return;
         }
         if (!Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
-            CombatBot.toggle(false, true);
+            if (this.state === STATES.BOSS) this.bossModule.pause();
+            else CombatBot.toggle(false, true);
             setItemSlot(this.combatSlot);
             this.defer();
             return;
         }
         if (CombatBot.enabled && !CombatBot.isParentManaged) CombatBot.toggle(false);
-        CombatBot.setExternalTargets(this.getTargets(), this.combatOptions);
-        CombatBot.toggle(true, true);
-        if (this.pendingBoss || CombatBot.isTargetUsable(CombatBot.target)) this.noTargetSince = null;
-        else if (this.noTargetSince === null) this.noTargetSince = Date.now();
-        else if (Date.now() - this.noTargetSince >= NO_TARGET_TIMEOUT_MS) {
-            this.questVerified = false;
-            this.message(`&eNo Slayer target for 10 seconds; returning to ${this.config.area}.`);
-            this.pathTo([this.config.destination], STATES.CALL, this.config.area);
+        let hasTarget;
+        if (this.state === STATES.BOSS) hasTarget = this.bossModule.tick();
+        else {
+            CombatBot.setExternalTargets(CombatBot.findMob(this.config), this.combatOptions);
+            CombatBot.toggle(true, true);
+            const targets = CombatBot.getTargets();
+            hasTarget = targets.some((target) => CombatBot.isTargetUsable(target, targets));
+        }
+        if (this.pendingBoss) this.noTargetSince = null;
+        else if (hasTarget) {
+            this.noTargetSince = null;
+            this.noTargetAttempts = 0;
+        } else if (this.noTargetSince === null) this.noTargetSince = Date.now();
+        else {
+            const timeout = this.state === STATES.BOSS ? BOSS_NO_TARGET_TIMEOUT_MS : NO_TARGET_TIMEOUT_MS;
+            if (Date.now() - this.noTargetSince >= timeout) this.retryNoTarget(timeout);
         }
     }
 
-    getTargets() {
-        if (this.state === STATES.MOBS) return CombatBot.findMob(this.config);
-        if (this.state !== STATES.BOSS) return [];
-        if (this.bossTarget) return CombatBot.isCombatTargetCandidate(this.bossTarget, true) ? [this.bossTarget] : [];
-        let bosses = CombatBot.findMob({ names: [this.config.boss] });
-        const otherBosses = new Set();
-        for (const entity of World.getAllEntities()) {
-            const owner = clean(entity.getName())
-                .toLowerCase()
-                .match(/^spawned by:\s*(\w+)$/)?.[1];
-            if (!owner) continue;
-            const boss = CombatBot.resolveNametagTarget(entity, bosses);
-            if (!boss) continue;
-            if (owner === Player.getName().toLowerCase()) this.bossTarget = boss;
-            else otherBosses.add(CombatBot.getTargetUuid(boss));
+    retryNoTarget(timeout) {
+        this.questVerified = false;
+        this.restartSeen = false;
+        this.noTargetAttempts = Math.min(this.noTargetAttempts + 1, MAX_NO_TARGET_ATTEMPTS);
+        const reason = `No Slayer target for ${timeout / 1000} seconds (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}). ${this.locationDetails()}`;
+        if (this.noTargetAttempts === 1) {
+            this.message(`&e${reason} Returning to ${this.config.area} to retry.`);
+            this.pathTo([this.config.destination], STATES.CALL, this.config.area);
+        } else if (this.noTargetAttempts === 2) {
+            this.message(`&e${reason} Warping to Hub, then returning to ${this.config.area} to retry.`);
+            this.stopCombat();
+            this.recoveringSlayer = true;
+            this.forceHubWarp = true;
+            this.warpAttempts = 0;
+            this.transition(STATES.WARP);
+        } else {
+            this.message(`&e${reason} Cancelling the quest and returning to the initial stage.`);
+            this.restartQuestPending = true;
+            this.beginMenu(true);
         }
-        if (!this.bossTarget) {
-            bosses = bosses.filter(
-                (boss) =>
-                    !otherBosses.has(CombatBot.getTargetUuid(boss)) &&
-                    CombatBot.getDistanceBetween(CombatBot.getTargetPosition(boss), this.bossOrigin).distance < 64
-            );
-            bosses.sort((first, second) => {
-                return (
-                    CombatBot.getDistanceBetween(CombatBot.getTargetPosition(first), this.bossOrigin).distance -
-                    CombatBot.getDistanceBetween(CombatBot.getTargetPosition(second), this.bossOrigin).distance
-                );
-            });
-            this.bossTarget = bosses[0] || null;
-        }
-        return this.bossTarget ? [this.bossTarget] : [];
     }
 
     finishQuest() {
@@ -973,6 +1047,8 @@ class AutoSlayer extends ModuleBase {
         if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < 5000) return;
         this.lastCompletedAt = Date.now();
         this.completed++;
+        this.questPhase = null;
+        if (this.checkPopulation()) return;
         if (this.restartSeen) {
             this.startCombat(STATES.MOBS, true);
             return;
@@ -1006,6 +1082,7 @@ class AutoSlayer extends ModuleBase {
         this.restartSeen = false;
         this.hopAttempts = 0;
         this.players = null;
+        this.areaPlayers = null;
         this.populationStableAt = 0;
         resetAreaCache();
         this.transition(starting ? STATES.STARTING : STATES.HUB, 5000);

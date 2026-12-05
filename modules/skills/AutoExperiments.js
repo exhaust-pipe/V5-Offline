@@ -36,6 +36,7 @@ class AutoExperiments extends ModuleBase {
 
         this.actionDelay = 250;
         this.serumCountValue = 0;
+        this.dailyRenewalLimit = 0;
         this.getMaxXpEnabled = false;
         this.automaticSuperpairs = true;
         this.ignoreEnchantingXp = false;
@@ -50,6 +51,7 @@ class AutoExperiments extends ModuleBase {
         this.reopeningStarted = false;
         this.buyXpTargetLevel = 0;
         this.boughtXP = false;
+        this.pendingRenewalCount = null;
         this.state = STATES.WAITING;
         this.superpairsRewardsClaimed = false;
         this.superpairsCards = new Map();
@@ -57,6 +59,7 @@ class AutoExperiments extends ModuleBase {
         this.superpairsCurrentKey = null;
 
         this.on('tick', () => this.onTick());
+        this.on('guiClosed', () => (this.pendingRenewalCount = null));
 
         this.addSlider(
             'Action Delay (ms)',
@@ -67,6 +70,14 @@ class AutoExperiments extends ModuleBase {
             'Delay in milliseconds between experiment clicks and table reopen steps.'
         );
         this.addSlider('Serum Count', 0, 3, 0, (v) => (this.serumCountValue = Math.floor(v)), 'Consumed Metaphysical Serum count.');
+        this.addSlider(
+            'Daily Renewal Limit',
+            0,
+            3,
+            0,
+            (v) => (this.dailyRenewalLimit = Math.floor(v)),
+            'Maximum renewals per day, including manual renewals. Set to 0 to disable automatic renewals.'
+        );
         this.addToggle('Get Max XP', (v) => (this.getMaxXpEnabled = v), 'Solve Chronomatron to 15 and Ultrasequencer to 20 for max XP.');
         let ignoreEnchantingXpToggle;
         this.addToggle(
@@ -171,11 +182,7 @@ class AutoExperiments extends ModuleBase {
 
         if (this.buyXpTargetLevel > 0) return this._clickSlot(SLOTS.BOTTLE_MENU);
 
-        if (this.onCooldown(items[SLOTS.SUPERPAIRS])) {
-            closeInventory();
-            this.reset();
-            return this.message('Experiments complete');
-        }
+        if (this.onCooldown(items[SLOTS.SUPERPAIRS])) return this.finishExperiments('Experiments complete');
 
         if (this.isStakeSelection('Chronomatron', containerName)) return this.selectHighestStake(items, [24, 23, 22, 21, 20]);
         if (this.isStakeSelection('Ultrasequencer', containerName)) return this.selectHighestStake(items, [23, 22, 21]);
@@ -457,14 +464,34 @@ class AutoExperiments extends ModuleBase {
     }
 
     renewExperiments(items) {
-        for (const line of this.getLoreLines(items[SLOTS.RENEW])) {
-            const lower = line.toLowerCase();
-            if (lower.includes('click to purchase')) return this._clickSlot(SLOTS.RENEW);
-            if (lower.includes('cannot afford this!')) {
-                this.buyXpTargetLevel = this.extractRenewCost(items[SLOTS.RENEW]);
-                return this._clickSlot(SLOTS.BOTTLE_MENU);
-            }
+        if (this.dailyRenewalLimit === 0) return this.finishExperiments('Automatic renewals are disabled.');
+
+        const lore = this.getLoreLines(items[SLOTS.RENEW]).join(' ').toLowerCase();
+        const count = lore.match(/\brenewed\s+(\d+)\s*\/\s*(\d+)\s+charges?\s+today\b/);
+        if (!count) return;
+
+        const renewedToday = Number(count[1]);
+        if (renewedToday >= Math.min(this.dailyRenewalLimit, Number(count[2]))) return this.finishExperiments('Daily renewal limit reached.');
+
+        if (this.pendingRenewalCount === renewedToday) {
+            if (Date.now() - this.lastClickTime >= 2000) this.startReopenSequence();
+            return;
         }
+
+        if (lore.includes('click to purchase')) {
+            if (this._clickSlot(SLOTS.RENEW)) this.pendingRenewalCount = renewedToday;
+        } else if (lore.includes('cannot afford this!')) {
+            const cost = lore.match(/(\d+)\s*xp\s*levels?/);
+            if (!cost) return;
+            this.buyXpTargetLevel = Number(cost[1]);
+            if (this.buyXpTargetLevel > 0) this._clickSlot(SLOTS.BOTTLE_MENU);
+        }
+    }
+
+    finishExperiments(message) {
+        closeInventory();
+        this.reset();
+        this.message(message);
     }
 
     _clickSlot(slot, clickType = 'MIDDLE') {
@@ -483,15 +510,6 @@ class AutoExperiments extends ModuleBase {
         const hasGameName = containerName.includes(game);
         const hasStakes = containerName.includes('Stakes');
         return hasGameName && hasStakes;
-    }
-
-    extractRenewCost(item) {
-        const loreLines = this.getLoreLines(item);
-        for (const line of loreLines) {
-            const match = line.match(/(\d+)\s*XP\s*Levels?/i);
-            if (match) return Number.parseInt(match[1], 10);
-        }
-        return 0;
     }
 
     extractXpLevel(item) {

@@ -1,5 +1,6 @@
 import { chatPathfinder } from '../../Chat';
 import PathConfig from '../PathConfig';
+import { Jump } from './PathJumps';
 
 class PathRecovery {
     constructor() {
@@ -127,33 +128,56 @@ class PathNonChangeRecovery {
     constructor() {
         this.PATH_PROGRESS_DELTA = 0.45;
         this.NON_CHANGE_TICKS_RECALC = 35;
+        this.FLUID_PROGRESS_DELTA = 0.5;
+        this.FLUID_NON_CHANGE_TICKS_RECALC = 80;
 
         this.bestPathPosition = null;
         this.nonChangeTicks = 0;
+        this.fluidProgress = null;
+        this.fluidExitTicks = 0;
     }
 
     trackProgress(pathPosition) {
         const player = Player.getPlayer();
         if (!player) return false;
 
-        const playerMP = Player.asPlayerMP();
-        if (playerMP && (playerMP.isInLava() || playerMP.isInWater())) {
-            this.resetTracking();
-            return false;
-        }
-
         if (typeof pathPosition !== 'number' || !Number.isFinite(pathPosition)) {
             this.resetTracking();
             return false;
         }
 
-        if (this.bestPathPosition === null) {
-            this.bestPathPosition = pathPosition;
-            this.nonChangeTicks = 0;
-            return false;
+        const playerInFluid = Jump.isPlayerInFluid();
+        // Brief landings at a fluid edge must not restart stall tracking.
+        const inFluid = playerInFluid || this.isTrackingFluid();
+        let madeProgress = this.bestPathPosition === null || pathPosition > this.bestPathPosition + this.PATH_PROGRESS_DELTA;
+
+        if (inFluid) {
+            const pX = Player.getX();
+            const pY = Player.getY();
+            const pZ = Player.getZ();
+            if (!Number.isFinite(pX) || !Number.isFinite(pY) || !Number.isFinite(pZ)) {
+                this.resetTracking();
+                return false;
+            }
+
+            this.fluidExitTicks = playerInFluid ? 0 : this.fluidExitTicks + 1;
+            const previous = this.fluidProgress;
+            const movedHorizontally = !previous || Math.hypot(pX - previous.x, pZ - previous.z) > this.FLUID_PROGRESS_DELTA;
+            madeProgress = movedHorizontally || pY > previous.maxY + this.FLUID_PROGRESS_DELTA || pY < previous.minY - this.FLUID_PROGRESS_DELTA;
+
+            if (!playerInFluid && player.onGround() && movedHorizontally && this.fluidExitTicks >= this.FLUID_NON_CHANGE_TICKS_RECALC) {
+                this.resetTracking();
+            } else if (madeProgress) {
+                this.fluidProgress = {
+                    x: pX,
+                    z: pZ,
+                    minY: movedHorizontally ? pY : Math.min(previous.minY, pY),
+                    maxY: movedHorizontally ? pY : Math.max(previous.maxY, pY),
+                };
+            }
         }
 
-        if (pathPosition > this.bestPathPosition + this.PATH_PROGRESS_DELTA) {
+        if (madeProgress) {
             this.bestPathPosition = pathPosition;
             this.nonChangeTicks = 0;
             return false;
@@ -161,7 +185,8 @@ class PathNonChangeRecovery {
 
         this.nonChangeTicks++;
 
-        if (this.nonChangeTicks >= this.NON_CHANGE_TICKS_RECALC) {
+        const recalcTicks = inFluid ? this.FLUID_NON_CHANGE_TICKS_RECALC : this.NON_CHANGE_TICKS_RECALC;
+        if (this.nonChangeTicks >= recalcTicks) {
             if (PathConfig.PATHFINDING_DEBUG) {
                 chatPathfinder('§6Recovery (nonchange): Recalculating');
             }
@@ -172,9 +197,15 @@ class PathNonChangeRecovery {
         return false;
     }
 
+    isTrackingFluid() {
+        return this.fluidProgress !== null;
+    }
+
     resetTracking() {
         this.bestPathPosition = null;
         this.nonChangeTicks = 0;
+        this.fluidProgress = null;
+        this.fluidExitTicks = 0;
     }
 
     stop() {

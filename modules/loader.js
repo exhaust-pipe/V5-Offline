@@ -14,6 +14,7 @@ import './mining/Nuker';
 import './mining/PowderNuker';
 import './mining/OreMacro';
 import './mining/PinglessMining';
+import './mining/ScathaMacro';
 import './mining/GlowingMushroomMacro';
 import './mining/TunnelsMiner';
 
@@ -62,6 +63,8 @@ import './rift/MirrorverseMacro';
 
 /* BAZAAR */
 import './bazaar/BazaarNpcMacro';
+import './bazaar/BuyOrderToSacks';
+import './bazaar/GemstoneFlip';
 
 /* OTHER */
 import './other/AfkMacro';

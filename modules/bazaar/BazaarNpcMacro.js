@@ -2,17 +2,30 @@ import requestV2 from '../../utils/Request';
 import { chat } from '../../utils/Chat';
 import { DataComponents } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { MacroState } from '../../utils/MacroState';
+import {
+    BAZAAR_URL,
+    CANCEL_REQUIRES_CLAIM,
+    ITEMS_URL,
+    MAX_ORDER_ITEMS,
+    clean,
+    lore,
+    formatCoins,
+    findBazaarSlot,
+    readBazaarOrders,
+    skyblockItemId,
+    topBuyOrderPrice,
+    unitPrice,
+} from '../../utils/BazaarOrders';
 import { setSignLine } from '../../utils/Sign';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { v5Command } from '../../utils/V5Commands';
 import { getConfigFile, randomInt, writeConfigFile } from '../../utils/Utils';
+import { GuiStability } from '../../utils/player/GuiStability';
 import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
 
 // This entire macro is AI generated, good luck!
 
-const BAZAAR_URL = 'https://api.hypixel.net/v2/skyblock/bazaar';
-const ITEMS_URL = 'https://api.hypixel.net/v2/resources/skyblock/items';
-const MAX_ORDER_ITEMS = 4096;
 const NPC_DAILY_LIMIT = 500_000_000;
 const NPC_CLEANUP_LIMIT = 490_000_000;
 const TRACKER_FILE = 'bazaar-npc-tracker.json';
@@ -20,21 +33,10 @@ const MAX_API_PRICE_INCREASE = 0.05;
 const MIN_API_PRICE_SLACK = 1;
 const GUI_TIMEOUT = 10_000;
 const STUCK_RETRY_DELAY = 1_000;
+const ERROR_RETRY_DELAY = { low: 30_000, high: 60_000 };
+const MAX_ERROR_RETRIES = 3;
 const COMMAND_CAPACITY = 10;
 const COMMAND_RESTORE_TIME = 1_050; // +50ms to tolerate server lag, if server lags too much it can still kick for spam tho
-const clean = (value) =>
-    ChatLib.removeFormatting(String(value ?? ''))
-        .trim()
-        .replace(/^[^a-z0-9]+/i, '')
-        .toLowerCase();
-const lore = (item) => (item?.getLore?.() || []).map((line) => ChatLib.removeFormatting(String(line)).trim());
-const formatCoins = (value) => {
-    const unit = [
-        { minimum: 1e6, suffix: 'M' },
-        { minimum: 1e3, suffix: 'K' },
-    ].find(({ minimum }) => Math.abs(value) >= minimum);
-    return unit ? `${(value / unit.minimum).toFixed(2)}${unit.suffix}` : Math.round(value).toLocaleString();
-};
 
 class BazaarNpcMacro extends ModuleBase {
     constructor() {
@@ -143,18 +145,25 @@ class BazaarNpcMacro extends ModuleBase {
             },
         ]);
 
-        this.on('tick', () => this.tick());
-        register('chat', (event) => this.onChat(event));
+        this.on('tick', () => this.runSafely(() => this.tick()));
+        register('chat', (event) => this.runSafely(() => this.onChat(event)));
         v5Command('bazaar npc cleanup', () => this.startCleanup());
         this.commandTokens = COMMAND_CAPACITY;
         this.commandRefillAt = Date.now();
         this.cleanupOnEnable = false;
         this.cleanupInventory = null;
         this.cleanupFinished = false;
+        this.orderGuiStability = new GuiStability();
         this.reset();
     }
 
     onEnable() {
+        if (MacroState.getModule('Buy Order to Sacks')?.enabled || MacroState.getModule('Gemstone Flip')?.enabled) {
+            this.startBlocked = true;
+            this.cleanupOnEnable = false;
+            this.message('&cStop the other Bazaar macro before starting Bazaar to NPC.');
+            return this.toggle(false);
+        }
         const cleanupMode = this.cleanupOnEnable;
         const cleanupInventory = this.cleanupInventory;
         this.cleanupOnEnable = false;
@@ -182,6 +191,10 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     onDisable() {
+        if (this.startBlocked) {
+            this.startBlocked = false;
+            return;
+        }
         if (this.realisedProfitStartedAt) this.realisedProfitElapsedMs += Date.now() - this.realisedProfitStartedAt;
         this.realisedProfitStartedAt = 0;
         const cleanupFinished = this.cleanupFinished;
@@ -219,6 +232,7 @@ class BazaarNpcMacro extends ModuleBase {
         this.cancelQuantity = 0;
         this.bazaarData = null;
         this.itemData = null;
+        this.loadingPrices = false;
         this.startingInventory = new Map();
         this.lastCheckedInventory = new Map();
         this.confirmSlot = -1;
@@ -227,6 +241,9 @@ class BazaarNpcMacro extends ModuleBase {
         this.deadline = 0;
         this.retryAction = null;
         this.retryAt = 0;
+        this.errorRetries = 0;
+        this.failedOperation = null;
+        this.waitingForRetry = false;
         this.sellEmptySince = 0;
         this.orderCooldownUntil = 0;
         this.orderMissingSince = 0;
@@ -253,7 +270,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     checkNpcLimit() {
-        if (this.cleanupMode) return false;
+        if (this.cleanupMode || this.waitingForRetry) return false;
         const tracker = this.dailyTracker();
         if (tracker.soldCoins < NPC_CLEANUP_LIMIT) return false;
         this.message('&eNPC sales reached 490M/500M; cleaning up buy orders and stopping.');
@@ -343,6 +360,15 @@ class BazaarNpcMacro extends ModuleBase {
         }
     }
 
+    runSafely(action) {
+        try {
+            action();
+        } catch (error) {
+            if (this.enabled) this.fail(`Unexpected error: ${error?.message || error}`);
+            else console.error(error);
+        }
+    }
+
     getDelay(delay = this.clickDelayRange) {
         return typeof delay === 'number' ? delay : randomInt(delay.low, delay.high);
     }
@@ -369,10 +395,17 @@ class BazaarNpcMacro extends ModuleBase {
 
     commandAndWait(command, action, status, delay = this.clickDelayRange, timeout = GUI_TIMEOUT) {
         const previousGui = getGuiName();
+        let deadline = 0;
         const run = () => {
             const wait = this.runCommand(command);
-            if (wait) return this.setAction(run, status, wait, 0);
+            if (wait) {
+                this.setAction(run, status, wait, 0);
+                this.deadline = deadline;
+                return;
+            }
             this.setAction(waitForGui, status, delay, timeout, retry);
+            deadline ||= this.deadline;
+            this.deadline = deadline;
         };
         const waitForGui = () => {
             action.call(this);
@@ -385,7 +418,10 @@ class BazaarNpcMacro extends ModuleBase {
             };
             this.retryAt = this.nextActionAt + STUCK_RETRY_DELAY;
         };
-        const retry = () => this.setAction(run, status, this.inputDelayRange, 0);
+        const retry = () => {
+            this.setAction(run, status, this.inputDelayRange, 0);
+            this.deadline = deadline;
+        };
         retry();
     }
 
@@ -404,25 +440,47 @@ class BazaarNpcMacro extends ModuleBase {
 
     fetchPrices(adoptOnly = false, resumeChecks = false) {
         const token = ++this.requestToken;
+        this.loadingPrices = true;
         this.setAction(null, 'Loading prices', 0, 25_000);
 
         const failed = () => {
             if (this.enabled && token === this.requestToken) this.fail('Could not load Hypixel Bazaar prices.');
         };
         requestV2({ url: BAZAAR_URL, method: 'GET', json: true, timeout: 10_000 })
-            .then((bazaar) => requestV2({ url: ITEMS_URL, method: 'GET', json: true, timeout: 10_000 }).then((items) => [bazaar, items]))
+            .then((bazaar) => {
+                if (!this.enabled || token !== this.requestToken) return;
+                return requestV2({ url: ITEMS_URL, method: 'GET', json: true, timeout: 10_000 }).then((items) => [bazaar, items]);
+            })
             .then((responses) => {
+                if (!this.enabled || token !== this.requestToken) return;
                 const bazaar = responses[0];
                 const items = responses[1];
-                if (!this.enabled || token !== this.requestToken) return;
+                if (
+                    !bazaar?.success ||
+                    !bazaar.products ||
+                    typeof bazaar.products !== 'object' ||
+                    Array.isArray(bazaar.products) ||
+                    !Object.keys(bazaar.products).length ||
+                    !items?.success ||
+                    !Array.isArray(items.items) ||
+                    !items.items.length
+                )
+                    return failed();
                 this.bazaarData = bazaar;
                 this.itemData = items;
                 this.adoptOpenOrders(bazaar, items);
+                if (!adoptOnly) {
+                    this.orderQueue = this.findBestFlips(bazaar, items);
+                    this.refillIds.clear();
+                }
+                this.loadingPrices = false;
+                this.clearErrorRetries('prices');
                 if (adoptOnly) return this.setAction(this.inspectOrder, 'Checking duplicates');
-                this.orderQueue = this.findBestFlips(bazaar, items);
-                this.refillIds.clear();
                 if (!this.orderQueue.length) {
-                    if (!this.activeTargets.length) return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
+                    if (!this.activeTargets.length) {
+                        this.clearErrorRetries();
+                        return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
+                    }
                     if (resumeChecks) return this.setAction(this.inspectOrder, 'Checking orders', this.clickDelayRange, 0);
                     return this.setAction(this.openOrders, 'Checking orders', 0, 0);
                 }
@@ -715,6 +773,7 @@ class BazaarNpcMacro extends ModuleBase {
         if (hasNewItems) return this.setAction(this.openTrades, 'Selling claimed items', 0, 0);
         this.orderQueue = [];
         this.claimOnly = false;
+        this.clearErrorRetries();
         this.setAction(this.openOrders, 'Checking orders', 0, 0);
     }
 
@@ -749,9 +808,11 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     cancelCleanupOrder() {
-        if (!clean(getGuiName()).includes('order options')) return;
+        const gui = clean(getGuiName());
+        if (gui.includes('bazaar orders') && !this.pendingClaim) return this.openOrders();
+        if (!gui.includes('order options')) return;
         const slot = this.findSlot('Cancel Order', true);
-        if (slot !== -1) this.clickAndWait(slot, this.inspectOrder, 'Cancelling buy order');
+        if (slot !== -1) this.clickAndWait(slot, this.afterOrderCancelled, 'Cancelling buy order');
     }
 
     checkNextOrder() {
@@ -785,13 +846,23 @@ class BazaarNpcMacro extends ModuleBase {
                 ? `&eFound ${duplicateCount} ${this.target.name} orders; cancelling all before relisting.`
                 : `&e${this.target.name} was outbid at ${topPrice.toLocaleString()} coins; relisting.`
         );
+        this.reopenOutbidOrder();
+    }
+
+    reopenOutbidOrder() {
         this.commandAndWait('managebazaarorders', this.openOutbidOrder, 'Opening outbid order');
     }
 
+    targetBuyOrders() {
+        if (!this.orderGuiStability.update()) return null;
+        return readBazaarOrders()?.filter((order) => order.side === 'buy' && clean(order.name) === clean(this.target.name));
+    }
+
     openOutbidOrder() {
-        if (!clean(getGuiName()).includes('bazaar orders')) return;
-        const slot = this.findOrderSlot(this.target);
-        if (slot === -1) {
+        const orders = this.targetBuyOrders();
+        if (!orders) return;
+        const order = orders.find((order) => Math.abs(order.price - this.target.orderPrice) <= 0.001) || orders[0];
+        if (!order) {
             if (!this.orderMissingSince) this.orderMissingSince = Date.now();
             if (Date.now() - this.orderMissingSince < STUCK_RETRY_DELAY * 2) return;
             this.orderMissingSince = 0;
@@ -799,19 +870,19 @@ class BazaarNpcMacro extends ModuleBase {
         }
         this.orderMissingSince = 0;
         if (this.inventoryFull()) {
-            if (this.hasInventoryIncrease()) return this.setAction(this.openTrades, 'Inventory full', 0, 0);
+            if (this.hasInventoryIncrease()) return this.setAction(() => this.openTrades(this.reopenOutbidOrder), 'Inventory full', 0, 0);
             return this.fail('Inventory is full, but none of it was added by this macro.');
         }
-        const item = Player.getContainer()?.getStackInSlot(slot);
-        this.pendingClaim = { price: this.unitPrice(item) };
-        this.clickAndWait(slot, this.cancelOutbidOrder, 'Opening outbid order');
+        this.outbidCount = orders.length;
+        this.pendingClaim = { price: order.price };
+        this.clickAndWait(order.slot, this.cancelOutbidOrder, 'Opening outbid order');
     }
 
     cancelOutbidOrder() {
         const gui = clean(getGuiName());
         if (gui.includes('bazaar orders')) {
-            if (this.findOrderSlot(this.target) !== -1) return;
-            return this.openOutbidOrder();
+            if (!this.pendingClaim || this.targetBuyOrders()?.length < this.outbidCount) return this.reopenOutbidOrder();
+            return;
         }
         if (!gui.includes('order options')) return;
         const slot = this.findSlot('Cancel Order', true);
@@ -821,20 +892,21 @@ class BazaarNpcMacro extends ModuleBase {
         const quantity = Number(missingLine?.match(/([\d,]+)x missing items?/i)?.[1]?.replace(/,/g, ''));
         if (!Number.isFinite(quantity) || quantity <= 0) return this.fail('Could not read the remaining quantity before relisting.');
 
-        this.cancelQuantity += quantity;
+        this.pendingCancelQuantity = quantity;
+        this.clickAndWait(slot, this.afterOrderCancelled, 'Cancelling outbid order');
+    }
+
+    afterOrderCancelled() {
+        if (this.cleanupMode) return this.inspectOrder();
+        const orders = this.targetBuyOrders();
+        if (!orders || orders.length >= this.outbidCount) return;
+        this.cancelQuantity += this.pendingCancelQuantity;
         const name = clean(this.target.name);
         this.activeTargets = this.activeTargets.filter((active) => clean(active.name) !== name);
         this.orderCheckQueue = this.orderCheckQueue.filter((target) => clean(target.name) !== name);
         this.orderQueue = this.orderQueue.filter((target) => clean(target.name) !== name);
 
-        this.clickAndWait(slot, this.afterOrderCancelled, 'Cancelling outbid order');
-    }
-
-    afterOrderCancelled() {
-        if (!clean(getGuiName()).includes('bazaar orders')) return;
-        const slot = this.findOrderSlot(this.target);
-        if (slot !== -1) return this.openOutbidOrder();
-        this.finishOrderCancellation();
+        this.setAction(orders.length ? this.openOutbidOrder : this.finishOrderCancellation, 'Checking remaining outbid orders', 0);
     }
 
     finishOrderCancellation() {
@@ -859,7 +931,8 @@ class BazaarNpcMacro extends ModuleBase {
         this.checkNextOrder();
     }
 
-    openTrades() {
+    openTrades(afterTrades = null) {
+        this.afterTrades = afterTrades;
         this.sellEmptySince = 0;
         this.commandAndWait('trades', this.sellItems, 'Opening Trades');
     }
@@ -877,7 +950,7 @@ class BazaarNpcMacro extends ModuleBase {
         if (this.pendingSale) {
             const remaining = this.inventorySnapshot(items.slice(54)).get(this.pendingSale.key) || 0;
             if (remaining >= this.pendingSale.quantity) {
-                if (now >= this.pendingSale.deadline) return this.fail('NPC sale could not be confirmed; stopping instead of retrying.');
+                if (now >= this.pendingSale.deadline) return this.fail('NPC sale could not be confirmed.');
                 if (now - this.pendingSale.at < STUCK_RETRY_DELAY) {
                     this.nextActionAt = now + this.getDelay();
                     return;
@@ -889,7 +962,7 @@ class BazaarNpcMacro extends ModuleBase {
         const slot = this.findNewSellSlot(items);
         if (slot !== -1) {
             const tracker = this.dailyTracker();
-            if (tracker.soldCoins >= NPC_DAILY_LIMIT) return this.fail('NPC daily limit reached; remaining items could not be sold.');
+            if (tracker.soldCoins >= NPC_DAILY_LIMIT) return this.fail('NPC daily limit reached; remaining items could not be sold.', false);
             const sellPrice = Number(
                 lore(items[slot])
                     .join(' ')
@@ -897,7 +970,7 @@ class BazaarNpcMacro extends ModuleBase {
                     ?.replace(/,/g, '')
             );
             if (Number.isFinite(sellPrice) && tracker.soldCoins + sellPrice > NPC_DAILY_LIMIT) {
-                return this.fail('The next stack would exceed the NPC daily sell limit; remaining items were left in your inventory.');
+                return this.fail('The next stack would exceed the NPC daily sell limit; remaining items were left in your inventory.', false);
             }
             const key = this.itemKey(items[slot]);
             this.pendingSale = {
@@ -921,13 +994,13 @@ class BazaarNpcMacro extends ModuleBase {
         }
 
         this.lastCheckedInventory = this.inventorySnapshot();
-        const nextAction = this.cleanupMode
-            ? this.openOrders
-            : this.cancelQuantity > 0
-              ? this.finishOrderCancellation
-              : this.orderQueue.length
-                ? this.placeNextOrder
-                : this.openOrders;
+        this.clearErrorRetries();
+        let nextAction = this.openOrders;
+        if (!this.cleanupMode) {
+            if (this.afterTrades) nextAction = this.afterTrades;
+            else if (this.cancelQuantity > 0) nextAction = this.finishOrderCancellation;
+            else if (this.orderQueue.length) nextAction = this.placeNextOrder;
+        }
         this.setAction(nextAction, 'Resuming Bazaar', 0, 0);
     }
 
@@ -941,7 +1014,7 @@ class BazaarNpcMacro extends ModuleBase {
             /\b(?:limit|cap|maximum|only)\b/i.test(message) &&
             /\b(?:NPCs?|daily|today|per day|a day)\b/i.test(message)
         ) {
-            return this.fail('The server rejected an NPC sale because of the daily limit; remaining items were left in your inventory.');
+            return this.fail('The server rejected an NPC sale because of the daily limit; remaining items were left in your inventory.', false);
         }
         const sold = message.match(/^You sold .+ for ([\d,.]+) Coins!$/);
         if (sold) {
@@ -955,7 +1028,11 @@ class BazaarNpcMacro extends ModuleBase {
             if (this.enabled) this.checkNpcLimit();
         }
         this.recordClaim(message);
-        if (!this.enabled || this.cleanupMode) return;
+        if (!this.enabled || this.waitingForRetry) return;
+        if (this.action === this.afterOrderCancelled && message === CANCEL_REQUIRES_CLAIM) {
+            return this.cleanupMode ? this.openOrders() : this.reopenOutbidOrder();
+        }
+        if (this.cleanupMode) return;
         if (/^\[Bazaar\] You reached your maximum of [\d,]+ Bazaar orders!$/.test(message)) {
             this.orderLimitReached = true;
             this.orderQueue = [];
@@ -973,6 +1050,7 @@ class BazaarNpcMacro extends ModuleBase {
             this.consecutiveSkips = 0;
             this.target.expectedOrderPrice = this.target.orderPrice;
             this.activeTargets.push(this.target);
+            this.clearErrorRetries();
             this.setAction(this.placeNextOrder, 'Placing next order', 0, 0);
         } else if (/not enough coins|couldn't afford|cannot afford/i.test(message)) {
             this.orderQueue = [];
@@ -983,14 +1061,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     findSlot(name, exact = false) {
-        const items = Player.getContainer()?.getItems() || [];
-        const upperSize = Math.max(0, items.length - 36);
-        const target = clean(name);
-        for (let slot = 0; slot < upperSize; slot++) {
-            const itemName = clean(items[slot]?.getName?.());
-            if ((exact && itemName === target) || (!exact && itemName.includes(target))) return slot;
-        }
-        return -1;
+        return findBazaarSlot(name, exact);
     }
 
     scanOpenOrders() {
@@ -1025,10 +1096,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     topBuyOrderPrice(item) {
-        const prices = lore(item)
-            .map((line) => Number(line.match(/^- ([\d,.]+) coins? each\b/i)?.[1]?.replace(/,/g, '')))
-            .filter(Number.isFinite);
-        return prices.length ? Math.max(...prices) : NaN;
+        return topBuyOrderPrice(item);
     }
 
     findOrderSlot(target, excluded = new Set()) {
@@ -1047,12 +1115,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     skyblockItemId(item) {
-        let data = '';
-        try {
-            data = String(item?.toMC?.()?.get?.(DataComponents.CUSTOM_DATA)?.copyTag?.() || '');
-        } catch (error) {}
-        if (!data) data = String(item?.getNBT?.() || '');
-        return data.match(/\bid\s*[:=]\s*"?([^",}\s]+)/i)?.[1] || null;
+        return skyblockItemId(item);
     }
 
     itemKey(item) {
@@ -1116,8 +1179,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     unitPrice(item) {
-        const line = lore(item).find((value) => /^(?:price per unit|unit price):\s*[\d,.]+/i.test(value));
-        return Number(line?.match(/[\d,.]+/)?.[0]?.replace(/,/g, ''));
+        return unitPrice(item);
     }
 
     isProfitablePrice(target, price) {
@@ -1151,20 +1213,44 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     restart(message) {
+        if (!this.enabled || this.waitingForRetry) return;
+        if (this.errorRetries >= MAX_ERROR_RETRIES) return this.fail(`${message} Still failing after ${MAX_ERROR_RETRIES} retries.`, false);
+        const errorRetries = this.errorRetries + 1;
+        const retryDelay = this.getDelay(ERROR_RETRY_DELAY);
+        const retryStatus = `Retrying in ${(retryDelay / 1_000).toFixed(1)}s (${errorRetries}/${MAX_ERROR_RETRIES})`;
+        const failedOperation = this.failedOperation || (this.loadingPrices ? 'prices' : 'workflow');
         const startingInventory = this.startingInventory;
         const lastCheckedInventory = this.lastCheckedInventory;
         const cleanupMode = this.cleanupMode;
-        this.message(`&e${message} Restarting...`);
+        this.message(`&e${message} ${retryStatus}.`);
         closeInventory();
         this.reset();
         this.startingInventory = startingInventory;
         this.lastCheckedInventory = lastCheckedInventory;
         this.cleanupMode = cleanupMode;
         this.inventoryReady = true;
-        this.openOrders();
+        this.errorRetries = errorRetries;
+        this.failedOperation = failedOperation;
+        this.waitingForRetry = true;
+        this.setAction(
+            () => {
+                this.waitingForRetry = false;
+                this.openOrders();
+            },
+            retryStatus,
+            retryDelay,
+            0
+        );
     }
 
-    fail(message) {
+    clearErrorRetries(operation = null) {
+        if (operation && this.failedOperation !== operation) return;
+        this.errorRetries = 0;
+        this.failedOperation = null;
+    }
+
+    fail(message, retryable = true) {
+        if (retryable && this.inventoryReady) return this.restart(message);
         this.message(`&c${message}`);
         this.toggle(false);
     }

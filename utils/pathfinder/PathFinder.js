@@ -26,11 +26,13 @@ class Finder {
         this.currentEnd = null;
         this.currentCallback = null;
         this.walkArrivalRadius = 2;
+        this.walkArrivalHeightTolerance = null;
         this.entityTarget = null;
         this.entityTargetResolver = null;
         this.entityGoalOffsets = null;
         this.entityTrackDistance = 8;
         this.pitchJitter = null;
+        this.pathValidator = null;
         this.silent = false;
         this.recalculateAttempts = 0;
         this.recalculateRetryQueued = false;
@@ -45,6 +47,7 @@ class Finder {
         this.lastRecalculateReason = '';
 
         this.currentStarts = null;
+        this.allowWarpStarts = true;
         this.startCandidates = [];
         this.selectedStartCandidate = null;
         this.warpCommandIssued = false;
@@ -58,6 +61,7 @@ class Finder {
         this.flyStartDelayTicks = 0;
         this.flySplinePath = null;
         this.cachedPathResult = null;
+        this.validatedPathResult = null;
         this.cachedWalkSplinePath = null;
         this.cachedWalkSplineResult = null;
 
@@ -130,15 +134,19 @@ class Finder {
         this.recalculateScheduleId++;
         this.currentEnd = end;
         this.currentStarts = startPoints;
+        this.allowWarpStarts = options?.allowWarpStarts !== false;
         this.currentCallback = onComplete;
         this.isFly = isFly;
         this.walkArrivalRadius = Number.isFinite(walkArrivalRadius) && walkArrivalRadius > 0 ? walkArrivalRadius : 2;
+        const walkArrivalHeightTolerance = options?.walkArrivalHeightTolerance;
+        this.walkArrivalHeightTolerance = Number.isFinite(walkArrivalHeightTolerance) && walkArrivalHeightTolerance >= 0 ? walkArrivalHeightTolerance : null;
         if (!preserveRecalculateAttempts) {
             this.entityTarget = options?.entityTarget || null;
             this.entityTargetResolver = options && typeof options.resolveEntityTarget === 'function' ? options.resolveEntityTarget : null;
             this.entityGoalOffsets = this.createEntityGoalOffsets(end, this.entityTarget);
             this.entityTrackDistance = Number.isFinite(options?.entityTrackDistance) && options.entityTrackDistance > 0 ? options.entityTrackDistance : 8;
             this.pitchJitter = options?.pitchJitter ?? null;
+            this.pathValidator = typeof options?.pathValidator === 'function' ? options.pathValidator : null;
             this.silent = options?.silent === true;
             this.addAvoidPoints(options?.avoidPoints, options?.avoidRadius);
         }
@@ -236,6 +244,14 @@ class Finder {
                 return;
             }
 
+            if (this.pathValidator && this.validatedPathResult !== result) {
+                if (!this.pathValidator(result.path)) {
+                    this.recalculate('unsafe_path');
+                    return;
+                }
+                this.validatedPathResult = result;
+            }
+
             if (!this.saidInfo && this.calledFromFile && PathConfig.PATHFINDING_DEBUG) {
                 const nodeCount = Array.isArray(result.path) ? result.path.length : result.keynodes.length;
                 Chat.messagePathfinder(`Path found: ${nodeCount} nodes in ${result.time_ms}ms`);
@@ -276,9 +292,9 @@ class Finder {
                     this.recalculate('invalid_walk_look_points');
                     return;
                 }
-                this.applyPathRuntimeHints(result);
                 Aote.onPathTick(Rotations);
                 Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits);
+                this.applyPathRuntimeHints(result);
                 Movement.beginMovement();
 
                 if (this.recalculateAttempts > 0 && Recovery.hasMadeProgress()) {
@@ -297,7 +313,10 @@ class Finder {
                     }
                 }
 
-                if (!Recovery.isStallRecoveryActive() && NonChangeRecovery.trackProgress(Rotations.currentPathPosition)) {
+                if (
+                    (NonChangeRecovery.isTrackingFluid() || !Recovery.isStallRecoveryActive()) &&
+                    NonChangeRecovery.trackProgress(Rotations.currentPathPosition)
+                ) {
                     this.recalculate('nonchange_progress');
                     return;
                 }
@@ -511,7 +530,8 @@ class Finder {
         if (!result || this.isFly || Recovery.isStallRecoveryActive()) return;
         if (!Array.isArray(result.path_flags) || !result.path_flags.length) return;
 
-        const pathIndex = Math.max(0, Math.min(result.path_flags.length - 1, Math.floor(Rotations.currentPathPosition || 0)));
+        if (Jump.lastNearestPath !== result.path_between_key_nodes || Jump.lastNearestIndex < 0) return;
+        const pathIndex = Math.min(result.path_flags.length - 1, Jump.lastNearestIndex + 1);
         const flags = result.path_flags[pathIndex] || 0;
 
         const bits = Array.isArray(result.path_flag_bits) && result.path_flag_bits.length >= 8 ? result.path_flag_bits : null;
@@ -520,7 +540,6 @@ class Finder {
         const TIGHT = bits ? bits[7] : 1 << 7;
 
         if (flags & LOW_HEAD) {
-            Jump.suppressJump(4);
             Rotations.setTemporaryLookahead(Rotations.RECOVERY_MIN_LOOKAHEAD, 8);
             return;
         }
@@ -538,10 +557,12 @@ class Finder {
     schedulePathRetry(delay) {
         const end = this.getEntityGoals() || this.currentEnd;
         const starts = this.currentStarts;
+        const allowWarpStarts = this.allowWarpStarts;
         const callback = this.currentCallback;
         const wasFromFile = this.calledFromFile;
         const attempts = this.recalculateAttempts;
         const walkArrivalRadius = this.walkArrivalRadius;
+        const walkArrivalHeightTolerance = this.walkArrivalHeightTolerance;
         const entityTarget = this.entityTarget;
         const entityTrackDistance = this.entityTrackDistance;
         const silent = this.silent;
@@ -564,8 +585,10 @@ class Finder {
             this.findPath(end, callback, {
                 isFly: this.isFly,
                 startPoints: starts,
+                allowWarpStarts,
                 preserveRecalculateAttempts: true,
                 walkArrivalRadius,
+                walkArrivalHeightTolerance,
                 entityTarget,
                 entityTrackDistance,
                 silent,
@@ -611,7 +634,7 @@ class Finder {
                 if (Math.abs(dy) > 1) continue;
                 if (this.flyStarted && Math.hypot(Player.getMotionX(), Player.getMotionY(), Player.getMotionZ()) > 0.2) continue;
             } else {
-                if (dy < -0.1 || dy > 5.5) continue;
+                if (dy < -(this.walkArrivalHeightTolerance ?? 0.1) || dy > (this.walkArrivalHeightTolerance ?? 5.5)) continue;
             }
 
             if (this.isFly || player.onGround()) {
@@ -769,7 +792,7 @@ class Finder {
             point: [playerPoint[0], playerPoint[1], playerPoint[2]],
         });
 
-        if (this.isFly) {
+        if (this.isFly || !this.allowWarpStarts) {
             return { points, metadata };
         }
 
@@ -948,6 +971,7 @@ class Finder {
 
     clearPathCaches() {
         this.cachedPathResult = null;
+        this.validatedPathResult = null;
         this.cachedWalkSplinePath = null;
         this.cachedWalkSplineResult = null;
     }
@@ -1021,12 +1045,15 @@ class Finder {
             this.calledFromFile = false;
             this.currentEnd = null;
             this.currentStarts = null;
+            this.allowWarpStarts = true;
             this.currentCallback = null;
+            this.walkArrivalHeightTolerance = null;
             this.entityTarget = null;
             this.entityTargetResolver = null;
             this.entityGoalOffsets = null;
             this.entityTrackDistance = 8;
             this.pitchJitter = null;
+            this.pathValidator = null;
             this.silent = false;
             this.recalculateAttempts = 0;
             this.recalculateRetryQueued = false;
