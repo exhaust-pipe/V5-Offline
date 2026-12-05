@@ -676,7 +676,8 @@ class Combat extends ModuleBase {
         if (!target) return false;
 
         try {
-            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions?.allowArmorStands, this.externalTargetOptions?.ignoreArmorStandPickable)) return false;
+            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions?.allowArmorStands, this.externalTargetOptions?.ignoreArmorStandPickable))
+                return false;
 
             const uuid = this.getTargetUuid(target);
             if (uuid && this.blacklistedTargets.has(uuid)) return false;
