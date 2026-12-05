@@ -4,6 +4,8 @@ import { getArea, resetAreaCache } from '../../utils/TabListUtils';
 import { getGardenPestStatus } from '../../utils/Utils';
 
 const SilverfishEntity = net.minecraft.world.entity.monster.Silverfish;
+const HEAD_SLOT = net.minecraft.world.entity.EquipmentSlot.HEAD;
+const PLAYER_HEAD = net.minecraft.world.item.Items.PLAYER_HEAD;
 const PEST_SKINS = new Set(
     Object.values({
         Beetle: '70a1e836bf1968b2eaa4837227a19204f17295d870ee9e754bd6b6d60ddbed3c',
@@ -82,16 +84,21 @@ class PestESP extends ModuleBase {
         });
     }
 
-    hasPestHead(stand) {
-        const profile = stand.getStackInSlot(5)?.toMC()?.get(DataComponents.PROFILE);
-        const textures = profile?.partialProfile().properties().get('textures').iterator();
-        if (!textures?.hasNext()) return false;
+    isPestHead(helmet) {
+        if (!PLAYER_HEAD.equals(helmet.getItem())) return false;
+
+        const profile = helmet.getComponents().get(DataComponents.PROFILE);
+        if (!profile) return false;
+        const gameProfile = profile.partialProfile();
+        if (!gameProfile) return false;
+        const textures = gameProfile.properties().get('textures').iterator();
+        if (!textures.hasNext()) return false;
 
         const value = String(textures.next().value());
         if (!this.skinMatches.has(value)) {
             try {
                 const url = JSON.parse(FileLib.decodeBase64(value)).textures?.SKIN?.url;
-                this.skinMatches.set(value, PEST_SKINS.has(url?.split('/').pop()));
+                this.skinMatches.set(value, typeof url === 'string' && PEST_SKINS.has(url.split('/').pop()));
             } catch (error) {
                 this.skinMatches.set(value, false);
             }
@@ -110,7 +117,8 @@ class PestESP extends ModuleBase {
         const bodyBounds = pests.map((pest) => pest.toMC().getBoundingBox().inflate(0.4, 2, 0.4));
         for (const entity of entities) {
             const stand = entity.toMC();
-            if (!(stand instanceof ArmorStandEntity) || entity.isDead() || !this.hasPestHead(entity)) continue;
+            if (!(stand instanceof ArmorStandEntity) || entity.isDead()) continue;
+            if (!this.isPestHead(stand.getItemBySlot(HEAD_SLOT))) continue;
             // A pest's head can still be tracked after its bat or silverfish leaves tracking range.
             const position = stand.position();
             if (!bodyBounds.some((box) => box.contains(position))) pests.push(entity);
