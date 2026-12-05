@@ -35,6 +35,7 @@ import './visuals/BlockVisual';
 import './visuals/ESP';
 import './visuals/GIF';
 import './visuals/HUD';
+import './visuals/MineshaftESP';
 import './visuals/MobHider';
 import './visuals/PestESP';
 import './visuals/ProfileHider';
