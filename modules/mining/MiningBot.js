@@ -1,10 +1,10 @@
-import { BP, ClipContext, CritParticle, HappyVillagerParticle, MCHand, Vec3d } from '../../utils/Constants';
+import { BP, ClipContext, CritParticle, HappyVillagerParticle, IS_MC_26_3, MCHand, Vec3d } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { MiningUtils } from '../../utils/MiningUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { NukerUtils } from '../../utils/NukerUtils';
-import { getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
+import { createSwingPacket, getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
 import { Raytrace, visibilityChecker } from '../../utils/Raytrace';
 import { manager } from '../../utils/SkyblockEvents';
 import { Utils } from '../../utils/Utils';
@@ -38,6 +38,18 @@ const TARGET_MODES = {
 const PRECISION_MINER_PARTICLE_LIFETIME_MS = 500;
 const SKIPPED_BLOCK_RETRY_MS = 5000;
 const RANDOM_MOVEMENT_KEYS = ['w', 'a', 's', 'd'];
+
+function swingMainHand() {
+    const player = Player.getPlayer();
+    const hand = MCHand.MAIN_HAND;
+    if (IS_MC_26_3) {
+        player.swing(hand, player.getItemInHand(hand).getAttackAnimation(), false);
+        // In 26.3 the client sends the punch separately from the local swing.
+        Client.sendPacket(createSwingPacket());
+    } else {
+        player.swing(hand);
+    }
+}
 
 class Bot extends ModuleBase {
     constructor() {
@@ -668,7 +680,7 @@ class Bot extends ModuleBase {
             this.stopMiningControls(true);
             const aim = this.getAimVectorForTarget(target);
             if (aim) OreRotations.trackVector(aim, this.rotationSpeed);
-            Player.getPlayer().swing(MCHand.MAIN_HAND);
+            swingMainHand();
             this.mineTickCount++;
             return true;
         }
@@ -754,7 +766,7 @@ class Bot extends ModuleBase {
 
     incrementMiningCountersIfLookingAtCurrent(fakeLookMode) {
         if (fakeLookMode !== 'Off') {
-            Player.getPlayer().swing(MCHand.MAIN_HAND);
+            swingMainHand();
             this.mineTickCount++;
         } else {
             const lookingAt = Player.lookingAt();
