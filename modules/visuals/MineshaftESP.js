@@ -30,9 +30,11 @@ class MineshaftESP extends ModuleBase {
         this.hiddenCorpses = new Set();
         const scan = () => this.scanTargets();
         this.littlefootToggle = this.addToggle('Show Littlefoot', scan, 'Highlight Littlefoot in mineshafts', true);
+        this.littlefootTracerToggle = this.addToggle('Show Littlefoot Tracer', null, 'Draw a line from the crosshair to Littlefoot', true);
         this.corpseToggle = this.addToggle('Show Corpses', scan, 'Highlight frozen corpses by type', true);
+        this.corpseTracerToggle = this.addToggle('Show Corpse Tracers', null, 'Draw lines from the crosshair to highlighted corpses', false);
         this.nameToggle = this.addToggle('Show Name Labels', null, 'Display names above highlighted targets', true);
-        this.hideOnClickToggle = this.addToggle('Hide Corpse on Right Click', null, 'Hide the clicked corpse highlight until you leave this mineshaft');
+        this.hideOnClickToggle = this.addToggle('Hide Corpse on Right Click', null, 'Hide the clicked corpse highlight until you leave this mineshaft', true);
 
         // A mineshaft visit can end while ESP is turned off.
         register('step', scan).setFps(5);
@@ -92,7 +94,7 @@ class MineshaftESP extends ModuleBase {
     }
 
     renderTargets() {
-        for (const { entity, marker } of this.targets) {
+        for (const { entity, marker, corpseId } of this.targets) {
             if (entity.isDead()) continue;
 
             const pos = new Vec3d(entity.getRenderX(), entity.getRenderY(), entity.getRenderZ());
@@ -101,7 +103,8 @@ class MineshaftESP extends ModuleBase {
             const height = Math.max(1, entity.getHeight());
             if (marker.fillColor) Render3D.drawSizedBox(pos, width, height, width, marker.fillColor, true, 1, false);
             Render3D.drawSizedBox(pos, width, height, width, marker.color, false, 2, false);
-            Render3D.drawTracers([pos.add(0, height / 2, 0)], marker.color, 2, false);
+            const tracerToggle = corpseId ? this.corpseTracerToggle : this.littlefootTracerToggle;
+            if (tracerToggle.enabled) Render3D.drawTracers([pos.add(0, height / 2, 0)], marker.color, 3, false);
             if (this.nameToggle.enabled) Render3D.drawText(marker.name, pos.add(0, height + 0.25, 0), 1.2, true, false, true);
         }
     }
