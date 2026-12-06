@@ -33,7 +33,7 @@ class MineshaftESP extends ModuleBase {
         this.littlefootTracerToggle = this.addToggle('Show Littlefoot Tracer', null, 'Draw a line from the crosshair to Littlefoot', true);
         this.corpseToggle = this.addToggle('Show Corpses', scan, 'Highlight frozen corpses by type', true);
         this.corpseTracerToggle = this.addToggle('Show Corpse Tracers', null, 'Draw lines from the crosshair to highlighted corpses', false);
-        this.nameToggle = this.addToggle('Show Name Labels', null, 'Display names above highlighted targets', true);
+        this.nameToggle = this.addToggle('Show Name Labels', null, 'Display names above highlighted targets', false);
         this.hideOnClickToggle = this.addToggle('Hide Corpse on Right Click', null, 'Hide the clicked corpse highlight until you leave this mineshaft', true);
 
         // A mineshaft visit can end while ESP is turned off.
