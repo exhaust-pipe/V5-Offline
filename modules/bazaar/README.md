@@ -41,7 +41,7 @@ const started = buyOrderToSacks.start(
 if (!started) this.fail('Buy Order to Sacks is busy.');
 ```
 
-接口中的 `whitelist: null` 或省略名单表示所有物品，`whitelist: []` 表示不领取任何物品。名单接受数组或 Set。`filledOnly` 默认为 `false`；`cancelOrders: true` 会领取并取消匹配的购买订单（优先于 `filledOnly`），用于清理或重挂。回调返回 `success`、失败时的 `reason`、最新 `orders`，以及成功时的 `cancelledOrders`（包含未成交数量 `remaining`）。`start` 在忙碌时返回 `false`，不会接管已有任务。`cancel()` 停止当前领取任务并回调失败。
+接口中的 `whitelist: null` 或省略名单表示所有物品，`whitelist: []` 表示不领取任何物品。名单接受数组或 Set。`filledOnly` 默认为 `false`；`cancelOrders: true` 会领取并取消匹配的购买订单（优先于 `filledOnly`），用于清理或重挂。回调返回 `success`、失败时的 `reason`、最新 `orders`，以及成功时的 `cancelledOrders`（包含未成交数量 `remaining`）。`start` 在忙碌时返回 `false`，不会接管已有任务。`cancel()` 停止当前领取任务并回调失败。可选的 `keepInInventory(order)` 返回 `true` 时直接左键领取该物品，跳过临时卖单、sacks 和 stash 转存；默认不改变独立运行的行为。
 
 重挂时可同时传入 `cancelBelowPrice`，只取消单价低于该价格的订单。配合 `filledOnly: true` 时，只领取完全成交订单和需要取消的低价订单，同名但未被超价的未满订单会保留。
 
@@ -55,9 +55,9 @@ if (!started) this.fail('Buy Order to Sacks is busy.');
 - `Order Limit` 默认 14，可设置 14–28，计入已有的其它买卖订单。`Maximum Order Spend (M)` 默认 5。单笔数量按近一周成交量折算的半小时成交量（`sellMovingWeek / (7 × 24 × 2)`，向下取整）估算，Flawless 上限为 256，Rough / Flawed / Fine 上限为 71680，并受预算和游戏菜单上限约束。重挂时还会限制为未成交的剩余数量。
 - `Price Check Interval (s)` 可选 10–120 秒，默认在 30–60 秒之间随机。完成一轮检查和下单后开始等待下一轮。
 - 预估 `Item Profit/hr = (NPC 售价 − 买单单价) × 订单数量 × 2`，使用与 Bazaar to NPC 相同的半小时成交量估计；按该值从高到低下单。
-- 等待期间和定时检查开始时都只领取完全成交订单，并补充空出的订单位置。检查实际买单价格后，只有被更高买价超过的未满订单才会领取、取消并尝试重挂；同名订单逐笔比较价格，不因订单重复或进入 checking 阶段就领取未满订单。重挂仍受所选名单、利润、成交量和预算限制，下单和确认前再次校验价格及利润。
-- 关闭后可点击聊天中的 `Clean up gemstone orders`，或输入 `/v5 bazaar gemstone cleanup`。它只清理关闭时选中或本轮管理过的宝石购买订单及本流程的临时卖单，并将物品转入 sacks。
+- 等待期间保持 Bazaar Orders 界面打开，定期读取现有界面，只领取完全成交订单，并补充空出的订单位置。定时价格检查先用 Bazaar API 的最高买价筛选可能被超价的订单，再进入商品界面核实实际买价；没有需要处理的订单或空位时保持订单界面打开。检查实际买单价格后，只有被更高买价超过的未满订单才会领取、取消并尝试重挂；同名订单逐笔比较价格，不因订单重复或进入 checking 阶段就领取未满订单。重挂仍受所选名单、利润、成交量和预算限制，下单和确认前再次校验价格及利润。
+- 关闭后可点击聊天中的 `Clean up gemstone orders`，或输入 `/v5 bazaar gemstone cleanup`。它只清理关闭时选中或本轮管理过的宝石购买订单及本流程的临时卖单，并将 Rough / Flawed / Fine 物品转入 sacks，Flawless 物品留在物品栏。
 
-Gemstone Flip 以 NPC 售价估算利润，物品最终留在 sacks，不自动出售给 NPC。
+Gemstone Flip 以 NPC 售价估算利润，Rough / Flawed / Fine 最终留在 sacks，Flawless 直接领取并保留在物品栏（包括完全成交、超价撤单及清理），物品栏空间不足时停止，不自动出售给 NPC。
 
 验证需要在游戏内覆盖部分成交、完全成交、同名已有卖单、满袋退出、定时重挂，以及中途停止后的清理；本仓库不提供自动化测试或独立构建步骤。

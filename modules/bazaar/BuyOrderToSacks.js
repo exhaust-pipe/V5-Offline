@@ -92,6 +92,10 @@ class BuyOrderToSacks extends BazaarMacro {
         return !keys.some((key) => this.blocked.has(key)) && (this.allowed === null || keys.some((key) => this.allowed.has(key)));
     }
 
+    keepInInventory(order) {
+        return this.runOptions.keepInInventory?.(order) === true;
+    }
+
     shouldCancel(order) {
         return this.runOptions.cancelOrders && (this.runOptions.cancelBelowPrice == null || order.price + 0.001 < this.runOptions.cancelBelowPrice);
     }
@@ -109,6 +113,13 @@ class BuyOrderToSacks extends BazaarMacro {
             this.verifyingCompletion = false;
             this.target = transfer.order;
             if (!this.matches(this.target)) return this.fail('A previous inventory transfer needs recovery with a matching whitelist.');
+            if (transfer.keepInInventory && transfer.stage === 'claiming') {
+                const count = this.inventoryCount();
+                if (!Number.isFinite(count)) return;
+                if (count <= transfer.inventoryBefore && !orders.some((order) => sameOrder(order, this.target) && order.canClaim)) {
+                    return this.fail('Could not confirm the previous direct claim in inventory.');
+                }
+            }
             if (transfer.stage === 'stash') return this.openStash();
             if (transfer.stage === 'cancelling' && orders.filter((order) => sameOrder(order, this.target)).length < transfer.beforeCount) {
                 this.cancelledOrders.push(this.target);
@@ -148,14 +159,15 @@ class BuyOrderToSacks extends BazaarMacro {
             return this.finish();
         }
         this.verifyingCompletion = false;
-        if (this.target.completed && this.target.canClaim) {
+        const keepInInventory = this.keepInInventory(this.target);
+        if (this.target.completed && this.target.canClaim && !keepInInventory) {
             if (Date.now() - this.market.loadedAt >= 5_000) return this.loadMarket(() => this.setAction(this.inspectOrders, 'Checking filled order'));
             return this.prepareFlip();
         }
         if (this.target.canClaim || toReclaim) {
             const inventoryBefore = this.inventoryCount();
             if (!Number.isFinite(inventoryBefore)) return;
-            this.pendingTransfer = { order: this.target, stage: 'claiming', inventoryBefore };
+            this.pendingTransfer = { order: this.target, stage: 'claiming', inventoryBefore, keepInInventory };
             return this.clickAndWait(this.target.slot, this.waitForClaim, 'Claiming items');
         }
         this.openCancellation(this.target);
@@ -174,6 +186,8 @@ class BuyOrderToSacks extends BazaarMacro {
         const count = this.inventoryCount();
         if (!Number.isFinite(count)) return;
         if (count > this.pendingTransfer.inventoryBefore) return this.openSacks();
+        // Direct claims must actually reach the inventory before continuing.
+        if (this.pendingTransfer.keepInInventory) return;
         if (clean(getGuiName()).includes('order options')) return this.openOrders();
         const orders = this.readOrders();
         if (!orders || !this.target.canClaim) return;
@@ -185,6 +199,7 @@ class BuyOrderToSacks extends BazaarMacro {
         const transfer = this.pendingTransfer || this.pendingFlip;
         const count = this.inventoryCount();
         if (!Number.isFinite(count)) return;
+        if (transfer.keepInInventory) return this.transferDone();
         const inserting = transfer.stage === 'inventory' || transfer.stage === 'inventoryStash';
         if (count <= (inserting ? 0 : transfer.inventoryBefore)) return this.inventoryDone();
         if (!inserting) transfer.stage = transfer.stage === 'cancelled' ? 'inventoryStash' : 'inventory';
@@ -303,7 +318,13 @@ class BuyOrderToSacks extends BazaarMacro {
             );
             if (!Number.isSafeInteger(remaining) || remaining < 0) return this.fail('Could not read the unfilled quantity before cancelling.');
             this.cancelling = { ...this.cancelling, remaining };
-            this.pendingTransfer = { order: this.cancelling, stage: 'cancelling', beforeCount: this.cancelCount, inventoryBefore };
+            this.pendingTransfer = {
+                order: this.cancelling,
+                stage: 'cancelling',
+                beforeCount: this.cancelCount,
+                inventoryBefore,
+                keepInInventory: this.keepInInventory(this.cancelling),
+            };
         } else {
             this.pendingFlip.inventoryBefore = inventoryBefore;
             this.pendingFlip.stage = 'cancelling';
