@@ -95,8 +95,8 @@ export class BazaarMacro extends ModuleBase {
         this.deadline = timeout ? this.nextActionAt + timeout : 0;
     }
 
-    clickAndWait(slot, action, status, delay = this.clickDelay, button = 'LEFT') {
-        if (!clickSlot(slot, false, button)) return this.fail(`Could not click while ${status.toLowerCase()}.`);
+    clickAndWait(slot, action, status, delay = this.clickDelay, button = 'LEFT', shift = false) {
+        if (!clickSlot(slot, shift, button)) return this.fail(`Could not click while ${status.toLowerCase()}.`);
         this.setAction(action, status, delay);
     }
 
@@ -105,7 +105,7 @@ export class BazaarMacro extends ModuleBase {
         if (slot !== -1) this.clickAndWait(slot, action, status, delay);
     }
 
-    readOrders() {
+    readOrders(claimSlot = -1) {
         if (!this.orderGuiStability.update()) return null;
         const orders = readBazaarOrders();
         if (!orders) {
@@ -113,7 +113,18 @@ export class BazaarMacro extends ModuleBase {
             return null;
         }
         const snapshot = JSON.stringify(
-            orders.map((order) => [order.slot, order.side, order.name, order.amount, order.price, order.completed, order.canClaim, order.claimStateKnown])
+            orders.map((order) => [
+                order.slot,
+                order.side,
+                order.name,
+                order.amount,
+                order.price,
+                order.completed,
+                order.canClaim,
+                order.canClaimIntoSacks,
+                order.claimStateKnown,
+                order.slot === claimSlot && order.canClaimIntoSacks ? [order.claimable, order.claimed] : null,
+            ])
         );
         if (snapshot !== this.orderSnapshot) {
             this.orderSnapshot = snapshot;
@@ -152,11 +163,11 @@ export class BazaarMacro extends ModuleBase {
         );
     }
 
-    loadMarket(callback, retries = 0) {
+    loadMarket(callback, { itemsOnly = false, retries = 0 } = {}) {
         if (!this.enabled) return;
         const token = ++this.requestToken;
-        this.marketRequest = { callback, retries };
-        this.setAction(null, 'Loading prices', 0, MARKET_TIMEOUT);
+        this.marketRequest = { callback, itemsOnly, retries };
+        this.setAction(null, itemsOnly ? 'Loading item data' : 'Loading prices', 0, MARKET_TIMEOUT);
         const failed = () => {
             if (this.enabled && token === this.requestToken) this.retryMarket('Could not load Hypixel Bazaar or item data.');
         };
@@ -172,15 +183,16 @@ export class BazaarMacro extends ModuleBase {
                           }
                           return data;
                       });
-            Promise.all([requestV2({ url: BAZAAR_URL, json: true }), items])
+            Promise.all([itemsOnly ? null : requestV2({ url: BAZAAR_URL, json: true }), items])
                 .then(([bazaar, resources]) => {
                     if (!this.enabled || token !== this.requestToken) return;
                     if (
-                        !bazaar?.success ||
-                        !bazaar.products ||
-                        typeof bazaar.products !== 'object' ||
-                        Array.isArray(bazaar.products) ||
-                        !Object.keys(bazaar.products).length
+                        !itemsOnly &&
+                        (!bazaar?.success ||
+                            !bazaar.products ||
+                            typeof bazaar.products !== 'object' ||
+                            Array.isArray(bazaar.products) ||
+                            !Object.keys(bazaar.products).length)
                     )
                         throw new Error('Bazaar prices unavailable');
                     this.market = { bazaar, items: resources.items, loadedAt: Date.now() };
@@ -204,7 +216,7 @@ export class BazaarMacro extends ModuleBase {
         const delay = this.getDelay(MARKET_RETRY_DELAY);
         const status = `Retrying data in ${(delay / 1_000).toFixed(1)}s (${retries}/${MAX_MARKET_RETRIES})`;
         this.message(`&e${message} ${status}.`);
-        this.setAction(() => this.loadMarket(request.callback, retries), status, delay, 0);
+        this.setAction(() => this.loadMarket(request.callback, { itemsOnly: request.itemsOnly, retries }), status, delay, 0);
     }
 
     onChat() {}
