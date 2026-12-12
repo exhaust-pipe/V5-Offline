@@ -79,6 +79,7 @@ class Bot extends ModuleBase {
         this.sneakWhileMining = true;
         this.minimumVisibleRays = 0;
         this.miningSpeedAdaptation = true;
+        this.usePickaxeAbility = true;
         this.abilityDelay = { low: 1, high: 3 };
         this.clickTicks = 0;
         this.expectedMiningSpeed = null;
@@ -302,7 +303,7 @@ class Bot extends ModuleBase {
         });
 
         manager.subscribe('abilityready', () => {
-            if (!this.enabled || this.refreshingMiningStats) return;
+            if (!this.enabled || !this.usePickaxeAbility || this.refreshingMiningStats) return;
             this.abilityFromChat = true;
             this.scheduleAbilityActivation();
             if (this.DEBUG_MODE) this.message('&a[DEBUG] abilityready → scheduled ability while mining');
@@ -367,7 +368,25 @@ class Bot extends ModuleBase {
             'Minimum and maximum reaction time, determines how long it takes to react when the mining speed suddenly changes.'
         );
         miningReactionSlider.visible = this.miningSpeedAdaptation;
-        this.addRangeSlider(
+        let abilityDelaySlider;
+        this.addToggle(
+            'Use Pickaxe Ability',
+            (value) => {
+                if (this.usePickaxeAbility === value) return;
+                this.usePickaxeAbility = value;
+                if (abilityDelaySlider) abilityDelaySlider.visible = value;
+                if (!value) {
+                    this.abilityFromChat = false;
+                    this.cancelPendingAbility();
+                    if (this.state === this.STATES.ABILITY) this.state = this.STATES.MINING;
+                } else if (this.state === this.STATES.MINING) {
+                    this.state = this.STATES.ABILITY;
+                }
+            },
+            'Automatically activates the pickaxe ability when available.',
+            true
+        );
+        abilityDelaySlider = this.addRangeSlider(
             'Pickaxe Ability Delay (s)',
             0,
             15,
@@ -377,6 +396,7 @@ class Bot extends ModuleBase {
             },
             'Continue mining for a random delay before right-clicking to activate the pickaxe ability.'
         );
+        abilityDelaySlider.visible = this.usePickaxeAbility;
         let randomMovementDurationSlider;
         let randomMovementIntervalSlider;
         this.addToggle(
@@ -700,7 +720,7 @@ class Bot extends ModuleBase {
     }
 
     scheduleAbilityActivation() {
-        if (this._pendingAbilityActivation || this.SCAN_ONLY) return;
+        if (!this.usePickaxeAbility || this._pendingAbilityActivation || this.SCAN_ONLY) return;
         this.abilityActivationAt = Date.now() + this.randomDelayMs(this.abilityDelay, 1, 3, 0, 15);
         this._pendingAbilityActivation = true;
     }
@@ -853,7 +873,7 @@ class Bot extends ModuleBase {
     }
 
     handleAbilityState() {
-        if (this.SCAN_ONLY) {
+        if (!this.usePickaxeAbility || this.SCAN_ONLY) {
             this.cancelPendingAbility();
             return (this.state = this.STATES.MINING);
         }
@@ -907,14 +927,16 @@ class Bot extends ModuleBase {
 
         if (this.ensureDrillEquipped(this.drill)) return;
 
-        if (!this._pendingAbilityActivation && (this.abilityFromChat || this.lastUse + this.ABILITY_COOLDOWN_MS < now)) {
-            this.scheduleAbilityActivation();
-        }
-        if (this._pendingAbilityActivation && now >= this.abilityActivationAt) {
-            this.stopMiningControls(true);
-            OreRotations.stop();
-            this.state = this.STATES.ABILITY;
-            return;
+        if (this.usePickaxeAbility) {
+            if (!this._pendingAbilityActivation && (this.abilityFromChat || this.lastUse + this.ABILITY_COOLDOWN_MS < now)) {
+                this.scheduleAbilityActivation();
+            }
+            if (this._pendingAbilityActivation && now >= this.abilityActivationAt) {
+                this.stopMiningControls(true);
+                OreRotations.stop();
+                this.state = this.STATES.ABILITY;
+                return;
+            }
         }
 
         if (this.handleFinishedTimingTarget()) return;
@@ -1921,7 +1943,7 @@ class Bot extends ModuleBase {
             if (!this.enabled || refreshToken !== this.miningStatsRefreshToken) return;
             this.loadAbilitySetting();
             this.refreshingMiningStats = false;
-            this.state = this.STATES.ABILITY;
+            this.state = this.usePickaxeAbility ? this.STATES.ABILITY : this.STATES.MINING;
         });
         this.normalRender.register();
     }
