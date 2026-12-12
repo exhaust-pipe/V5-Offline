@@ -380,7 +380,7 @@ class MacroScheduler extends ModuleBase {
     }
 
     isSkyblock() {
-        return ChatLib.removeFormatting(String(Scoreboard.getTitle())).includes('SKYBLOCK');
+        return Utils.isSkyblock();
     }
 
     getSchedulableMacros() {
