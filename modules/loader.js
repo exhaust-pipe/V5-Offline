@@ -1,6 +1,7 @@
 /* COMBAT */
 import './combat/CombatBot';
 import './combat/AutoSlayer';
+import './combat/WolfSlayerHelper';
 
 /* MINING */
 import './mining/CommissionMacro';

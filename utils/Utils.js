@@ -57,6 +57,7 @@ export function clearConfigCache(fileName) {
 }
 
 export const area = getArea;
+export const isSkyblock = () => ChatLib.removeFormatting(String(Scoreboard.getTitle())).includes('SKYBLOCK');
 
 export function subArea() {
     const now = Date.now();
@@ -195,6 +196,7 @@ export const Utils = {
     writeConfigFile,
     clearConfigCache,
     area,
+    isSkyblock,
     subArea,
     getDay,
     randomInt,
