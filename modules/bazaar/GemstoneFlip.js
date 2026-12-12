@@ -17,17 +17,19 @@ import { MacroState } from '../../utils/MacroState';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { v5Command } from '../../utils/V5Commands';
 import { closeInventory, getGuiName } from '../../utils/player/Inventory';
-import { buyOrderToSacks } from './BuyOrderToSacks';
+import { buyOrderToSacks, canCollectBuyOrder } from './BuyOrderToSacks';
 
 const GEMSTONES = ['Amber', 'Amethyst', 'Jade', 'Jasper', 'Ruby', 'Sapphire', 'Topaz', 'Opal', 'Aquamarine', 'Citrine', 'Onyx', 'Peridot'];
 const QUALITIES = ['Rough', 'Flawed', 'Fine', 'Flawless'];
+const keepInInventory = (order) => /^flawless .+ gemstone$/i.test(clean(order.name));
 
 class GemstoneFlip extends BazaarMacro {
     constructor() {
         super({
             name: 'Gemstone Flip',
             description: 'Places profitable gemstone buy orders and collects them into sacks or inventory.',
-            tooltip: 'Ranks orders by estimated Item Profit/hr using NPC value. Requires Cookie Buff and gemstone sacks. Rough, Flawed and Fine gems stay in sacks; Flawless gems stay in inventory for you to sell.',
+            tooltip:
+                'Ranks orders by estimated Item Profit/hr using NPC value. Requires Cookie Buff and gemstone sacks. Rough, Flawed and Fine gems stay in sacks; Flawless gems stay in inventory for you to sell.',
         });
         this.selectTypes = false;
         this.types = new Set(GEMSTONES);
@@ -152,7 +154,7 @@ class GemstoneFlip extends BazaarMacro {
         this.ownsGui = true;
         ungrab();
         if (this.cleanupMode) {
-            this.loadMarket(() => this.collectOrders({ whitelist: this.cleanupNames || this.scopeNames(), cancelOrders: true }, this.finishCleanup));
+            this.collectOrders({ whitelist: this.cleanupNames || this.scopeNames(), cancelOrders: true }, this.finishCleanup);
         } else {
             this.beginPriceCheck();
         }
@@ -210,7 +212,8 @@ class GemstoneFlip extends BazaarMacro {
                 whitelist: this.scopeNames(),
                 filledOnly: true,
                 market: this.market,
-                keepInInventory: (order) => /^flawless .+ gemstone$/i.test(clean(order.name)),
+                keepInInventory,
+                keepOrdersOpen: !this.cleanupMode,
                 clickDelayRange: this.clickDelayRange,
                 inputDelayRange: this.inputDelayRange,
                 ...options,
@@ -261,14 +264,14 @@ class GemstoneFlip extends BazaarMacro {
 
     hasFilledOrders(orders) {
         const names = new Set(this.scopeNames());
-        return orders.some((order) => order.side === 'buy' && order.completed && order.canClaim && names.has(clean(order.name)));
+        return orders.some((order) => order.completed && names.has(clean(order.name)) && canCollectBuyOrder(order, keepInInventory));
     }
 
     inspectPriceCheck() {
         const orders = this.readOrders();
         if (!orders) return;
         this.updateOrders(orders);
-        if (this.hasFilledOrders(orders) || buyOrderToSacks.pendingTransfer || buyOrderToSacks.pendingFlip) {
+        if (this.hasFilledOrders(orders) || buyOrderToSacks.pendingTransfer) {
             return this.collectOrders({ filledOnly: true }, this.prepareOrderChecks);
         }
         this.prepareOrderChecks();
@@ -278,7 +281,7 @@ class GemstoneFlip extends BazaarMacro {
         const names = new Set(this.scopeNames());
         // The API is only a prefilter. Confirm a possible outbid in the live product GUI before cancelling.
         const outbid = this.orders.filter((order) => {
-            if (order.side !== 'buy' || !names.has(clean(order.name))) return false;
+            if (order.side !== 'buy' || order.completed || !names.has(clean(order.name))) return false;
             const item = marketItem(this.market.items, order);
             const prices = (this.market.bazaar.products[item?.id]?.sell_summary || []).map((entry) => Number(entry.pricePerUnit));
             return prices.some((price) => Number.isFinite(price) && price > order.price + 0.001);
@@ -290,7 +293,7 @@ class GemstoneFlip extends BazaarMacro {
     checkNextOrder() {
         const name = this.checkQueue.shift();
         if (!name) return this.fillFreeSlots();
-        const orders = this.orders.filter((order) => order.side === 'buy' && clean(order.name) === name);
+        const orders = this.orders.filter((order) => order.side === 'buy' && !order.completed && clean(order.name) === name);
         if (!orders.length) return this.setAction(this.checkNextOrder, 'Checking next order');
         const item = marketItem(this.market.items, orders[0]);
         if (!item) return this.setAction(this.checkNextOrder, 'Checking next order');
