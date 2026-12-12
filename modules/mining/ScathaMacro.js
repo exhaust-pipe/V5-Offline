@@ -263,7 +263,7 @@ class ScathaMacro extends ModuleBase {
         );
         slider('Forward Loadout', 'forwardLoadout', 1, 12, 1, 'Loadout number for forward mining. Mining Spread must be 0.');
         slider('Backward Loadout', 'backwardLoadout', 1, 12, 2, 'Loadout number for backward mining. Maximize Mining Spread.');
-        slider('Combat Loadout', 'combatLoadout', 1, 12, 3, 'Loadout number used to kill Stoneworms and Scathas.');
+        slider('Combat Loadout', 'combatLoadout', 0, 12, 0, 'Loadout for Stoneworms and Scathas. 0 keeps the current loadout. Goblins never trigger a switch.');
         this.autoToggleHotmPerks = false;
         this.addToggle(
             'Auto Toggle HOTM Perks',
@@ -790,7 +790,6 @@ class ScathaMacro extends ModuleBase {
         // Entity packets can arrive while the combat loadout screen is open.
         // Keep tracking without starting combat or interrupting the GUI transition.
         if (this.state === 'LOADOUT' && this.loadoutRequest?.nextState === 'WAIT_WORM') this.findWormTargets();
-        if (this.state === 'LOADOUT' && this.loadoutRequest?.nextState === 'WAIT_GOBLIN') this.lockGoblinTarget();
         if (Date.now() < this.readyAt) return;
         if (Client.isInGui() && this.state !== 'LOADOUT' && !this.hotmRequest) {
             this.stopActivities();
@@ -996,6 +995,13 @@ class ScathaMacro extends ModuleBase {
             if (match) return match[0];
         }
         return null;
+    }
+
+    interruptLoadout() {
+        if (this.state !== 'LOADOUT') return;
+        this.currentLoadout = null;
+        this.loadoutRequest = null;
+        closeInventory();
     }
 
     switchLoadout(number, nextState, transitionDelay = this.actionDelay) {
@@ -1384,12 +1390,9 @@ class ScathaMacro extends ModuleBase {
         this.goblinSpawnedAt = Date.now();
         this.goblinTargetUuid = null;
         this.goblinMissingAt = 0;
-        if (this.state === 'LOADOUT') {
-            this.currentLoadout = null;
-            closeInventory();
-        }
+        this.interruptLoadout();
         this.lockGoblinTarget();
-        this.switchLoadout(this.combatLoadout, 'WAIT_GOBLIN', 0);
+        this.setState('WAIT_GOBLIN', 0);
         this.message(`&e${type === 'golden' ? 'Golden' : 'Diamond'} Goblin spawned. Pausing mining to attack.`);
     }
 
@@ -2313,6 +2316,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (snapshot.state === 'COOLDOWN' && Date.now() >= this.cooldownUntil) return this.tickCooldown();
         if (snapshot.state === 'LOADOUT') return this.switchLoadout(snapshot.loadout.number, snapshot.loadout.nextState, transitionDelay);
+        if (['WAIT_GOBLIN', 'GOBLIN', 'WAIT_WORM', 'WORM'].includes(snapshot.state)) return this.setState(snapshot.state, transitionDelay);
         const loadout = snapshot.state === 'BACKWARD' ? this.backwardLoadout : snapshot.currentLoadout || this.forwardLoadout;
         this.switchLoadout(loadout, snapshot.state, transitionDelay);
     }
@@ -2598,11 +2602,9 @@ class ScathaMacro extends ModuleBase {
         this.wormDebugLastAt = 0;
         this.wormDebugLastEvent = null;
         this.wormDebugNearbyAt = 0;
-        if (this.state === 'LOADOUT') {
-            this.currentLoadout = null;
-            closeInventory();
-        }
-        this.switchLoadout(this.combatLoadout, 'WAIT_WORM', 0);
+        this.interruptLoadout();
+        if (this.combatLoadout > 0) this.switchLoadout(this.combatLoadout, 'WAIT_WORM', 0);
+        else this.setState('WAIT_WORM', 0);
         this.message('&eWorm warning received. Mining paused; preparing combat and waiting for the spawn.');
     }
 
