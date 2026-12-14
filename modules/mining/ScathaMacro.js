@@ -1369,7 +1369,7 @@ class ScathaMacro extends ModuleBase {
         // Use the actual supporting block: walls/fences can extend above their block Y.
         const point = this.miningBlockBelowPlayer();
         if (blockName(point) === 'minecraft:bedrock') return this.switchLobby('Bedrock blocks the entry shaft');
-        this.mineBlock(point, true);
+        this.mineBlock(point);
     }
 
     interruptForGoblin(type) {
@@ -1748,7 +1748,7 @@ class ScathaMacro extends ModuleBase {
         this.checkProgress(this.freeMiningTarget ? this.freeMiningTarget.timeoutMs : 15000);
     }
 
-    getMiningAim(point) {
+    getMiningAim(point, preferred = null) {
         const player = Player.getPlayer();
         const eye = player.getEyePosition();
         const trace = (aim) => {
@@ -1759,6 +1759,7 @@ class ScathaMacro extends ModuleBase {
             const location = hit.getLocation();
             return Math.hypot(location.x() - eye.x(), location.y() - eye.y(), location.z() - eye.z()) <= 4.5 ? aim : null;
         };
+        if (preferred && trace(preferred)) return preferred;
         const closest = trace({
             x: Math.max(point.x + 0.1, Math.min(point.x + 0.9, eye.x())),
             y: Math.max(point.y + 0.1, Math.min(point.y + 0.9, eye.y())),
@@ -1857,7 +1858,7 @@ class ScathaMacro extends ModuleBase {
             if (name === point.name && !AIR.has(name) && !this.passable(point) && !(isChest(name) && this.openedChests.has(key(point)))) {
                 point.aim ??= this.getMiningAim(point);
                 if (point.aim) {
-                    this.mineBlock(point, true, point.aim);
+                    this.mineBlock(point, point.aim);
                     if (this.state === 'FORWARD' || this.state === 'BACKWARD') this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
                     return false;
                 }
@@ -1880,7 +1881,7 @@ class ScathaMacro extends ModuleBase {
             if (!aim) continue;
             job.target = { ...point, aim };
             this.progressAt = Date.now();
-            this.mineBlock(point, true, aim);
+            this.mineBlock(point, aim);
             return false;
         }
         if (job.candidates.length) return false;
@@ -2024,42 +2025,46 @@ class ScathaMacro extends ModuleBase {
         const current = position();
         const aligned = { x: current.x, y: current.y, z: current.z };
         aligned[other] = origin[other];
-        let target = null;
-        let boundary = false;
-        for (let step = 0; step <= 20 && !target; step++) {
+        const headFirst = this.mineTarget ? this.mineTarget.point.y === base.y + 1 : this.preferHead;
+        let obstacles = [];
+        for (let step = 0; step <= 20; step++) {
             const point = this.offset(base, direction, step);
             if (limit && (point[direction.axis] - Math.floor(limit[direction.axis])) * direction.sign > 0) break;
+            const distance = (point[direction.axis] + 0.5 - current[direction.axis]) * direction.sign - 0.5;
+            if (distance > 4.5) break;
             if (!this.loaded(point)) {
                 this.stopControls();
                 this.checkProgress(10000);
                 return;
             }
-            const pair = [point, { ...point, y: point.y + 1 }];
-            boundary = pair.some((block) => blockName(block) === 'minecraft:bedrock');
-            if (boundary) {
-                target = point;
+            const head = { ...point, y: point.y + 1 };
+            const pair = headFirst ? [head, point] : [point, head];
+            if (pair.some((block) => blockName(block) === 'minecraft:bedrock')) {
+                if (distance <= this.advanceDistance) return 'BEDROCK';
                 break;
             }
-            if (this.preferHead) pair.reverse();
-            target = pair.find((block) => !AIR.has(blockName(block)));
+            obstacles = pair.filter((block) => !AIR.has(blockName(block)) && !this.passable(block));
+            if (!obstacles.length) continue;
+            if (distance > this.advanceDistance) this.advancing = true;
+            if (distance <= this.stopDistance) this.advancing = false;
+            break;
         }
-        if (!target) {
-            this.mineTarget = null;
-            Client.setKey('leftclick', false);
-            this.walkTo(limit || this.offset(aligned, direction, 3));
-            return;
+        for (const block of obstacles) {
+            // At close range the head block can hide the center of the lower block.
+            const previousAim = this.mineTarget?.key === key(block) ? this.mineTarget.aim : null;
+            const face = previousAim || this.offset(center({ ...block, y: block.y + 0.5 }), direction, -0.4);
+            const aim = this.getMiningAim(block, face);
+            if (!aim) continue;
+            if (this.advancing) {
+                const goal = this.offset(aligned, direction, 3);
+                setKeysForStraightLineCoords(goal.x, y, goal.z, false);
+            } else Client.stopMovement();
+            this.mineBlock(block, aim);
+            return this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
         }
-        const distance = (target[direction.axis] + 0.5 - current[direction.axis]) * direction.sign - 0.5;
-        if (boundary && distance <= this.advanceDistance) return 'BEDROCK';
-        if (distance > this.advanceDistance) this.advancing = true;
-        if (distance <= this.stopDistance) this.advancing = false;
-        if (this.advancing) {
-            const goal = this.offset(aligned, direction, 3);
-            setKeysForStraightLineCoords(goal.x, y, goal.z, false);
-        } else Client.stopMovement();
-        if (!boundary) this.mineBlock(target);
-        else Client.setKey('leftclick', false);
-        this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
+        this.mineTarget = null;
+        Client.setKey('leftclick', false);
+        this.walkTo(limit || this.offset(aligned, direction, 3));
     }
 
     setForwardPitch(head) {
@@ -2188,7 +2193,7 @@ class ScathaMacro extends ModuleBase {
         return true;
     }
 
-    mineBlock(point, vertical = false, aimPoint = null) {
+    mineBlock(point, aimPoint = null) {
         const name = blockName(point);
         if (!name || AIR.has(name)) {
             Client.setKey('leftclick', false);
@@ -2213,14 +2218,14 @@ class ScathaMacro extends ModuleBase {
         }
         const mining = this.mineTarget;
         // Stay inside the selected face until the server changes it; a timer alone can abandon slow gemstones.
-        const wobble = vertical ? 0 : 0.12 * Math.sin(now / 300);
-        const aim = aimPoint || mining.aim || { x: point.x + 0.5, y: point.y + 0.5 + wobble, z: point.z + 0.5 };
+        if (aimPoint) mining.aim = aimPoint;
+        const aim = mining.aim || { x: point.x + 0.5, y: point.y + 0.5, z: point.z + 0.5 };
         this.aimAt(aim, `mine:${mining.key}`);
         const looking = getLookingAt(4.5);
         const onTarget = looking && looking.x === point.x && looking.y === point.y && looking.z === point.z;
         if (!onTarget) {
-            // Only ray-trace alternatives after the default aim has settled and missed.
-            if (!aimPoint && now >= mining.nextAimCheckAt) {
+            // Mouse-step rounding can miss even a visible point near a block edge.
+            if ((!aimPoint || this.state === 'TURN') && now >= mining.nextAimCheckAt) {
                 const angles = calculateAbsoluteAngles(aim);
                 if (Math.abs(wrapTo180(Player.getYaw() - angles.yaw)) < 4 && Math.abs(Player.getPitch() - angles.pitch) < 4) {
                     mining.aim = this.getMiningAim(point);
@@ -2427,7 +2432,7 @@ class ScathaMacro extends ModuleBase {
                 return this.approachChest(chest.point);
             if (distance > 4.5) return this.approachChest(obstacle);
             Client.stopMovement();
-            return this.mineBlock(obstacle, true);
+            return this.mineBlock(obstacle);
         }
         Client.setKey('leftclick', false);
         this.mineTarget = null;
@@ -3483,7 +3488,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (job.directReturn) job.directReturn.progressPoint = null;
         job.progressPoint = null;
-        this.mineBlock(obstacle, true);
+        this.mineBlock(obstacle);
     }
 
     finishTunnelReturnObstacle(job) {
@@ -3664,19 +3669,19 @@ class ScathaMacro extends ModuleBase {
         if (!this.alignColumn(center({ ...support, y }))) return;
         const supportName = blockName(support);
         if (supportName?.endsWith('_slab')) {
-            this.mineBlock(support, true);
+            this.mineBlock(support);
             return;
         }
         if (y > recovery.goalY + 0.12) {
             if (foot.y < recovery.goalY) return;
             if (supportName === 'minecraft:bedrock') return this.switchLobby('Bedrock prevents downward recovery');
-            this.mineBlock(support, true);
+            this.mineBlock(support);
             return;
         }
         const head = { ...foot, y: Math.floor(y) + 2 };
         if (!this.passable(head)) {
             if (blockName(head) === 'minecraft:bedrock') return this.switchLobby('Bedrock prevents upward recovery');
-            this.mineBlock(head, true);
+            this.mineBlock(head);
             return;
         }
         if (!this.selectSlot(this.blockSlot)) return;
