@@ -1,9 +1,25 @@
 import { V5ConfigFile } from '../utils/Constants';
 import { finiteNumber } from '../utils/NumberUtils';
 
+export const LAG_GAP_RANGE = { title: 'Lag Gap Range (ms)', min: 100, max: 2000, defaultValue: { low: 250, high: 750 } };
+export const ROLLBACK_WINDOW = { title: 'Rollback Window (ms)', min: 50, max: 1000, defaultValue: 250 };
+
+function readLagRange(value) {
+    const { min, max, defaultValue } = LAG_GAP_RANGE;
+    const low = Number.parseFloat(value?.low);
+    const high = Number.parseFloat(value?.high);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return defaultValue;
+    return {
+        low: Math.max(min, Math.min(max, low, high)),
+        high: Math.min(max, Math.max(min, low, high)),
+    };
+}
+
 const DEFAULT_FAILSAFE_SETTINGS = {
     isEnabled: true,
     FailsafeReactionTime: 600,
+    lagGapRange: LAG_GAP_RANGE.defaultValue,
+    rollbackWindowMs: ROLLBACK_WINDOW.defaultValue,
     playerProximityDistance: 3,
     pingOnCheck: 'None',
     playSoundOnCheck: true,
@@ -54,10 +70,13 @@ class FailsafeUtils {
             }
         }
 
+        const windowMs = Number.parseFloat(failsafesConfig[ROLLBACK_WINDOW.title]);
         const normalized = {
             enabledMap,
             rawEnabledList: enabledList,
             reactionInput: failsafesConfig['Failsafe Detection Delay (ms)'] ?? DEFAULT_FAILSAFE_SETTINGS.FailsafeReactionTime,
+            lagGapRange: readLagRange(failsafesConfig[LAG_GAP_RANGE.title]),
+            rollbackWindowMs: Math.max(ROLLBACK_WINDOW.min, Math.min(ROLLBACK_WINDOW.max, finiteNumber(windowMs, ROLLBACK_WINDOW.defaultValue))),
             playerProximityDistance: failsafesConfig['Player Proximity Distance'] ?? DEFAULT_FAILSAFE_SETTINGS.playerProximityDistance,
             playSoundOnCheck: failsafesConfig['Play sound on check'] ?? DEFAULT_FAILSAFE_SETTINGS.playSoundOnCheck,
             notifyMacroIntensity: failsafesConfig['Notify Macro Intensity'] ?? DEFAULT_FAILSAFE_SETTINGS.notifyMacroIntensity,
@@ -96,6 +115,8 @@ class FailsafeUtils {
         return {
             isEnabled,
             FailsafeReactionTime: reactionTime,
+            lagGapRange: normalized.lagGapRange,
+            rollbackWindowMs: normalized.rollbackWindowMs,
             playerProximityDistance: normalized.playerProximityDistance,
             pingOnCheck: normalized.pingOnCheck,
             playSoundOnCheck: normalized.playSoundOnCheck,
@@ -126,7 +147,7 @@ class FailsafeUtils {
     }
 
     getIntensity() {
-        return this.failsafeIntensity;
+        return Math.round(this.failsafeIntensity * 10) / 10;
     }
 }
 

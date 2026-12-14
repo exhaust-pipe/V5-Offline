@@ -1,4 +1,5 @@
 import { AlertUtils } from '../../failsafes/AlertUtils';
+import { LAG_GAP_RANGE, ROLLBACK_WINDOW } from '../../failsafes/FailsafeUtils';
 import { getSetting } from '../../gui/GuiSave';
 import { File, globalAssetsDir } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
@@ -65,6 +66,24 @@ class Failsafes extends ModuleBase {
                 this.actionDelay = value;
             },
             'Delay in milliseconds between detection of failsafe',
+            sectionName
+        );
+        this.addDirectRangeSlider(
+            LAG_GAP_RANGE.title,
+            LAG_GAP_RANGE.min,
+            LAG_GAP_RANGE.max,
+            LAG_GAP_RANGE.defaultValue,
+            null,
+            'TP and Rotation intensity starts falling at the lower gap.\nA strong match can reach zero at the upper gap.\nBoth values scale up when server ticks slow down.',
+            sectionName
+        );
+        this.addDirectSlider(
+            ROLLBACK_WINDOW.title,
+            ROLLBACK_WINDOW.min,
+            ROLLBACK_WINDOW.max,
+            ROLLBACK_WINDOW.defaultValue,
+            null,
+            'Match movement this far before a gap and corrections this far after it.\nIncrease this window if corrections arrive late.',
             sectionName
         );
         this.addDirectSlider(
