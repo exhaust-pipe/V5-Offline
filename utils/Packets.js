@@ -8,6 +8,7 @@ export const ServerboundContainerClosePacket = net.minecraft.network.protocol.ga
 export const ServerboundChatCommandPacket = net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 export const ServerboundSwingPacket = Java.type(`net.minecraft.network.protocol.game.${IS_MC_26_3 ? 'ServerboundPunchPacket' : 'ServerboundSwingPacket'}`);
 export const ServerboundPlayerActionPacket = net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+export const ServerboundMovePlayerPacket = net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 export const ServerboundUseItemOnPacket = net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 export const ServerboundInteractPacket = net.minecraft.network.protocol.game.ServerboundInteractPacket;
 export const ServerboundUseItemPacket = net.minecraft.network.protocol.game.ServerboundUseItemPacket;

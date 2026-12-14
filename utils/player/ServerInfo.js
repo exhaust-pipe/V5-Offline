@@ -6,6 +6,10 @@ const TPS_TRIM_FRACTION = 0.25;
 const TPS_EMA_ALPHA = 0.2;
 const MAX_PING_HISTORY = 20;
 const JITTER_CAP_MS = 10;
+const TICK_BASELINE_SIZE = 8;
+const NORMAL_TICK_MS = 50;
+const RECOVERY_INTERVAL_MS = 150;
+const tickTimes = [];
 
 let lastTpsNano = 0;
 let currentTps = 20;
@@ -42,6 +46,7 @@ const normalizeTps = (value) => {
 
 const recordTpsPacket = () => {
     const now = System.nanoTime();
+    addSample(tickTimes, now / 1_000_000, TPS_WINDOW_SIZE);
     if (lastTpsNano > 0) {
         const elapsed = Math.max(1, (now - lastTpsNano) / 1_000_000 - estimateJitter());
         addSample(tpsSamples, Math.min(20, 1000 / elapsed), TPS_WINDOW_SIZE);
@@ -69,6 +74,7 @@ const resolvePing = () => {
 
 const reset = () => {
     lastTpsNano = 0;
+    tickTimes.length = 0;
     currentTps = 20;
     displayedTps = 20;
     tpsSamples = [];
@@ -85,6 +91,29 @@ register('packetReceived', () => (waitingForPing = false)).setFilteredClass(Clie
 register('step', requestPing).setDelay(1);
 
 export const getPing = () => Math.round(averagePing);
+
+export function getRecentTickGap(now, { low, high }, windowMs) {
+    // A correction can arrive on either side of the first ping after a stall.
+    let end = now;
+    for (let i = tickTimes.length - 1; i >= TICK_BASELINE_SIZE && now - end <= windowMs; i--) {
+        const start = tickTimes[i];
+        const baseline = (start - tickTimes[i - TICK_BASELINE_SIZE]) / TICK_BASELINE_SIZE;
+        const normalizedGap = (end - start) / Math.max(1, baseline / NORMAL_TICK_MS);
+        if (normalizedGap >= low) {
+            const strength = normalizedGap >= high ? 1 : (normalizedGap - low) / (high - low);
+            return { start, end, strength };
+        }
+        end = start;
+    }
+    return null;
+}
+
+export function hasTickStreamRecoveredSince(since) {
+    const [first, second, last] = tickTimes.slice(-3);
+    if (last === undefined || first < since || System.nanoTime() / 1_000_000 - last >= RECOVERY_INTERVAL_MS) return false;
+    // A burst of queued pings alone is not evidence of recovery.
+    return last - first >= NORMAL_TICK_MS && second - first < RECOVERY_INTERVAL_MS && last - second < RECOVERY_INTERVAL_MS;
+}
 
 export function getTPS() {
     return displayedTps;
