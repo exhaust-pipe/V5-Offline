@@ -7,26 +7,30 @@ import { clickSlot, getGuiName } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 
 const MAX_HOOK_OFFSET_SQ = 1.2 ** 2;
+const GROUND_MISS_TICKS = 61;
 const rodDelay = () => randomInt(2, 5) * 50;
 const sampleDelay = ({ low, high }, unit = 1) => randomInt(low * unit, high * unit);
 
-function hasMobHealth(entity) {
+function isAliveByLabel(entity) {
     const name = ChatLib.removeFormatting(entity.getName().getString());
-    return name.includes('❤') && !/(?:^|\s)0(?:\.0+)?(?:\/[\d,.]+[kmb]?)?\s*❤/i.test(name);
+    if (!name.includes('❤')) return null;
+    return !/(?:^|\s)0(?:\.0+)?[kmb]?(?:\s*\/\s*[\d,.]+[kmb]?)?\s*❤/i.test(name);
 }
 
-function isBlockingMob(world, hook, target) {
+function isLiveMob(world, target) {
     if (!(target instanceof net.minecraft.world.entity.LivingEntity) || target.isRemoved() || target.isDeadOrDying()) return false;
-    if (!world.getEntity(target.getId())?.equals(target)) return false;
-    if (hook.getDeltaMovement().lengthSqr() > 0 || !target.getBoundingBox().inflate(hook.getBbWidth()).contains(hook.position())) return false;
-    if (target instanceof MobEntity) return true;
+    const entity = world.getEntity(target.getId());
+    if (!entity || !entity.equals(target)) return false;
     if (target instanceof PlayerEntity && target.getUUID().version() !== 2) return false;
-    if (target instanceof ArmorStandEntity) return hasMobHealth(target);
-    if (target.getMaxHealth() >= 500_000_000 || hasMobHealth(target)) return true;
+
+    const alive = isAliveByLabel(target);
+    if (alive !== null) return alive;
+    if (target instanceof ArmorStandEntity) return false;
+    if (target instanceof MobEntity || target.getMaxHealth() >= 500_000_000) return true;
 
     const area = target.getBoundingBox().inflate(1, 2, 1);
     for (const stand of world.getEntitiesOfClass(ArmorStandEntity, area)) {
-        if (hasMobHealth(stand)) return true;
+        if (isAliveByLabel(stand)) return true;
     }
     return false;
 }
@@ -102,6 +106,14 @@ class FishingHelper extends ModuleBase {
             true
         );
         this.reelDelay = this.addRangeSlider('Reel reaction (ms)', 0, 500, { low: 100, high: 300 });
+        this.recastTimeout = this.addSlider(
+            'Recast timeout (s)',
+            5,
+            60,
+            15,
+            null,
+            'Recast if no fish bites within this time. The timer starts after the Slugfish wait and restarts when a menu closes.'
+        );
         this.extraChance = this.addSlider('Extra recast delay chance (%)', 0, 100, 10);
         this.extraDelay = this.addRangeSlider(
             'Extra recast delay (ms)',
@@ -188,27 +200,27 @@ class FishingHelper extends ModuleBase {
         this.nextTurnAt = now + sampleDelay(this.turnInterval.value, 1000);
     }
 
-    hasBite(world, hook, now) {
-        if (this.slugfishMode.enabled && now - this.bobberActiveAt < this.slugfishWaitTime.value * 1000) return false;
+    hasBite(world, hook) {
         for (const stand of world.getEntitiesOfClass(ArmorStandEntity, hook.getBoundingBox().inflate(2))) {
-            if (stand.getId() === this.lastBiteId || hook.distanceToSqr(stand) >= 4) continue;
-            if (!stand.getName().getString().includes('!!!')) continue;
+            if (hook.distanceToSqr(stand) >= 4 || !stand.getName().getString().includes('!!!')) continue;
+            if (stand.getId() === this.lastBiteId) return false;
             this.lastBiteId = stand.getId();
             return true;
         }
+        this.lastBiteId = null;
         return false;
     }
 
-    inspectHook(world, hook, now) {
+    inspectHook(world, hook, now, biteStartAt) {
         const target = hook.getHookedIn();
-        const bite = this.hasBite(world, hook, now);
-        if (!bite && isBlockingMob(world, hook, target)) {
-            // A lethal hit can briefly attach the hook before it continues flying.
-            if (this.mobHit?.id !== target.getId()) {
-                this.mobHit = { id: target.getId(), at: now + sampleDelay(this.reelDelay.value) };
-                return null;
+        const bite = now >= biteStartAt && this.hasBite(world, hook);
+        if (!bite && isLiveMob(world, target)) {
+            // Give the death update at least one tick to arrive, even with zero reaction delay.
+            const previousTarget = this.mobHit?.target;
+            if (!previousTarget || previousTarget.getId() !== target.getId()) {
+                this.mobHit = { target, at: now + Math.max(50, sampleDelay(this.reelDelay.value)) };
             }
-            this.groundMisses = 0;
+            if (now >= this.mobHit.at) this.groundMisses = 0;
             return this.mobHit.at;
         }
 
@@ -226,8 +238,8 @@ class FishingHelper extends ModuleBase {
             }
             if (check.offPath(hook, target)) return this.stop('Abnormal fishing hook trajectory');
             check.groundTicks = hook.onGround() ? check.groundTicks + 1 : 0;
-            if (check.groundTicks <= 60) return null;
-            if (++this.groundMisses > 3) return this.stop('Four casts landed on the ground');
+            if (check.groundTicks < GROUND_MISS_TICKS) return null;
+            if (check.groundTicks === GROUND_MISS_TICKS && ++this.groundMisses > 3) return this.stop('Four casts landed on the ground');
         }
         this.reelAt = now + sampleDelay(this.reelDelay.value);
         return this.reelAt;
@@ -244,19 +256,24 @@ class FishingHelper extends ModuleBase {
         const id = hook?.getId() ?? null;
         if (this.hookId !== id) {
             this.hookId = id;
-            this.mobHit = null;
             if (hook) {
                 this.reelAt = null;
                 this.castAt = null;
                 this.bobberActiveAt = now;
             } else {
                 this.check = null;
-                if (this.reelAt !== null) this.scheduleRecast(now);
+                if (this.reelAt !== null || isLiveMob(world, this.mobHit?.target)) this.scheduleRecast(now);
             }
+            this.mobHit = null;
         }
-        if (!hook) return this.castAt;
-        if (this.castAt !== null) return null;
-        return this.reelAt ?? this.inspectHook(world, hook, now);
+        this.rodIdleSince ??= now;
+        const timeout = this.recastTimeout.value * 1000;
+        if (!hook) return this.castAt ?? this.rodIdleSince + timeout;
+        if (this.castAt !== null) return this.rodIdleSince + timeout;
+
+        const biteStartAt = this.bobberActiveAt + (this.slugfishMode.enabled ? this.slugfishWaitTime.value * 1000 : 0);
+        const timeoutAt = Math.max(biteStartAt, this.rodIdleSince) + timeout;
+        return this.reelAt ?? this.inspectHook(world, hook, now, biteStartAt) ?? timeoutAt;
     }
 
     updatePetSwap(now) {
@@ -283,11 +300,19 @@ class FishingHelper extends ModuleBase {
         const actionAt = this.getRodActionAt(world, hook, now);
         if (!this.enabled) return;
         this.updateTurn(now);
-        if (this.petSwap) return this.updatePetSwap(now);
+        if (this.petSwap || Client.isInGui()) {
+            // Keep the bite ID consumed so a missed bite cannot fire when the GUI closes.
+            this.reelAt = null;
+            this.mobHit = null;
+            this.rodIdleSince = null;
+            if (this.petSwap) this.updatePetSwap(now);
+            return;
+        }
 
-        if (actionAt == null || now < actionAt || Client.isInGui()) return;
+        if (actionAt == null || now < actionAt) return;
         if (Player.getHeldItem()?.getType()?.getRegistryName() !== 'minecraft:fishing_rod') return;
         Client.rightClick();
+        this.rodIdleSince = now;
         if (hook) return this.scheduleRecast(now);
 
         this.castAt = null;
@@ -312,6 +337,7 @@ class FishingHelper extends ModuleBase {
         this.mobHit = null;
         this.lastBiteId = null;
         this.reelAt = null;
+        this.rodIdleSince = null;
         this.castAt = Date.now() + rodDelay();
         this.petSwap = null;
         this.resetChecks();
@@ -324,6 +350,7 @@ class FishingHelper extends ModuleBase {
         this.resetChecks();
         this.mobHit = null;
         this.reelAt = null;
+        this.rodIdleSince = null;
         this.castAt = null;
         this.petSwap = null;
         this.message(this.stopReason ? `&cDisabled (${this.stopReason})` : '&cDisabled');
