@@ -1,12 +1,11 @@
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
-import { blockCenter } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
-import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { CombatBot } from '../CombatBot';
-import { stopMovement, walkToCenter } from './EndMovement';
+import { stopMovement } from './EndMovement';
+import { GlyphApproach } from './GlyphApproach';
 
 const ESCAPE_ANGLES = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
 
@@ -15,42 +14,20 @@ function visibleBlock(x, y, z) {
     return Raytrace.isLineClear(eye.x(), eye.y(), eye.z(), x + 0.5, y + 0.95, z + 0.5, x, y, z);
 }
 
-function glyphGoals(x, y, z) {
-    const goals = [[x, y, z]];
-    for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-    ]) {
-        if (Math.floor(Player.getX()) === x + dx && Math.floor(Player.getZ()) === z + dz) continue;
-        for (const ground of [y - 1, y, y + 1]) {
-            if (!Pathfinder.isWalkColumnValid(x + dx, ground, z + dz)) continue;
-            goals.push([x + dx, ground, z + dz]);
-            break;
-        }
-    }
-    return goals;
-}
-
 export class VoidgloomMovement {
     constructor(config, gear) {
         this.config = config;
         this.gear = gear;
         this.warping = false;
-        this.nextPathAt = 0;
         this.nextRetreatAt = 0;
         this.warpAttempt = null;
-        this.detourUntil = 0;
     }
 
     stop() {
         if (this.warping) FastEtherwarp.cancel(false);
         this.warping = false;
         CombatBot.cancelPath();
-        this.closingGlyph = null;
-        this.detourUntil = 0;
-        this.nextPathAt = 0;
+        this.approach = null;
         stopMovement();
     }
 
@@ -63,9 +40,9 @@ export class VoidgloomMovement {
         return (item.getLore() || []).some((line) => /ether transmission|etherwarp/i.test(ChatLib.removeFormatting(String(line))));
     }
 
-    warp(point, now) {
+    warp(point, now, timeout = 1250) {
         this.stop();
-        this.warpDeadline = now + 1250;
+        this.warpDeadline = now + timeout;
         this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1 });
         return this.warping;
     }
@@ -115,46 +92,19 @@ export class VoidgloomMovement {
     }
 
     touchGlyph(glyph, now, radiation) {
+        if (this.warping && (radiation || this.warpAttempt !== glyph)) this.stop();
         if (this.waitingForWarp(now)) return;
         const { x, y, z } = glyph;
-        const center = blockCenter(x, y, z);
-        const distance = CombatBot.getDistanceToPlayer(center);
-        const visible = visibleBlock(x, y, z);
-        if (this.config.etherwarp && this.warpAttempt !== glyph && visible && distance.distanceFlat > 4 && !radiation) {
-            this.warpAttempt = glyph;
-            if (this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && this.warp(glyph, now)) return;
-        }
-        const gap = distance.distanceFlat;
-        const above = Player.getY() - y;
-        const onTop = gap <= 0.45 && above >= 0.95 && above <= 1.25;
-        const jumping = this.closingGlyph === glyph && !Player.getPlayer().onGround();
-        const reachable = above >= -1 && above <= 2.5 && (gap <= 1.65 || (visible && gap <= 4.5));
-        if (jumping || onTop || (reachable && now >= this.detourUntil)) {
-            if (this.closingGlyph !== glyph || gap < this.closestGap - 0.2) {
-                this.closingGlyph = glyph;
-                this.closestGap = gap;
-                this.progressAt = now;
+        const remaining = glyph.deadline - now;
+        if (this.config.etherwarp && !radiation && this.warpAttempt !== glyph && remaining > 1500) {
+            const gap = Math.hypot(x + 0.5 - Player.getX(), z + 0.5 - Player.getZ());
+            if (gap > 4 && visibleBlock(x, y, z)) {
+                this.warpAttempt = glyph;
+                if (this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && this.warp(glyph, now, 700)) return;
             }
-            if (onTop || jumping || now - this.progressAt < 500) {
-                if (Pathfinder.isPathing()) Pathfinder.resetPath();
-                ensureHeldSlot(this.config.combatSlot);
-                walkToCenter(center.x, center.z, above < 0.75);
-                return;
-            }
-            this.detourUntil = now + 600;
         }
-        if (this.closingGlyph) {
-            this.closingGlyph = null;
-            stopMovement();
-        }
-        if (Pathfinder.isPathing() || now < this.nextPathAt) return;
-        Rotations.stop();
-        this.nextPathAt = now + 400;
-        Pathfinder.findPath(glyphGoals(x, y, z), null, {
-            allowWarpStarts: false,
-            walkArrivalRadius: 0.9,
-            walkArrivalHeightTolerance: 1.2,
-            silent: true,
-        });
+        if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);
+        ensureHeldSlot(this.config.combatSlot);
+        this.approach.move(now);
     }
 }

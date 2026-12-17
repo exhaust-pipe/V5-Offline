@@ -9,7 +9,7 @@ export function stopMovement() {
     Rotations.stop();
 }
 
-export function walkToCenter(x, z, stepUp = false) {
+export function walkToCenter(x, z, jump) {
     const player = Player.getPlayer();
     const dx = x - Player.getX();
     const dz = z - Player.getZ();
@@ -22,14 +22,14 @@ export function walkToCenter(x, z, stepUp = false) {
     const driftX = Player.getMotionX() * ticks;
     const driftZ = Player.getMotionZ() * ticks;
     const closing = (dx * driftX + dz * driftZ) / distance;
-    if (closing >= distance - 0.12) return stopMovement();
+    if (!jump && closing >= distance - 0.12) return stopMovement();
 
     if (distance > 1) Rotations.lookAtVector([x, Player.getY() + 1.3, z]);
     else Rotations.stop();
     // Sneaking over a gap would prevent stepping down into the portal.
-    const fineStep = grounded && distance < 0.85 && !stepUp && Pathfinder.isWalkColumnValid(Math.floor(x), Math.floor(Player.getY()) - 1, Math.floor(z));
+    const fineStep = grounded && distance < 0.85 && !jump && Pathfinder.isWalkColumnValid(Math.floor(x), Math.floor(Player.getY()) - 1, Math.floor(z));
     Client.setKey('shift', fineStep);
     Client.setKey('sprint', distance > 3);
-    Movement.setKeysForStraightLineCoords(x - driftX, Player.getY(), z - driftZ, false, false);
-    Client.setKey('space', grounded && (player.horizontalCollision || (stepUp && distance < 1.8)));
+    Movement.setKeysForStraightLineCoords(jump ? x : x - driftX, Player.getY(), jump ? z : z - driftZ, false, false);
+    Client.setKey('space', grounded && (jump ?? player.horizontalCollision));
 }

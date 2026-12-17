@@ -66,7 +66,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const boss = target && target.toMC();
         const previousHits = this.tracker?.hits;
         if (position && this.tracker) this.tracker.update(boss, position, now);
-        if (!position || !this.tracker || this.tracker.ownerMismatch) {
+        // A confirmed beacon remains urgent even if the boss briefly falls out of the target list.
+        const glyph = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
+        if (!this.tracker || this.tracker.ownerMismatch || (!position && !glyph)) {
             if (this.tracker && this.tracker.ownerMismatch) {
                 this.target = null;
                 CombatBot.setTarget(null);
@@ -77,10 +79,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             ensureHeldSlot(this.config.combatSlot);
             return true;
         }
-        const distance = CombatBot.getDistanceToPlayer(position);
-        const jump = this.lasers.update(boss, position, this.tracker.foreign, now);
+        const jump = position && this.lasers.update(boss, position, this.tracker.foreign, now);
         const radiation = this.lasers.mountedAt !== null;
-        const { glyph, hits } = this.tracker;
+        const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
             this.setMechanic('YANG_GLYPH');
@@ -89,6 +90,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             if (jump) Client.setKey('space', true);
             return true;
         }
+        const distance = CombatBot.getDistanceToPlayer(position);
         const head = this.tracker.gazeTarget(now);
         if (radiation || head) {
             this.setMechanic(radiation ? 'RADIATION' : 'NUKEKUBI');
