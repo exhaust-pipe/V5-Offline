@@ -6,12 +6,13 @@ export class VoidgloomGear {
     constructor(config) {
         this.config = config;
         this.cooldowns = {};
-        this.summonedRound = 0;
+        this.summonAttemptRound = 0;
         this.healthAt = 0;
         this.manaAt = 0;
         this.blockedUntil = 0;
         this.pending = null;
         this.nextUseAt = 0;
+        this.lastUsedKey = null;
     }
 
     readVitals(text) {
@@ -45,19 +46,29 @@ export class VoidgloomGear {
     }
 
     prepareClick(now, key, slot) {
-        pauseMelee();
-        Client.setKey('shift', false);
-        if (!ensureHeldSlot(slot) || this.pending?.key !== key || this.pending.slot !== slot) {
-            this.pending = { key, slot, readyAt: now + this.config.clickDelay() };
-            return false;
+        const scheduled = this.pending?.key === key && this.pending.slot === slot;
+        if (key === 'soulcry') {
+            if (!scheduled) this.pending = { key, slot, readyAt: now + this.config.clickDelay(), keepAttacking: true };
+            if (now < this.pending.readyAt) return false;
+            pauseMelee();
+            // Give Minecraft one tick to release attack and synchronize the katana slot before using it.
+            if (!ensureHeldSlot(slot) || this.pending.keepAttacking) {
+                this.pending.keepAttacking = false;
+                return false;
+            }
+        } else {
+            pauseMelee();
+            if (!ensureHeldSlot(slot) || !scheduled) {
+                this.pending = { key, slot, readyAt: now + this.config.clickDelay() };
+                return false;
+            }
+            if (now < this.pending.readyAt) return false;
         }
-        if (now < this.pending.readyAt || Player.getPlayer().isUsingItem() || Client.getMinecraft().gameMode.isDestroying()) return false;
-        this.pending = null;
-        this.nextUseAt = now + this.config.clickDelay();
-        return true;
+        if (key === 'summon' && Player.isSneaking()) return false;
+        return !Player.getPlayer().isUsingItem() && !Client.getMinecraft().gameMode.isDestroying();
     }
 
-    use(now, key, getSlot, cooldown, mana = 0, round = 0) {
+    use(now, key, getSlot, cooldown, mana = 0) {
         if (now < (this.cooldowns[key] || 0) || now < this.blockedUntil) return false;
         const slot = getSlot();
         if (slot < 0) {
@@ -75,20 +86,35 @@ export class VoidgloomGear {
         }
         if (this.prepareClick(now, key, slot)) {
             Client.rightClick();
+            this.pending = null;
+            this.lastUsedKey = key;
+            this.nextUseAt = now + this.config.clickDelay();
             this.cooldowns[key] = now + cooldown;
-            if (key === 'summon') this.summonedRound = round;
         }
         return true;
     }
 
+    summon(now, tracker) {
+        if (!this.config.summons || !tracker.hits || this.summonAttemptRound === tracker.shieldRound) return false;
+        // Shift + right-click opens soul management. Finish this action before entering melee.
+        if (now < this.nextUseAt || now < (this.cooldowns.summon || 0) || now < this.blockedUntil) {
+            pauseMelee();
+            return true;
+        }
+        const busy = this.use(now, 'summon', () => findAbilitySlot('Reaper Scythe', 'Summoning Ring', 'Necromancer Sword'), 1500);
+        if (!busy || !this.pending) this.summonAttemptRound = tracker.shieldRound;
+        return busy;
+    }
+
     support(now, distance, tracker, defensive = false) {
         if (now < this.nextUseAt) {
+            if (this.lastUsedKey === 'soulcry') return false;
             pauseMelee();
             return true;
         }
         const busy = this.chooseAbility(now, distance, tracker, defensive);
         if (!busy) this.pending = null;
-        return busy;
+        return busy && !this.pending?.keepAttacking;
     }
 
     chooseAbility(now, distance, tracker, defensive) {
@@ -104,10 +130,6 @@ export class VoidgloomGear {
         if (distance > 12) return false;
         if (this.config.deploy && this.use(now, 'orb', findDeployableSlot, 60000, (this.maxMana || 0) * 0.5)) return true;
         if (defensive) return false;
-        if (this.config.summons && tracker.hits && this.summonedRound !== tracker.shieldRound) {
-            if (this.use(now, 'summon', () => findAbilitySlot('Reaper Scythe', 'Summoning Ring', 'Necromancer Sword'), 1500, 0, tracker.shieldRound))
-                return true;
-        }
         if (this.config.soulcry && this.use(now, 'soulcry', () => soulcrySlot(this.config.combatSlot), SOULCRY_COOLDOWN_MS, 200)) return true;
         if (this.config.buffs && !tracker.hits && distance < 4.5 && health >= 0.6) {
             if (this.use(now, 'tuba', () => findAbilitySlot('Weird Tuba'), 20100, 200)) return true;

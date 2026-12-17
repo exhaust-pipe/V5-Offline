@@ -13,6 +13,13 @@ import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
+function setSneak(pressed) {
+    // With toggle sneak, another press flips the state and releasing the key alone does nothing.
+    if (pressed && Client.isKeyDown('shift')) return;
+    Client.setKey('shift', pressed);
+    if (!pressed && Client.isKeyDown('shift')) Client.getMinecraft().options.keyShift.setDown(true);
+}
+
 export class VoidgloomBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
@@ -28,7 +35,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.tracker = new VoidgloomTracker(this.config.tierName);
         this.lasers = new VoidgloomLasers();
         this.movement = new VoidgloomMovement(this.config, this.gear);
-        this.gear.summonedRound = 0;
+        this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
         this.bowProgressAt = 0;
         this.nextRecoveryAt = 0;
@@ -42,7 +49,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     pause() {
         this.gear.pending = null;
         this.setMechanic(null);
-        Client.setKey('shift', false);
+        setSneak(false);
         Client.setKey('sprint', false);
         super.pause();
     }
@@ -58,6 +65,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         if (this.mechanic === name) return;
         if (this.mechanic === 'HITSHIELD') this.bowProgressAt = 0;
         this.movement?.stop();
+        if (name) setSneak(false);
         this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
         this.mechanic = name;
         CombatBot.setState(name || 'IDLE');
@@ -78,7 +86,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
                 CombatBot.setTarget(null);
             }
             this.setMechanic(null);
-            Client.setKey('shift', false);
+            setSneak(false);
             this.status = 'Finding your Seraph';
             ensureHeldSlot(this.config.combatSlot);
             return true;
@@ -121,22 +129,29 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return this.defend(now, distance.distance);
         }
 
+        if (distance.distance <= 12 && !Pathfinder.isPathing() && this.gear.summon(now, this.tracker)) {
+            this.setMechanic('SUMMON');
+            if (Client.isKeyDown('shift')) setSneak(false);
+            this.status = 'Summoning souls';
+            Client.stopMovement();
+            CombatBot.trackTarget();
+            return true;
+        }
+
         if (hits && this.config.shortbow && this.tryBow(target, position, distance, now)) return true;
 
         this.setMechanic(null);
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
-        if (Pathfinder.isPathing()) {
+        const pathing = Pathfinder.isPathing();
+        setSneak(this.config.sneak && !pathing);
+        if (pathing) {
             this.gear.pending = null;
-            if (Aote.originalSlot !== -1) {
-                Client.setKey('shift', false);
-                return false;
-            }
+            if (Aote.originalSlot !== -1) return false;
         } else if (this.gear.support(now, distance.distance, this.tracker)) {
             Client.stopMovement();
             CombatBot.trackTarget();
             return true;
         }
-        Client.setKey('shift', this.config.sneak && distance.distanceFlat <= 3.2 && !Pathfinder.isPathing());
         // Once the melee slot is ready Combat Bot can resume its ordinary pathing and attacks.
         return !ensureHeldSlot(this.config.combatSlot);
     }
