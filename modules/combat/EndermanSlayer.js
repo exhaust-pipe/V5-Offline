@@ -4,7 +4,7 @@ import PathConfig from '../../utils/pathfinder/PathConfig';
 import { getLobbyId } from '../../utils/player/ServerInfo';
 import { MAX_ATTEMPTS, SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
-import { EndermanRoute, inEndFarm } from './slayer/EndermanRoute';
+import { EndermanRoute, inEndFarm, isPortalTeleport } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
 
 const MINIBOSSES = ['Voidling Devotee', 'Voidling Radical', 'Voidcrazed Maniac'];
@@ -103,8 +103,27 @@ class EndermanSlayer extends SlayerMacro {
         return Player.getPlayer().onGround() && inEndFarm(this.config);
     }
 
+    resetIsland() {
+        this.portalArrivalUntil = 0;
+    }
+
+    onFailsafeTrigger(event) {
+        if (event.type === 'TP' && (this.route || Date.now() < this.portalArrivalUntil) && isPortalTeleport(this.config, event.details)) return;
+        super.onFailsafeTrigger(event);
+    }
+
+    switchLobby(reason) {
+        this.gateHops = 0;
+        this.switchEndLobby(reason);
+    }
+
     switchEndLobby(reason) {
-        if (++this.gateHops > MAX_ATTEMPTS) return this.fail('Could not get past the Dragon gate after switching End lobbies.');
+        if (this.inBossPhase()) {
+            this.route = null;
+            this.lobbyHop = null;
+            return;
+        }
+        if (++this.gateHops > MAX_ATTEMPTS) return this.fail('Could not find another End lobby.');
         this.stopCombat();
         this.questVerified = false;
         this.warpAttempts = 0;
@@ -144,6 +163,8 @@ class EndermanSlayer extends SlayerMacro {
         if (this.route.switchLobby) return this.switchEndLobby('Dragon gate is still blocked.');
         if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());
         if (this.route.arrived) {
+            // TP reports can arrive up to five seconds after the route has finished.
+            this.portalArrivalUntil = Date.now() + 5000;
             this.gateHops = 0;
             this.route = null;
             this.transition(this.afterTravel);

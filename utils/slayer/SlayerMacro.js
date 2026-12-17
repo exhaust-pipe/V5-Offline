@@ -40,8 +40,10 @@ const RESPONSE_TIMEOUT_MS = 15000;
 const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
+const INTENSITY_DECAY_MS = 10000;
 const RESPAWN_SETTLE_MS = 1000;
 const BOSS_TURN_JITTER_DEGREES = 30;
+const roundIntensity = (value) => Math.max(0, Math.round(value * 10) / 10);
 const clean = (value) => ChatLib.removeFormatting(String(value ?? '')).trim();
 const cleanLabel = (value) =>
     clean(value)
@@ -136,6 +138,14 @@ export class SlayerMacro extends ModuleBase {
                 ? 'Delay in seconds for commands, travel and quest changes, including the wait after a kill. Boss combat starts immediately.'
                 : 'Delay in seconds for commands, travel, slot changes and quest changes, including the wait after a kill.'
         );
+        const slider = (title, field, min, max, initial, description) => {
+            this[field] = initial;
+            const update = (value) => (this[field] = Math.max(min, Math.min(max, Math.round(finiteNumber(value, initial)))));
+            this.addSlider(title, min, max, initial, update, description);
+        };
+        slider('Lobby Failsafe Threshold', 'lobbyThreshold', 1, 1000, 100, 'Chat Mention and Player Grief. Wait for the boss fight to end before switching.');
+        slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
+        slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
         this.createOverlay([
             {
@@ -147,6 +157,8 @@ export class SlayerMacro extends ModuleBase {
                     ...this.overlayFields(),
                     'Bosses Slain': () => this.completed,
                     'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
+                    'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
+                    'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
                 },
             },
         ]);
@@ -197,6 +209,10 @@ export class SlayerMacro extends ModuleBase {
         this.bossModule = new BossModule({ ...this.config, tierName, combatSlot: this.combatSlot, clickDelay: () => this.randomDelay(true) });
         this.originalSlot = Player.getHeldItemIndex();
         activeSlayer = this;
+        this.lobbyIntensity = 0;
+        this.exitIntensity = 0;
+        this.pendingFailsafe = null;
+        this.nextDecay = Date.now() + INTENSITY_DECAY_MS;
         this.phoneSwap = null;
         this.displacedItem = null;
         this.menuAttempts = 0;
@@ -305,8 +321,51 @@ export class SlayerMacro extends ModuleBase {
         Rotations.stop();
     }
 
+    onFailsafeTrigger(event) {
+        if (this.enabled) this.updateIntensity(event);
+    }
+
+    updateIntensity(event) {
+        const now = Date.now();
+        if (now >= this.nextDecay) {
+            const intervals = Math.floor((now - this.nextDecay) / INTENSITY_DECAY_MS) + 1;
+            const decay = intervals * this.intensityDecay;
+            this.lobbyIntensity = roundIntensity(this.lobbyIntensity - decay);
+            this.exitIntensity = roundIntensity(this.exitIntensity - decay);
+            this.nextDecay += intervals * INTENSITY_DECAY_MS;
+        }
+        const intensity = event ? finiteNumber(event.intensity) : 0;
+        if (intensity > 0) {
+            if (event.type === 'Chat Mention' || event.type === 'Player Grief') this.lobbyIntensity = roundIntensity(this.lobbyIntensity + intensity);
+            else this.exitIntensity = roundIntensity(this.exitIntensity + intensity);
+        }
+        // Decay during a boss fight must not cancel an action that already reached its threshold.
+        if (this.exitIntensity >= this.exitThreshold) this.pendingFailsafe = 'exit';
+        else if (!this.pendingFailsafe && this.lobbyIntensity >= this.lobbyThreshold) this.pendingFailsafe = 'lobby';
+    }
+
+    inBossPhase() {
+        if (this.state === STATES.BOSS || this.pendingBoss || this.phoneSwap?.phase === STATES.BOSS) return true;
+        return (this.scoreboardPhase(true) || this.questPhase) === STATES.BOSS;
+    }
+
+    handleFailsafe() {
+        if (!this.pendingFailsafe || this.inBossPhase()) return false;
+        if (this.pendingFailsafe === 'exit') {
+            this.message('&cExit failsafe threshold reached.');
+            this.toggle(false, this.isParentManaged, 'failsafe');
+            return true;
+        }
+        const travelingToFarm = this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL;
+        if (!travelingToFarm && ![STATES.MOBS, STATES.CALL, STATES.RESTART].includes(this.state)) return false;
+        if (this.restartQuestPending || Client.isInGui() || !this.onIsland()) return false;
+        this.switchLobby('Lobby failsafe threshold reached.');
+        return true;
+    }
+
     tick() {
         if (!this.enabled) return;
+        this.updateIntensity();
         const player = Player.getPlayer();
         if (!player || !World.getWorld()) return this.stopCombat();
         if (player.isDeadOrDying()) {
@@ -315,6 +374,7 @@ export class SlayerMacro extends ModuleBase {
             this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
             return;
         }
+        if (this.handleFailsafe()) return;
         const guiReady = this.guiStability.update();
         if (guiReady && this.guiStability.windowId > 0 && isOtherPlayerProfile(this.guiStability.guiName)) {
             if (!player.containerMenu.getCarried().isEmpty()) return;
@@ -985,7 +1045,7 @@ export class SlayerMacro extends ModuleBase {
         this.lastCompletedAt = Date.now();
         this.completed++;
         this.questPhase = null;
-        if (this.checkPopulation('completed')) return;
+        if (!this.pendingFailsafe && this.checkPopulation('completed')) return;
         if (restarted) {
             this.startCombat(STATES.MOBS, true);
             return;
@@ -1028,6 +1088,8 @@ export class SlayerMacro extends ModuleBase {
 
     onWorldChange() {
         if (!this.enabled) return;
+        this.lobbyIntensity = 0;
+        if (this.pendingFailsafe === 'lobby') this.pendingFailsafe = null;
         const starting = this.state === STATES.STARTING;
         this.stopCombat();
         this.phoneSwap = null;
