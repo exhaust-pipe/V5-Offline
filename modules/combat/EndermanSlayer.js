@@ -62,7 +62,7 @@ class EndermanSlayer extends SlayerMacro {
             this.farmArea
         );
 
-        this.addSeparator('Voidgloom');
+        this.addBossMovementSettings();
         this.option('shortbow', 'Bow Hitshield', 'Use Terminator or Juju Shortbow to break hitshields. Fall back to melee at close range.', false);
         this.option('summons', 'Summon on Hitshield', 'Use a summoning item once per shield. Requires selected souls.');
         this.option('soulcry', 'Auto Soulcry', 'Use a ready katana for Soulcry during damage and hitshield phases.');

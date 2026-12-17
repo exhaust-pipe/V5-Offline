@@ -396,16 +396,15 @@ class Combat extends ModuleBase {
         this.setState(STATES.FIGHTING);
         this.trackTarget();
 
-        if (distance.distanceFlat > 2.8) {
-            Movement.setKeysForStraightLineCoords(position.x, position.y, position.z, true, true);
-            Client.setKey('sprint', true);
-        } else {
-            Client.stopMovement();
-            const move = this.externalTargetOptions.moveInMelee;
-            if (typeof move === 'function') move(this.target, position, distance);
+        const move = this.externalTargetOptions.moveInMelee;
+        if (typeof move !== 'function' || !move(this.target, position, distance)) {
+            if (distance.distanceFlat > 2.8) {
+                Movement.setKeysForStraightLineCoords(position.x, position.y, position.z, true, true);
+                Client.setKey('sprint', true);
+            } else Client.stopMovement();
+            if (distance.distanceY < -1.5) Client.setKey('space', true);
         }
 
-        if (distance.distanceY < -1.5) Client.setKey('space', true);
         if (distance.distance > this.attackRange + 0.35) this.tryTravelClicks(distance.distance);
         else {
             this.resetTravelClicks();

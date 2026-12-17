@@ -7,6 +7,7 @@ import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
 import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
+import { LaserMovement } from './LaserMovement';
 import { VoidgloomGear } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
@@ -57,6 +58,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         if (this.mechanic === name) return;
         if (this.mechanic === 'HITSHIELD') this.bowProgressAt = 0;
         this.movement?.stop();
+        this.laserMovement = name === 'RADIATION' ? new LaserMovement() : null;
         this.mechanic = name;
         CombatBot.setState(name || 'IDLE');
     }
@@ -90,7 +92,6 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.setMechanic('YANG_GLYPH');
             this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
             this.movement.touchGlyph(glyph, now, radiation);
-            if (jump) Client.setKey('space', true);
             return true;
         }
         const distance = CombatBot.getDistanceToPlayer(position);
@@ -102,8 +103,8 @@ export class VoidgloomBoss extends GenericSlayerBoss {
                 this.status += (radiation ? ' + ' : '') + 'Nukekubi (' + this.tracker.heads.size + ')';
                 Rotations.lookAtVector(head, { precision: 1 });
             } else CombatBot.trackTarget();
-            this.movement.keepDistance(position, distance.distanceFlat, radiation ? 4 : 2.5);
-            Client.setKey('space', jump);
+            if (radiation) this.laserMovement.move(position, this.lasers, jump, now);
+            else this.movement.keepDistance(position, distance.distanceFlat, 2.5);
             return this.defend(now, distance.distance);
         }
 
