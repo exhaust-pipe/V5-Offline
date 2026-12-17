@@ -51,29 +51,11 @@ const InventoryScreen = net.minecraft.client.gui.screens.inventory.InventoryScre
 const SLAYER_MENU = /^(?:slayer|maddox(?: the slayer)?)$/i;
 const ABIPHONE_MENU = /\babiphone\b/i;
 const MADDOX_CONTACT = /^maddox(?: the slayer)?(?:\s*\[[^\]]+\])?[^a-z0-9]*$/i;
-const PLAYER_PROFILE = /^(?:(\w{1,16})['’]s?\s+(?:SkyBlock\s+)?Profile|Profile\s*:\W*(\w{1,16}))$/i;
+const PLAYER_PROFILE = /^(\w{1,16})'s Profile$/;
 
 function isOtherPlayerProfile(title) {
-    // Keep underscores in usernames, but ignore rank/level tags and decorative symbols.
-    const match = clean(title)
-        .replace(/\[[^\]]+\]/g, '')
-        .replace(/^\W+|\W+$/g, '')
-        .match(PLAYER_PROFILE);
-    if (!match) return false;
-    const owner = match[1] || match[2];
-    if (owner.toLowerCase() === Player.getName().toLowerCase()) return false;
-    if (match[1]) return true;
-
-    // A profile name can also appear after "Profile:". Only trust a matching skull in the menu itself.
-    const container = Player.getContainer();
-    if (!container) return false;
-    const name = new RegExp(`\\b${owner}\\b`, 'i');
-    const menuSize = container.getSize() - 36;
-    for (let slot = 0; slot < menuSize; slot++) {
-        const item = container.getStackInSlot(slot);
-        if (item && item.getType().getRegistryName() === 'minecraft:player_head' && name.test(clean(item.getName()))) return true;
-    }
-    return false;
+    const match = PLAYER_PROFILE.exec(title);
+    return !!match && match[1].toLowerCase() !== Player.getName().toLowerCase();
 }
 
 export class SlayerMacro extends ModuleBase {
