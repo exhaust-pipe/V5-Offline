@@ -169,6 +169,7 @@ class RotationController {
             return;
         }
 
+        if (this.targetAngles.constrainJitter) syncFromPlayer(null, null, player);
         const current = getCurrentRotation(player);
         if (!current) {
             this.stop();
@@ -178,15 +179,20 @@ class RotationController {
         const melee = this.targetAngles.melee;
         const remainder = this.request.meleeRemainder;
         this.request.meleeRemainder = null;
-        if (melee) this.request.jitter = null;
+        const now = Date.now();
+        const deltaTime = this.lastTime > 0 ? Math.max(0, (now - this.lastTime) / 1000) : 0;
+        this.updateEntityJitter(deltaTime, now);
         const jitter = this.request.jitter;
-        if (jitter) {
+        if (this.targetAngles.constrainJitter) {
+            if (jitter) this.applyRotation(current.yaw - jitter.appliedYaw, current.pitch - jitter.appliedPitch, deltaTime);
+            this.onReachedTarget();
+            return;
+        }
+        if (jitter) jitter.meleeStep = null;
+        if (!melee && jitter) {
             current.yaw -= jitter.appliedYaw;
             current.pitch = clampPitch(current.pitch - jitter.appliedPitch);
         }
-        const now = Date.now();
-        const deltaTime = this.lastTime > 0 ? Math.max(0, (now - this.lastTime) / 1000) : 0;
-        if (!melee) this.updateEntityJitter(deltaTime, now);
 
         const targetYaw = aimModulo360(current.yaw, this.targetAngles.yaw);
         const targetPitch = clampPitch(this.targetAngles.pitch);
@@ -194,8 +200,8 @@ class RotationController {
         const deltaPitch = targetPitch - current.pitch;
         const distance = Math.hypot(deltaYaw, deltaPitch);
 
-        if (distance <= this.getPrecision()) {
-            if (this.request.jitter) this.applyRotation(current.yaw, current.pitch);
+        if (!melee && distance <= this.getPrecision()) {
+            if (jitter) this.applyRotation(current.yaw, current.pitch);
             this.onReachedTarget();
             return;
         }
@@ -237,7 +243,7 @@ class RotationController {
             const applied = this.applyRotation(nextYaw, nextPitch);
             // At high frame rates a correction can be smaller than one mouse step.
             if (melee && applied) this.request.meleeRemainder = { yaw: angleDifference(nextYaw, applied.yaw), pitch: nextPitch - applied.pitch };
-            if (this.request.jitter && applied && Math.hypot(angleDifference(targetYaw, nextYaw), targetPitch - nextPitch) <= this.getPrecision()) {
+            if (jitter && applied && Math.hypot(angleDifference(targetYaw, nextYaw), targetPitch - nextPitch) <= this.getPrecision()) {
                 this.onReachedTarget();
             }
         }
@@ -263,13 +269,34 @@ class RotationController {
         jitter.pitch = jitter.fromPitch + (jitter.targetPitch - jitter.fromPitch) * jitter.progress;
     }
 
-    applyRotation(yaw, pitch) {
+    applyRotation(yaw, pitch, deltaTime) {
         const jitter = this.request.jitter;
-        const applied = applyToPlayer(yaw + (jitter?.yaw ?? 0), pitch + (jitter?.pitch ?? 0));
-        if (jitter && applied) {
-            // Keep mouse-step rounding and pitch clamping out of the underlying target tracking.
-            jitter.appliedYaw = angleDifference(applied.yaw, yaw);
-            jitter.appliedPitch = applied.pitch - pitch;
+        const { melee, constrainJitter } = this.targetAngles;
+        if (!jitter || (melee && !constrainJitter)) return applyToPlayer(yaw, pitch);
+
+        let dx = jitter.yaw;
+        let dy = jitter.pitch;
+        if (constrainJitter && RotationModule.rotationMode !== 'Instant') {
+            const dt = Math.min(deltaTime, 0.05);
+            const yawLimit = (this.request.rotationSpeed ?? RotationModule.ROTATION_SPEED) * (this.request.speedMultiplier ?? 1) * dt;
+            const pitchLimit = MELEE_PITCH_SPEED * dt;
+            const x = jitter.meleeStep?.yaw ?? jitter.appliedYaw;
+            const y = jitter.meleeStep?.pitch ?? jitter.appliedPitch;
+            dx = clamp(dx, x - yawLimit, x + yawLimit);
+            dy = clamp(dy, y - pitchLimit, y + pitchLimit);
+        }
+
+        const applied = applyToPlayer(yaw + dx, pitch + dy, constrainJitter);
+        if (!applied) return null;
+        jitter.appliedYaw = angleDifference(applied.yaw, yaw);
+        jitter.appliedPitch = applied.pitch - pitch;
+        if (constrainJitter) {
+            // Carry sub-step motion across frames, but never bank an offset clipped by the hitbox.
+            const halfStep = calculateGCD() / 2;
+            jitter.meleeStep = {
+                yaw: Math.abs(dx - jitter.appliedYaw) <= halfStep ? dx : jitter.appliedYaw,
+                pitch: Math.abs(dy - jitter.appliedPitch) <= halfStep ? dy : jitter.appliedPitch,
+            };
         }
         return applied;
     }
