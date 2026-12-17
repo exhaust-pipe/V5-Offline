@@ -152,14 +152,18 @@ export class VoidgloomTracker {
         Client.scheduleTask(() => this.placements.set(key(point), point));
     }
 
-    updateGlyph(boss, now) {
-        if (this.flight && now - this.flight.lastSeen > 1300) this.flight = null;
-        if (this.glyph) {
-            if (now < this.glyph.deadline && beaconAt(this.glyph)) return;
+    activeGlyph(now) {
+        if (this.glyph && (now >= this.glyph.deadline || !beaconAt(this.glyph))) {
             this.glyph = null;
             this.releaseUntil = 0;
             this.flight = null;
         }
+        return this.glyph;
+    }
+
+    updateGlyph(boss, now) {
+        if (this.flight && now - this.flight.lastSeen > 1300) this.flight = null;
+        if (this.activeGlyph(now)) return;
 
         // A bundled update can bypass packet triggers. Only search around the last observed flight.
         if (this.flight && !this.placements.size && now >= this.nextScanAt && now > this.flight.lastSeen) {
