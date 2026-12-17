@@ -43,6 +43,7 @@ const REPATH_DELAY_MS = 1200;
 const PATH_FAILURE_BLACKLIST_MS = [5000, 20000, 60000];
 const PURSUIT_STALL_TIMEOUT_MS = 10000;
 const PURSUIT_PROGRESS_DISTANCE = 1;
+const JUMP_TARGET_GRACE_MS = 1500;
 const VISIBILITY_GRACE_MS = 750;
 const ROAM_MEMORY_MS = 300000;
 const ROAM_PATH_TIMEOUT_MS = 15000;
@@ -263,12 +264,14 @@ class Combat extends ModuleBase {
 
     onTick() {
         if (!this.enabled) return;
-        if (!Player.getPlayer() || !World.getWorld()) {
+        const player = Player.getPlayer();
+        if (!player || !World.getWorld()) {
             this.pauseMovement();
             this.spawnLocations = [];
             this.roamOrigin = null;
             return;
         }
+        if (player.onGround()) this.lastGroundedAt = Date.now();
         if (!Client.isInChat() && Client.isInGui()) {
             this.pauseMovement();
             return;
@@ -360,6 +363,12 @@ class Combat extends ModuleBase {
         this.trackTarget();
     }
 
+    keepTargetDuringJump() {
+        if (!this.externalTargetOptions.keepTargetAirborne || Date.now() - this.lastGroundedAt >= JUMP_TARGET_GRACE_MS) return false;
+        const player = Player.getPlayer();
+        return !!player && !player.onGround();
+    }
+
     isPursuitStalled(distance) {
         if (this.externalTargets !== null && !this.externalTargetOptions.blacklistOnPathFailure) {
             this.pursuitProgress = null;
@@ -374,7 +383,7 @@ class Combat extends ModuleBase {
         }
 
         // Pathfinding handles detours and recovery; only direct pursuit consumes this timeout.
-        if (this.state !== STATES.PATHING) progress.stalledMs += now - progress.checkedAt;
+        if (this.state !== STATES.PATHING && !this.keepTargetDuringJump()) progress.stalledMs += now - progress.checkedAt;
         progress.checkedAt = now;
         return progress.stalledMs >= PURSUIT_STALL_TIMEOUT_MS;
     }
@@ -464,6 +473,18 @@ class Combat extends ModuleBase {
             return;
         }
 
+        // A jump can briefly break line of sight or make the path start point land in midair.
+        if (this.keepTargetDuringJump()) {
+            if (Pathfinder.isPathing()) return;
+            const distance = this.getDistanceToPlayer(position);
+            if (distance.distanceFlat <= this.pathfindingThreshold && this.canSeeTarget(this.target)) this.engage(position, distance);
+            else {
+                Client.stopMovement();
+                this.trackTarget();
+            }
+            return;
+        }
+
         this.cancelPath();
         this.trackTarget();
         this.setState(STATES.PATHING);
@@ -482,6 +503,7 @@ class Combat extends ModuleBase {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             resolveEntityTarget: (result) => {
                 const selected = this.getPathResultTarget(result, candidates);
+                if (!this.sameTarget(this.target, selected) && this.keepTargetDuringJump()) return null;
                 const selectedPosition = this.getTargetPosition(selected);
                 if (!selectedPosition) return null;
 
@@ -525,7 +547,7 @@ class Combat extends ModuleBase {
         if (token !== this.pathToken || this.state !== STATES.PATHING || !this.sameTarget(this.target, target)) return;
 
         this.pathTargetPosition = null;
-        if (success && this.isTargetUsable(target)) {
+        if ((success || this.keepTargetDuringJump()) && this.isTargetUsable(target)) {
             this.setState(STATES.FIGHTING);
             this.trackTarget();
             return;
@@ -1007,6 +1029,7 @@ class Combat extends ModuleBase {
     }
 
     onEnable() {
+        this.lastGroundedAt = Date.now();
         this.spawnLocations = [];
         this.roamOrigin = null;
         this.nextRoamAt = 0;
