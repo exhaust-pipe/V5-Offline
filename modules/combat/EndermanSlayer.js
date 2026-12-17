@@ -3,6 +3,7 @@ import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket } fr
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
+import { EndermanRoute, inEndFarm } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
 import { isSeraphLabel } from './slayer/VoidgloomTracker';
 
@@ -58,7 +59,7 @@ class EndermanSlayer extends SlayerMacro {
             (selected) => {
                 this.farmArea = selected.find((option) => option.enabled)?.name || 'Void Sepulture';
             },
-            'Uses unlocked End warps from Pathfinding settings. Otherwise travels from /warp end.',
+            'Uses unlocked End warps from Pathfinding settings. From /warp end, descends the shaft and uses the selected platform or portal.',
             this.farmArea
         );
 
@@ -102,8 +103,34 @@ class EndermanSlayer extends SlayerMacro {
         return ['The End', 'End'].includes(getArea());
     }
 
+    atFarmArea() {
+        return Player.getPlayer().onGround() && inEndFarm(this.config);
+    }
+
+    travel() {
+        if (!this.route) {
+            if (this.pathPending || this.atFarmArea()) {
+                this.pathFromPlayer = true;
+                return super.travel();
+            }
+            this.route = new EndermanRoute(this.config);
+        }
+        this.route.tick();
+        if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());
+        if (this.route.arrived) {
+            this.route = null;
+            this.transition(this.afterTravel);
+        }
+    }
+
+    stopCombat() {
+        this.route = null;
+        super.stopCombat();
+    }
+
     overlayFields() {
         return {
+            Route: () => (this.route ? this.route.status : '-'),
             'Seraph HP': () => {
                 const hp = this.bossModule?.tracker?.hp;
                 return hp == null ? '-' : (hp / 1000000).toFixed(2) + 'M';

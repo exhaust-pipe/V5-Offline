@@ -47,6 +47,9 @@ const cleanLabel = (value) =>
         .replace(/^[^a-z0-9]+/i, '')
         .replace(/\s+/g, ' ');
 const InventoryScreen = net.minecraft.client.gui.screens.inventory.InventoryScreen;
+const SLAYER_MENU = /^(?:slayer|maddox(?: the slayer)?)$/i;
+const ABIPHONE_MENU = /\babiphone\b/i;
+const MADDOX_CONTACT = /^maddox(?: the slayer)?(?:\s*\[[^\]]+\])?[^a-z0-9]*$/i;
 
 export class SlayerMacro extends ModuleBase {
     constructor(config) {
@@ -54,7 +57,7 @@ export class SlayerMacro extends ModuleBase {
             name: `Auto ${config.type} Slayer`,
             subcategory: 'Combat',
             description: config.description,
-            tooltip: config.tooltip || 'Start with the module keybind. Requires a Slayer phone and a weapon in the selected hotbar slot.',
+            tooltip: config.tooltip || 'Start with the module keybind. Select a weapon slot and a way to call Maddox.',
             autoDisableOnWorldUnload: false,
             isMacro: true,
         });
@@ -94,10 +97,10 @@ export class SlayerMacro extends ModuleBase {
         }
         this.addMultiToggle(
             'Slayer Phone',
-            ['Maddox Batphone', 'Abiphone'],
+            ['Maddox Batphone', 'Abiphone', '/call'],
             true,
             (selected) => (this.phone = selected.find((option) => option.enabled)?.name || 'Maddox Batphone'),
-            'Uses the selected phone from your inventory, moving it to the hotbar if needed. Abiphone requires the Maddox the Slayer contact. Applies on the next start.',
+            'Moves the selected phone to the hotbar if needed. Abiphone requires the Maddox contact. /call sends /call maddox without using an item. Applies on the next start.',
             'Maddox Batphone'
         );
         this.addSlider(
@@ -302,10 +305,12 @@ export class SlayerMacro extends ModuleBase {
         switch (this.state) {
             case STATES.STARTING: {
                 const inventory = Player.getInventory();
-                const phoneSlot = findFirstItem(inventory, this.callMethod);
-                if (phoneSlot < 0 || phoneSlot >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
-                if (!inventory?.getStackInSlot(this.combatSlot) || this.isPhone(inventory.getStackInSlot(this.combatSlot))) {
-                    return this.fail('Select an occupied Slayer Weapon Slot different from the phone slot.');
+                const weapon = inventory && inventory.getStackInSlot(this.combatSlot);
+                if (!weapon) return this.fail('Select an occupied Slayer Weapon Slot.');
+                if (this.callMethod !== '/call') {
+                    const phoneSlot = findFirstItem(inventory, this.callMethod);
+                    if (phoneSlot < 0 || phoneSlot >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
+                    if (this.isPhone(weapon)) return this.fail('The phone is occupying the Slayer Weapon Slot.');
                 }
                 this.transition(STATES.WARP);
                 break;
@@ -371,6 +376,10 @@ export class SlayerMacro extends ModuleBase {
         return false;
     }
 
+    atFarmArea() {
+        return this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ());
+    }
+
     checkIsland() {
         if (!this.onIsland()) {
             if (Date.now() >= this.deadline) this.transition(STATES.WARP);
@@ -379,7 +388,7 @@ export class SlayerMacro extends ModuleBase {
         this.warpAttempts = 0;
         if (this.restartQuestPending) return this.beginMenu(true);
         if (this.checkPopulation('island')) return;
-        if (!this.recoveringSlayer && this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ())) {
+        if (!this.recoveringSlayer && this.atFarmArea()) {
             this.message(`&aAlready in ${this.config.area}. Calling Maddox.`);
             this.beginMenu();
         } else {
@@ -434,15 +443,17 @@ export class SlayerMacro extends ModuleBase {
 
     isSlayerGui(name) {
         name = cleanLabel(name);
-        return name === 'Slayer' || name === this.config?.boss || name === 'Confirm' || name?.includes('Abiphone');
+        return SLAYER_MENU.test(name) || name === this.config.boss || name === 'Confirm' || ABIPHONE_MENU.test(name);
     }
 
     findMenuItem(name) {
         const items = Player.getContainer()?.getItems() || [];
-        const target = cleanLabel(name).toLowerCase();
+        const target = typeof name === 'string' ? cleanLabel(name).toLowerCase() : null;
         for (let slot = 0; slot < items.length - 36; slot++) {
             const item = items[slot];
-            if (item && cleanLabel(item.getName()).toLowerCase() === target) return { slot, item };
+            if (!item) continue;
+            const label = cleanLabel(item.getName());
+            if (target === null ? name.test(label) : label.toLowerCase() === target) return { slot, item };
         }
         return null;
     }
@@ -470,7 +481,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     isPhone(item) {
-        return clean(item?.getName()).toLowerCase().includes(this.callMethod.toLowerCase());
+        return !!item && clean(item.getName()).toLowerCase().includes(this.callMethod.toLowerCase());
     }
 
     findPhoneHotbarSlot(inventory) {
@@ -509,7 +520,7 @@ export class SlayerMacro extends ModuleBase {
             if (Client.isInGui()) closeInventory();
             else {
                 if (++swap.openAttempts > MAX_ATTEMPTS) return this.fail('Could not open the inventory to move the phone.');
-                mc.setScreen(new InventoryScreen(mc.player));
+                Client.setCurrentScreen(new InventoryScreen(mc.player));
             }
             this.guiStability.reset();
             this.defer(0, true);
@@ -517,6 +528,7 @@ export class SlayerMacro extends ModuleBase {
         }
 
         const container = Player.getContainer();
+        if (!container) return;
         const carried = mc.player.containerMenu.getCarried();
         if (swap.step === 0) {
             if (!carried.isEmpty()) return this.fail('Clear the inventory cursor before moving the phone.');
@@ -577,13 +589,24 @@ export class SlayerMacro extends ModuleBase {
     }
 
     callMaddox() {
-        if (cleanLabel(getGuiName()) === 'Slayer') {
+        const name = cleanLabel(getGuiName());
+        if (SLAYER_MENU.test(name)) {
             this.transition(STATES.MENU);
+            return;
+        }
+        this.contactPageClicks = 0;
+        if (this.callMethod === 'Abiphone' && ABIPHONE_MENU.test(name)) {
+            this.transition(STATES.PHONE, 0, true);
             return;
         }
         if (Client.isInGui()) {
             closeInventory();
             this.defer(150, true);
+            return;
+        }
+        if (this.callMethod === '/call') {
+            ChatLib.command('call maddox');
+            this.transition(STATES.SLAYER, 0, true);
             return;
         }
         const slot = findItemInHotbar(this.callMethod);
@@ -603,7 +626,8 @@ export class SlayerMacro extends ModuleBase {
 
     handleMenu() {
         const name = cleanLabel(getGuiName());
-        const completed = name === 'Slayer' ? this.findMenuItem('Slayer Quest Complete!') : null;
+        const slayerMenu = SLAYER_MENU.test(name);
+        const completed = slayerMenu ? this.findMenuItem('Slayer Quest Complete!') : null;
         if (completed && this.state !== STATES.CLAIM) {
             this.questVerified = false;
             this.questPhase = null;
@@ -611,30 +635,32 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         switch (this.state) {
+            case STATES.SLAYER:
             case STATES.PHONE:
-                if (name === 'Slayer') {
+                if (slayerMenu) {
                     this.transition(STATES.MENU);
                     return;
                 }
-                if (name?.includes('Abiphone')) {
-                    const maddox = this.findMenuItem('Maddox the Slayer');
+                if (this.state === STATES.PHONE && ABIPHONE_MENU.test(name)) {
+                    const maddox = this.findMenuItem(MADDOX_CONTACT);
                     if (maddox) {
                         this.click(maddox, STATES.SLAYER);
                         return;
                     }
-                }
-                break;
-            case STATES.SLAYER:
-                if (name === 'Slayer') {
-                    this.transition(STATES.MENU);
-                    return;
+                    const nextPage = this.findMenuItem(/^next page\b/i);
+                    if (nextPage && this.contactPageClicks < MAX_ATTEMPTS) {
+                        this.contactPageClicks++;
+                        this.click(nextPage, STATES.PHONE);
+                        return;
+                    }
+                    if (Date.now() >= this.deadline) return this.fail('Cannot find Maddox in your Abiphone contacts.');
                 }
                 break;
             case STATES.MENU:
-                if (name === 'Slayer' && this.chooseQuest()) return;
+                if (slayerMenu && this.chooseQuest()) return;
                 break;
             case STATES.CLAIM:
-                if (name === 'Slayer' && !completed && this.findMenuItem(this.config.boss)) {
+                if (slayerMenu && !completed && this.findMenuItem(this.config.boss)) {
                     this.transition(STATES.MENU);
                     return;
                 }
