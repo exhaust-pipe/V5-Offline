@@ -66,7 +66,7 @@ export class HubSlayerMacro extends SlayerMacro {
     }
 
     checkPopulation(stage) {
-        if (!this.onIsland()) return false;
+        if (!this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
         if (stage === 'area') return this.areaPlayers === null && this.checkAreaPopulation();
         const count = this.readPopulation();
         if (this.maxPlayers > 0 && stage === 'island') {
@@ -82,7 +82,7 @@ export class HubSlayerMacro extends SlayerMacro {
         }
         this.players = count;
         if (this.maxPlayers > 0 && count !== null && count > this.maxPlayers) {
-            this.switchHub();
+            this.switchLobby();
             return true;
         }
         return stage === 'completed' && this.checkAreaPopulation();
@@ -93,11 +93,11 @@ export class HubSlayerMacro extends SlayerMacro {
             (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
         ).length;
         if (this.maxAreaPlayers <= 0 || this.areaPlayers <= this.maxAreaPlayers) return false;
-        this.switchHub(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
+        this.switchLobby(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
         return true;
     }
 
-    switchHub(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
+    switchLobby(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
         this.message(`${reason} Finding another Hub.`);
         this.questVerified = false;
         this.selectorClicks = 0;
@@ -131,6 +131,11 @@ export class HubSlayerMacro extends SlayerMacro {
     }
 
     openSelector() {
+        // A final kill can spawn the boss while walking to the selector.
+        if (this.inBossPhase()) {
+            if (Client.isInGui()) closeInventory();
+            return this.checkIsland();
+        }
         if (getGuiName()?.includes('Hub Selector')) {
             const random = this.findMenuItem('Random Hub');
             if (random) {

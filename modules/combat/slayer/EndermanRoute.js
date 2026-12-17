@@ -25,12 +25,27 @@ const GATE_COLUMNS = [-276, -275, -277];
 const PORTAL_CENTER = [-562.5, 6, -314.5];
 const END_PORTAL = PORTAL_CENTER.map(Math.floor);
 const PORTAL_APPROACH = [END_PORTAL, [-562, 7, -315], [-563, 7, -314], [-562, 7, -314]];
+const GATE_X = -616;
 const GATES = [
     { minZ: -272, maxZ: -267, entrance: [-613, 5, -270] },
     { minZ: -283, maxZ: -278, entrance: [-613, 5, -281] },
 ];
+const insideGate = (gate, y, z) => y >= 5 && y <= 11 && z >= gate.minZ && z <= gate.maxZ;
 const distance = (x, z) => Math.hypot(Player.getX() - x, Player.getZ() - z);
 const near = (point, radius) => distance(point[0] + 0.5, point[2] + 0.5) <= radius && Math.abs(Player.getY() - point[1] - 1) <= 2;
+
+export function isPortalTeleport(config, details) {
+    const { fromX: x, fromY: y, fromZ: z, toX, toY, toZ } = details;
+    if (!config.boundaryCheck(toX, toY, toZ)) return false;
+    if (config.area === 'Void Sepulture') {
+        return (
+            Math.hypot(x - PORTAL_CENTER[0], z - PORTAL_CENTER[2]) <= 1.5 &&
+            Math.abs(y - PORTAL_CENTER[1]) <= 1.5 &&
+            Math.hypot(toX - PORTAL_CENTER[0], toZ - PORTAL_CENTER[2]) > 4
+        );
+    }
+    return config.area === 'Zealot Bruiser Hideout' && Math.floor(x) === GATE_X && GATES.some((gate) => insideGate(gate, y, z));
+}
 
 export function inEndFarm(config) {
     const x = Player.getX();
@@ -261,12 +276,13 @@ export class EndermanRoute {
         const x = Player.getX();
         const z = Player.getZ();
         const gates = this.gate ? [this.gate] : GATES;
-        const gate = gates.find((entry) => x > -616 && x <= -611 && y >= 5 && y <= 11 && z >= entry.minZ && z <= entry.maxZ);
+        const gate = gates.find((entry) => x > GATE_X && x <= GATE_X + 5 && insideGate(entry, y, z));
         const entrances = gates.map((entry) => entry.entrance);
         if (!this.approach(entrances, !!gate, 'Hideout portal', now)) return;
         if (!this.gate) this.gate = gate;
+        const centerX = GATE_X + 0.5;
         const centerZ = this.gate.entrance[2] + 0.5;
-        if (Math.abs(x + 615.5) <= 0.3 && Math.abs(z - centerZ) <= 1.8) stopMovement();
-        else steer(-615.5, centerZ, false);
+        if (Math.abs(x - centerX) <= 0.3 && Math.abs(z - centerZ) <= 1.8) stopMovement();
+        else steer(centerX, centerZ, false);
     }
 }

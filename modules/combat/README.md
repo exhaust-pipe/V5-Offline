@@ -25,6 +25,20 @@
 - 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
+## Failsafe 处理
+
+三种 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
+
+| 选项                       | 默认值 | 作用                                                                   |
+| -------------------------- | ------ | ---------------------------------------------------------------------- |
+| `Lobby Failsafe Threshold` | 100    | 聊天提及（Chat Mention）和玩家干扰（Player Grief）累加到此值时换大厅。 |
+| `Exit Failsafe Threshold`  | 200    | 其他 Failsafe 事件累加到此值时停止当前 Slayer。                        |
+| `Intensity Decay per 10s`  | 5      | 每 10 秒从两项中各扣除指定数值，最低降至 0。设为 0 停止衰减。          |
+
+Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
+
+Zombie 和 Wolf 通过 Hub Selector 换厅，Enderman 经 Hub 返回末地。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+
 ## Voidgloom Seraph
 
 在 `Slayer Tier` 选择任务等级，默认 IV。各等级共用下列选项，按实际出现的机制响应。新配置使用表中的默认值，已有配置保留原来的选择。
@@ -76,7 +90,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 ## 扩展其他 Slayer
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
-2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换和停机清理。新区域可覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。新岛屿需实现 `switchLobby(reason)`，可按需覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
 3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 
 T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。
