@@ -92,7 +92,8 @@ register('step', requestPing).setDelay(1);
 
 export const getPing = () => Math.round(averagePing);
 
-export function getRecentTickGap(now, { low, high }, windowMs) {
+export function getRecentTickGap(now, range, windowMs) {
+    const { low, high } = range;
     // A correction can arrive on either side of the first ping after a stall.
     let end = now;
     for (let i = tickTimes.length - 1; i >= TICK_BASELINE_SIZE && now - end <= windowMs; i--) {
