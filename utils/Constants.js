@@ -65,6 +65,7 @@ export const StainedGlassPaneBlock = net.minecraft.world.level.block.StainedGlas
 export const MobEntity = net.minecraft.world.entity.Mob;
 export const PlayerEntity = net.minecraft.world.entity.player.Player;
 export const CreeperEntity = net.minecraft.world.entity.monster.Creeper;
+export const TextDisplay = Java.type('net.minecraft.world.entity.Display$TextDisplay');
 export const ArmorStandEntity = net.minecraft.world.entity.decoration.ArmorStand;
 export const WolfEntity = net.minecraft.world.entity.animal.wolf.Wolf;
 export const WolfVariants = net.minecraft.world.entity.animal.wolf.WolfVariants;

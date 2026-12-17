@@ -86,6 +86,14 @@ export function setItemSlot(slot) {
     if (slot >= 0 && slot <= 8 && Player.getHeldItemIndex() !== slot) ScheduleTask(() => Player.setHeldItemIndex(slot));
 }
 
+// Combat needs a full tick between selecting a slot and using it, without leaving queued swaps after a phase change.
+export function ensureHeldSlot(slot) {
+    if (!Number.isInteger(slot) || slot < 0 || slot > 8) return false;
+    if (Player.getHeldItemIndex() === slot) return true;
+    Player.setHeldItemIndex(slot);
+    return false;
+}
+
 export function getGuiName() {
     const container = Player.getContainer();
     return container ? ChatLib.removeFormatting(String(container.getName())) : null;

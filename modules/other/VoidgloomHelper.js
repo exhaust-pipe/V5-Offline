@@ -1,6 +1,9 @@
 import { ArmorStandEntity } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { setItemSlot } from '../../utils/player/Inventory';
+import { slayerOwner } from '../../utils/slayer/GenericSlayerBoss';
+import { isSlayerRunning } from '../../utils/slayer/SlayerMacro';
+import { findDeployableSlot, readyKatanaSlot } from '../../utils/slayer/VoidgloomItems';
 
 const ACTION = {
     IDLE: 'idle',
@@ -81,21 +84,11 @@ class VoidgloomHelper extends ModuleBase {
             this.pendingDeploy = false;
         }
 
+        if (isSlayerRunning()) return;
         const now = Date.now();
         const stands = World.getAllEntitiesOfType(ArmorStandEntity);
-        let detected = false;
-
-        stands.forEach((stand) => {
-            if (detected) return;
-            const standName = typeof stand.getName === 'function' ? stand.getName() : '';
-            if (!standName.includes('Spawned by')) return;
-            const name = ChatLib.removeFormatting(standName).split('by: ')[1];
-            const playerName = Player.getName ? Player.getName() : '';
-            if (!name || !playerName) return;
-            if (name.toLowerCase() === String(playerName).toLowerCase()) {
-                detected = true;
-            }
-        });
+        const player = Player.getName().toLowerCase();
+        const detected = stands.some((stand) => slayerOwner(ChatLib.removeFormatting(stand.getName())) === player);
 
         if (detected) {
             this.lastOwnStandSeen = now;
@@ -114,6 +107,12 @@ class VoidgloomHelper extends ModuleBase {
     }
 
     handleTick() {
+        if (isSlayerRunning()) {
+            this.resetAction();
+            this.pendingDeploy = false;
+            this.bossActive = false;
+            return;
+        }
         if (!this.enableDeploy) {
             this.pendingDeploy = false;
         }
@@ -126,7 +125,7 @@ class VoidgloomHelper extends ModuleBase {
         if (this.isHoldingBlacklistedItem()) return;
 
         if (this.enableDeploy && this.pendingDeploy) {
-            const deploySlot = this.findDeployableSlot();
+            const deploySlot = findDeployableSlot();
             if (deploySlot !== -1) {
                 this.beginAction(FEATURE.DEPLOY, deploySlot);
             } else {
@@ -135,10 +134,9 @@ class VoidgloomHelper extends ModuleBase {
             return;
         }
 
-        const katanaSlot = findItemInHotbar('Katana');
-        if (this.enableSoulcry && (!this.soulcryBossOnly || this.bossActive) && katanaSlot !== -1 && this.canSoulcry(katanaSlot)) {
-            this.beginAction(FEATURE.SOULCRY, katanaSlot);
-        }
+        if (!this.enableSoulcry || (this.soulcryBossOnly && !this.bossActive) || Date.now() - this.lastSoulcry <= 1000) return;
+        const katanaSlot = readyKatanaSlot();
+        if (katanaSlot !== -1) this.beginAction(FEATURE.SOULCRY, katanaSlot);
     }
 
     progressAction() {
@@ -195,27 +193,6 @@ class VoidgloomHelper extends ModuleBase {
         this.currentFeature = null;
         this.targetSlot = -1;
         this.swapBackSlot = -1;
-    }
-
-    canSoulcry(katanaSlot) {
-        if (katanaSlot === -1) return false;
-        const inv = Player.getInventory();
-        if (!inv) return false;
-        const items = inv.getItems();
-        if (!items || !items[katanaSlot]) return false;
-
-        const typeName = String(items[katanaSlot].getType().getName()).toLowerCase();
-        if (!typeName.includes('diamond sword')) return false;
-        return Date.now() - this.lastSoulcry > 1000;
-    }
-
-    findDeployableSlot() {
-        const targets = ['Power Orb', 'Flare'];
-        for (const target of targets) {
-            const slot = findItemInHotbar(target);
-            if (slot !== -1) return slot;
-        }
-        return -1;
     }
 
     isHoldingBlacklistedItem() {

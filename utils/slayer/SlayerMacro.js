@@ -1,26 +1,22 @@
-import { ArmorStandEntity } from '../../utils/Constants';
-import { ModuleBase } from '../../utils/ModuleBase';
-import { finiteNumber } from '../../utils/NumberUtils';
-import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { GuiStability } from '../../utils/player/GuiStability';
-import { clickSlot, closeInventory, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
-import { Rotations } from '../../utils/player/Rotations';
-import { Raytrace } from '../../utils/Raytrace';
-import { getArea, getTabListNames, resetAreaCache } from '../../utils/TabListUtils';
-import { Mouse } from '../../utils/Ungrab';
-import { CombatBot } from './CombatBot';
-import { AtonedHorrorBoss } from './slayer/AtonedHorrorBoss';
-import { GenericSlayerBoss } from './slayer/GenericSlayerBoss';
+import { ModuleBase } from '../ModuleBase';
+import { finiteNumber } from '../NumberUtils';
+import Pathfinder from '../pathfinder/PathFinder';
+import { GuiStability } from '../player/GuiStability';
+import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
+import { Rotations } from '../player/Rotations';
+import { getArea, resetAreaCache } from '../TabListUtils';
+import { Mouse } from '../Ungrab';
+import { CombatBot } from '../../modules/combat/CombatBot';
+import { GenericSlayerBoss } from './GenericSlayerBoss';
 
 const STATES = {
     IDLE: 'Idle',
     STARTING: 'Starting in 5 seconds',
-    WARP: 'Warping to Hub',
-    HUB: 'Checking Hub population',
+    WARP: 'Warping',
+    ISLAND: 'Checking island',
     TRAVEL: 'Traveling',
-    SELECTOR: 'Opening Hub Selector',
-    HOP: 'Switching Hub',
     PREPARE_PHONE: 'Moving phone to hotbar',
+    RESTORE_GEAR: 'Restoring hotbar equipment',
     CALL: 'Calling Maddox',
     PHONE: 'Selecting Maddox contact',
     SLAYER: 'Waiting for Slayer menu',
@@ -35,30 +31,10 @@ const STATES = {
     RESTART: 'Waiting for auto restart',
 };
 
-const SLAYERS = {
-    Zombie: {
-        boss: 'Revenant Horror',
-        maxTier: 5,
-        bossModules: { 5: AtonedHorrorBoss },
-        area: 'Crypts',
-        destination: [-146, 56, -100],
-        names: ['Crypt Ghoul', 'Golden Ghoul', 'Revenant Sycophant', 'Revenant Champion', 'Deformed Revenant', 'Atoned Champion', 'Atoned Revenant'],
-        checkVisibility: false,
-        boundaryCheck: (x, y, z) => x >= -180 && x <= -30 && y >= 30 && y <= 67 && z >= -160 && z <= -55,
-    },
-    Wolf: {
-        boss: 'Sven Packmaster',
-        maxTier: 4,
-        area: 'Ruins',
-        destination: [-225, 91, 63],
-        names: ['Wolf', 'Old Wolf', 'Pack Enforcer', 'Sven Follower', 'Sven Alpha'],
-        checkVisibility: false,
-        boundaryCheck: (x, y, z) => x >= -300 && x <= -150 && y >= 55 && y <= 155 && z >= 25 && z <= 150,
-    },
-};
+let activeSlayer = null;
+export const isSlayerRunning = () => activeSlayer !== null;
 const TIERS = ['I', 'II', 'III', 'IV', 'V'];
-const HUB_SELECTOR = [-5.5, 69, -22.5];
-const MAX_ATTEMPTS = 4;
+export const MAX_ATTEMPTS = 4;
 const MAX_NO_TARGET_ATTEMPTS = 3;
 const RESPONSE_TIMEOUT_MS = 15000;
 const NO_TARGET_TIMEOUT_MS = 10000;
@@ -72,23 +48,20 @@ const cleanLabel = (value) =>
         .replace(/\s+/g, ' ');
 const InventoryScreen = net.minecraft.client.gui.screens.inventory.InventoryScreen;
 
-class AutoSlayer extends ModuleBase {
-    constructor() {
+export class SlayerMacro extends ModuleBase {
+    constructor(config) {
         super({
-            name: 'Auto Slayer',
+            name: `Auto ${config.type} Slayer`,
             subcategory: 'Combat',
-            description: 'Automatically completes Zombie and Wolf Slayer quests.',
-            tooltip: 'Completes Zombie tier I-V and Wolf tier I-IV Slayer quests. Toggle with the Auto Slayer keybind.',
+            description: config.description,
+            tooltip: config.tooltip || 'Start with the module keybind. Requires a Slayer phone and a weapon in the selected hotbar slot.',
             autoDisableOnWorldUnload: false,
             isMacro: true,
         });
         this.bindToggleKey();
-        this.ownsCombat = false;
-        this.type = 'Zombie';
-        this.tier = 1;
+        this.config = config;
+        this.tier = config.minTier || 1;
         this.phone = 'Maddox Batphone';
-        this.maxPlayers = 5;
-        this.maxAreaPlayers = 1;
         this.weaponSlot = 1;
         this.clickDelay = { low: 200, high: 400 };
         this.actionDelay = { low: 1, high: 3 };
@@ -103,29 +76,22 @@ class AutoSlayer extends ModuleBase {
         this.state = STATES.IDLE;
         this.revision = 0;
         this.guiStability = new GuiStability();
-        this.players = null;
-        this.areaPlayers = null;
         this.completed = 0;
         this.noTargetAttempts = 0;
         this.restartQuestPending = false;
-        this.forceHubWarp = false;
+        this.forceWarp = false;
 
-        this.addMultiToggle(
-            'Slayer Type',
-            Object.keys(SLAYERS),
-            true,
-            (selected) => (this.type = selected.find((option) => option.enabled)?.name || 'Zombie'),
-            'Zombie: Revenant Horror / Atoned Horror in the Crypts. Wolf: Sven Packmaster in the Ruins. Applies on the next start.',
-            'Zombie'
-        );
-        this.addSlider(
-            'Slayer Tier',
-            1,
-            5,
-            1,
-            (value) => (this.tier = Math.max(1, Math.min(5, Math.round(finiteNumber(value, 1))))),
-            'Zombie: tier I-V. Wolf: tier I-IV. Zombie V uses safe-ground combat against Atoned Horror. Applies on the next start.'
-        );
+        const minimumTier = this.tier;
+        if (minimumTier < config.maxTier) {
+            this.addSlider(
+                'Slayer Tier',
+                this.tier,
+                config.maxTier,
+                this.tier,
+                (value) => (this.tier = Math.max(minimumTier, Math.min(config.maxTier, Math.round(finiteNumber(value, minimumTier))))),
+                `${config.type} Slayer tier, up to ${TIERS[config.maxTier - 1]}. Applies on the next start.`
+            );
+        }
         this.addMultiToggle(
             'Slayer Phone',
             ['Maddox Batphone', 'Abiphone'],
@@ -133,22 +99,6 @@ class AutoSlayer extends ModuleBase {
             (selected) => (this.phone = selected.find((option) => option.enabled)?.name || 'Maddox Batphone'),
             'Uses the selected phone from your inventory, moving it to the hotbar if needed. Abiphone requires the Maddox the Slayer contact. Applies on the next start.',
             'Maddox Batphone'
-        );
-        this.addSlider(
-            'Slayer Hub Player Limit',
-            0,
-            60,
-            5,
-            (value) => (this.maxPlayers = Math.max(0, Math.min(60, Math.round(finiteNumber(value, 5))))),
-            'Maximum Hub population, including yourself. Checked on entering a Hub and after each completed quest. Uses the Hub Selector to find a small random Hub. 0 disables this check.'
-        );
-        this.addSlider(
-            'Slayer Area Player Limit',
-            0,
-            5,
-            1,
-            (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
-            'Maximum loaded players in the Slayer area, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
         this.addSlider(
             'Slayer Weapon Slot',
@@ -172,18 +122,19 @@ class AutoSlayer extends ModuleBase {
             10,
             this.actionDelay,
             (value) => (this.actionDelay = value),
-            'Random minimum/maximum delay in seconds for commands, travel, slot changes and state changes. Boss transitions randomly keep fighting mobs for this delay or stop and turn toward the last killed mob with a +/-30 degree offset. Returning to the Slayer menu after a kill uses Click Delay.'
+            config.immediateBoss
+                ? 'Delay in seconds for commands, travel and quest changes. Boss combat starts immediately.'
+                : 'Delay in seconds for commands, travel, slot changes and state changes. On boss spawn, keep fighting briefly or turn toward the last kill.'
         );
 
         this.createOverlay([
             {
                 title: 'Status',
                 data: {
-                    State: () => this.state,
+                    State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
                     Quest: () => this.questName || 'None',
                     Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
-                    'Hub Players': () => this.players ?? 'Unknown',
-                    'Area Players': () => this.areaPlayers ?? 'Unknown',
+                    ...this.overlayFields(),
                     'Bosses Slain': () => this.completed,
                     'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
                 },
@@ -196,43 +147,35 @@ class AutoSlayer extends ModuleBase {
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
-        this.on('worldUnload', () => this.onWorldUnload());
-        this.on('worldLoad', () => {
-            if (!this.enabled) return;
-            this.stopCombat();
-            this.phoneSwap = null;
-            resetAreaCache();
-            this.players = null;
-            this.areaPlayers = null;
-            this.populationStableAt = 0;
-            this.transition(this.state === STATES.STARTING ? STATES.STARTING : STATES.HUB, 5000);
-        });
+        this.on('worldUnload', () => this.onWorldChange());
+        this.on('worldLoad', () => this.onWorldChange());
+    }
+
+    overlayFields() {
+        return {};
     }
 
     onEnable() {
+        if (activeSlayer) return this.fail(`Stop ${activeSlayer.name} first.`);
         if (CombatBot.enabled && CombatBot.isParentManaged) return this.fail('Combat Bot is already managed by another macro.');
-        if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Auto Slayer.');
-        this.config = SLAYERS[this.type] || SLAYERS.Zombie;
-        if (this.tier > this.config.maxTier) return this.fail(`${this.type} Slayer only supports tiers I-${TIERS[this.config.maxTier - 1]}.`);
-        this.ownsCombat = true;
+        if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Slayer.');
         const BossModule = this.config.bossModules?.[this.tier] || GenericSlayerBoss;
-        this.bossModule = new BossModule(this.config);
         this.questName = `${this.config.boss} ${TIERS[this.tier - 1]}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
+        this.bossModule = new BossModule({ ...this.config, combatSlot: this.combatSlot });
         this.originalSlot = Player.getHeldItemIndex();
+        activeSlayer = this;
         this.phoneSwap = null;
+        this.displacedItem = null;
         this.menuAttempts = 0;
         this.warpAttempts = 0;
-        this.hopAttempts = 0;
         this.completed = 0;
         this.noTargetAttempts = 0;
         this.restartQuestPending = false;
-        this.forceHubWarp = false;
+        this.forceWarp = false;
         this.lastCompletedAt = 0;
-        this.players = null;
-        this.areaPlayers = null;
-        this.populationStableAt = 0;
+        this.resetIsland();
         this.questVerified = false;
         this.questPhase = null;
         this.restartSeen = false;
@@ -240,7 +183,7 @@ class AutoSlayer extends ModuleBase {
         Mouse.ungrab();
         this.stopCombat();
         this.transition(STATES.STARTING, 5000);
-        this.message(`&a${this.questName}. Starting in 5 seconds; toggle Auto Slayer off to cancel.`);
+        this.message(`&a${this.questName}. Starting in 5 seconds. Toggle off to cancel.`);
     }
 
     onDisable() {
@@ -249,15 +192,15 @@ class AutoSlayer extends ModuleBase {
         this.questVerified = false;
         this.questPhase = null;
         this.recoveringSlayer = false;
-        if (!this.ownsCombat) return;
+        if (activeSlayer !== this) return;
         try {
             this.stopCombat();
             this.cancelPhoneSwap();
             this.guiStability.reset();
-            if (this.isSlayerGui(getGuiName()) || getGuiName()?.includes('Hub Selector')) closeInventory();
+            if (Player.getPlayer() && this.isSlayerGui(getGuiName())) closeInventory();
             if (Player.getPlayer()) setItemSlot(this.originalSlot);
         } finally {
-            this.ownsCombat = false;
+            activeSlayer = null;
             Mouse.regrab();
         }
         this.message('&cDisabled');
@@ -315,12 +258,13 @@ class AutoSlayer extends ModuleBase {
         this.menuClickDelay = false;
         this.lastMobTarget = null;
         this.lastKilledMobPosition = null;
-        if (!this.ownsCombat) return;
+        if (activeSlayer !== this) return;
         this.bossModule?.stop();
         CombatBot.toggle(false, true);
         CombatBot.clearExternalTargets();
         Pathfinder.resetPath();
         Client.stopMovement();
+        Client.setKey('sprint', false);
         Client.setKey('leftclick', false);
         Client.setKey('rightclick', false);
         Rotations.stop();
@@ -341,7 +285,7 @@ class AutoSlayer extends ModuleBase {
 
         if (this.recoveringSlayer && this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL) {
             if (!player.onGround()) return;
-            if (getArea() !== 'Hub') {
+            if (!this.onIsland()) {
                 this.transition(STATES.WARP);
                 return;
             }
@@ -372,130 +316,77 @@ class AutoSlayer extends ModuleBase {
                     this.defer(150, true);
                     break;
                 }
-                if (!this.forceHubWarp && getArea() === 'Hub') {
-                    this.transition(STATES.HUB);
+                if (!this.forceWarp && this.onIsland()) {
+                    this.transition(STATES.ISLAND);
                     break;
                 }
-                if (++this.warpAttempts > MAX_ATTEMPTS) return this.fail('Could not travel to the Hub.');
-                const command = this.forceHubWarp ? 'warp hub' : 'hub';
-                this.forceHubWarp = false;
+                if (++this.warpAttempts > MAX_ATTEMPTS) return this.fail(`Could not travel to ${this.config.island}. Check your warp access.`);
+                const command = this.warpCommand(this.forceWarp);
+                this.forceWarp = false;
                 ChatLib.command(command);
-                this.transition(STATES.HUB, 3000);
+                this.transition(STATES.ISLAND, 3000);
                 break;
             }
-            case STATES.HUB:
-                this.checkHub();
+            case STATES.ISLAND:
+                this.checkIsland();
                 break;
             case STATES.TRAVEL:
                 this.travel();
                 break;
-            case STATES.SELECTOR:
-                if (guiReady) this.openSelector();
-                else if (Date.now() >= this.deadline) this.fail('Hub Selector did not finish loading.');
-                break;
-            case STATES.HOP:
-                if (Date.now() >= this.deadline) {
-                    if (this.hopAttempts >= MAX_ATTEMPTS) return this.fail('Random Hub did not transfer you. Check small-Hub access.');
-                    this.selectorClicks = 0;
-                    this.transition(STATES.SELECTOR, 0, true);
-                }
-                break;
             case STATES.CALL:
-                if (!this.restartQuestPending && this.areaPlayers === null && this.checkAreaPopulation()) break;
+                if (!this.restartQuestPending && this.checkPopulation('area')) break;
                 if (guiReady) this.callMaddox();
                 else if (Date.now() >= this.deadline) this.retryMenu();
                 break;
             case STATES.PREPARE_PHONE:
-                if (Date.now() >= this.deadline) this.fail('Moving the phone to the hotbar timed out.');
+            case STATES.RESTORE_GEAR:
+                if (Date.now() >= this.deadline) this.fail('Moving the phone timed out.');
                 else if (guiReady) this.preparePhone();
                 break;
             case STATES.RESTART:
                 this.beginMenu(true);
                 break;
             default:
-                if (guiReady) this.handleMenu();
-                else if (Date.now() >= this.deadline) this.retryMenu();
+                this.tickMenu(guiReady);
                 break;
         }
     }
 
-    readPopulation() {
-        const lines = [...getTabListNames(), TabList.getHeader(), TabList.getFooter()];
-        for (const line of lines) {
-            for (const text of clean(line).split('\n')) {
-                const match = text.trim().match(/^Players\s*[:(]\s*([\d,]+)/i);
-                if (match && Number(match[1].replace(/,/g, '')) >= 1) return Number(match[1].replace(/,/g, ''));
-            }
-        }
-        return null;
+    tickMenu(guiReady) {
+        if (guiReady) this.handleMenu();
+        else if (Date.now() >= this.deadline) this.retryMenu();
     }
+
+    onIsland() {
+        return getArea() === this.config.island;
+    }
+
+    warpCommand() {
+        return this.config.warp;
+    }
+
+    resetIsland() {}
 
     checkPopulation() {
-        if (getArea() !== 'Hub') return false;
-        this.players = this.readPopulation();
-        if (this.maxPlayers > 0 && this.players !== null && this.players > this.maxPlayers) {
-            this.switchHub();
-            return true;
-        }
-        return this.checkAreaPopulation();
+        return false;
     }
 
-    checkAreaPopulation() {
-        this.areaPlayers = World.getAllPlayers().filter(
-            (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
-        ).length;
-        if (this.maxAreaPlayers <= 0 || this.areaPlayers <= this.maxAreaPlayers) return false;
-        this.switchHub(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
-        return true;
-    }
-
-    checkHub() {
-        if (getArea() !== 'Hub') {
+    checkIsland() {
+        if (!this.onIsland()) {
             if (Date.now() >= this.deadline) this.transition(STATES.WARP);
             return;
         }
-        if (this.restartQuestPending) {
-            this.beginMenu(true);
-            return;
-        }
-        const count = this.readPopulation();
-        if (this.maxPlayers > 0) {
-            if (count === null) {
-                if (Date.now() >= this.deadline) this.fail('Cannot read the Hub player count from Tab. Enable the Players widget.');
-                return;
-            }
-            if (this.players !== count || !this.populationStableAt) {
-                this.players = count;
-                this.populationStableAt = Date.now() + 1000;
-                return;
-            }
-            if (Date.now() < this.populationStableAt) return;
-        }
-        this.players = count;
         this.warpAttempts = 0;
-        const population = count === null ? 'Hub population check disabled.' : `Hub has ${count} player(s).`;
-        if (this.maxPlayers > 0 && count > this.maxPlayers) {
-            this.switchHub();
-        } else if (!this.recoveringSlayer && this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ())) {
-            this.message(`&a${population} Already in ${this.config.area}; calling Maddox.`);
+        if (this.restartQuestPending) return this.beginMenu(true);
+        if (this.checkPopulation('island')) return;
+        if (!this.recoveringSlayer && this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ())) {
+            this.message(`&aAlready in ${this.config.area}. Calling Maddox.`);
             this.beginMenu();
         } else {
-            this.message(`&a${population} Traveling to ${this.config.area}.`);
+            this.message(`&aTraveling to ${this.config.area}.`);
             this.menuAttempts = 0;
             this.pathTo([this.config.destination], STATES.CALL, this.config.area, 0, this.noTargetAttempts === 2);
         }
-    }
-
-    switchHub(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
-        this.message(`${reason} Finding another Hub.`);
-        this.questVerified = false;
-        this.restartSeen = false;
-        this.selectorClicks = 0;
-        this.selectorAimed = false;
-        if (Client.isInGui()) closeInventory();
-        const npc = this.findSelector();
-        const position = npc ? CombatBot.getTargetPosition(npc) : { x: HUB_SELECTOR[0], y: HUB_SELECTOR[1], z: HUB_SELECTOR[2] };
-        this.pathTo(CombatBot.buildPathGoals(position), STATES.SELECTOR, 'Hub Selector');
     }
 
     pathTo(goals, nextState, destination, minimum = 0, fromPlayer = false) {
@@ -523,7 +414,7 @@ class AutoSlayer extends ModuleBase {
             (success) => {
                 if (!this.enabled || this.state !== STATES.TRAVEL || this.revision !== revision) return;
                 this.pathPending = false;
-                if (success) this.transition(this.afterTravel, 0, this.afterTravel === STATES.SELECTOR);
+                if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
                 else {
                     const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
                     if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(reason);
@@ -539,58 +430,6 @@ class AutoSlayer extends ModuleBase {
                 allowWarpStarts: !this.pathFromPlayer,
             }
         );
-    }
-
-    findSelector() {
-        const named = World.getAllEntities().find((entity) => clean(entity.getName()).toLowerCase() === 'hub selector');
-        if (!named) return null;
-        return named.toMC() instanceof ArmorStandEntity ? CombatBot.resolveNametagTarget(named, World.getAllPlayers()) : named;
-    }
-
-    openSelector() {
-        if (getGuiName()?.includes('Hub Selector')) {
-            const random = this.findMenuItem('Random Hub');
-            if (random) {
-                this.hopAttempts++;
-                this.click(random, STATES.HOP, 'RIGHT');
-                return;
-            }
-            if (Date.now() >= this.deadline) this.fail('Random Hub is unavailable in the Hub Selector.');
-            return;
-        }
-        if (Client.isInGui()) {
-            closeInventory();
-            this.defer(250, true);
-            return;
-        }
-        const npc = this.findSelector();
-        if (!npc) {
-            if (Date.now() >= this.deadline) this.fail('Cannot find the Hub Selector NPC.');
-            return;
-        }
-        const position = CombatBot.getTargetPosition(npc);
-        if (CombatBot.getDistanceToPlayer(position).distance > 3.5) {
-            this.pathTo(CombatBot.buildPathGoals(position), STATES.SELECTOR, 'Hub Selector');
-            return;
-        }
-        if (this.selectorAimed) {
-            this.selectorAimed = false;
-            if (Raytrace.isLookingAtEntity(npc, 4.5)) {
-                Client.leftClick();
-                this.defer(4000, true);
-            }
-            return;
-        }
-        if (this.selectorClicks >= MAX_ATTEMPTS || Date.now() >= this.deadline) return this.fail('Hub Selector did not open.');
-        if (Rotations.active) return;
-        this.selectorClicks++;
-        const revision = this.revision;
-        Rotations.lookAtVector([position.x, position.y + 1.5, position.z]);
-        Rotations.onComplete(() => {
-            if (!this.enabled || this.state !== STATES.SELECTOR || revision !== this.revision) return;
-            this.selectorAimed = true;
-            this.defer(0, true);
-        });
     }
 
     isSlayerGui(name) {
@@ -661,7 +500,7 @@ class AutoSlayer extends ModuleBase {
             if (source < 9 || source >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
             const target = this.findPhoneHotbarSlot(inventory);
             if (target === -1) return this.fail('No hotbar slot is available for the phone.');
-            this.phoneSwap = { source, target, step: 0, openAttempts: 0 };
+            this.phoneSwap = { source, target: 36 + target, step: 0, openAttempts: 0 };
         }
 
         const swap = this.phoneSwap;
@@ -682,6 +521,10 @@ class AutoSlayer extends ModuleBase {
         if (swap.step === 0) {
             if (!carried.isEmpty()) return this.fail('Clear the inventory cursor before moving the phone.');
             if (!this.isPhone(container.getStackInSlot(swap.source))) return this.fail('The phone moved out of its inventory slot.');
+            const displaced = container.getStackInSlot(swap.target);
+            const itemName = displaced && clean(displaced.getName());
+            if (swap.phase && itemName !== swap.itemName) return this.fail('The item swapped with the phone moved. Check your hotbar.');
+            swap.itemName = itemName;
             if (clickSlot(swap.source)) {
                 swap.step = 1;
                 this.defer(0, true);
@@ -690,13 +533,13 @@ class AutoSlayer extends ModuleBase {
         }
         if (swap.step === 1) {
             if (!this.isPhone(Item.fromMC(carried))) return;
-            if (clickSlot(36 + swap.target)) {
+            if (clickSlot(swap.target)) {
                 swap.step = 2;
                 this.defer(0, true);
             }
             return;
         }
-        if (!this.isPhone(inventory.getStackInSlot(swap.target))) return;
+        if (!this.isPhone(container.getStackInSlot(swap.target))) return;
         if (!carried.isEmpty()) {
             if (swap.step === 3) return;
             if (container.getStackInSlot(swap.source)) return this.fail('The original phone slot is occupied; cannot finish the swap.');
@@ -709,7 +552,15 @@ class AutoSlayer extends ModuleBase {
 
         this.phoneSwap = null;
         closeInventory();
-        setItemSlot(swap.target);
+        if (swap.phase) {
+            this.displacedItem = null;
+            this.startCombat(swap.phase, swap.newQuest);
+            return;
+        }
+        if (this.config.restoreDisplacedItem && swap.itemName) {
+            this.displacedItem = { source: swap.target, target: swap.source, itemName: swap.itemName };
+        }
+        ensureHeldSlot(swap.target - 36);
         this.transition(STATES.CALL);
     }
 
@@ -742,8 +593,7 @@ class AutoSlayer extends ModuleBase {
             return;
         }
         if (slot === this.combatSlot) return this.fail('The phone is occupying the Slayer Weapon Slot.');
-        if (Player.getHeldItemIndex() !== slot) {
-            setItemSlot(slot);
+        if (!ensureHeldSlot(slot)) {
             this.defer(150);
             return;
         }
@@ -859,12 +709,9 @@ class AutoSlayer extends ModuleBase {
             this.stopCombat();
             this.restartQuestPending = false;
             this.recoveringSlayer = false;
-            this.forceHubWarp = false;
+            this.forceWarp = false;
             this.warpAttempts = 0;
-            this.hopAttempts = 0;
-            this.players = null;
-            this.areaPlayers = null;
-            this.populationStableAt = 0;
+            this.resetIsland();
             closeInventory();
             this.transition(STATES.STARTING, 5000);
             return true;
@@ -875,9 +722,15 @@ class AutoSlayer extends ModuleBase {
     }
 
     startCombat(phase, newQuest = false) {
+        if (this.displacedItem) {
+            if (Client.isInGui()) closeInventory();
+            this.phoneSwap = { ...this.displacedItem, step: 0, openAttempts: 0, phase, newQuest };
+            this.transition(STATES.RESTORE_GEAR, 0, true);
+            return;
+        }
         this.questPhase = phase;
         const switchingToBoss = this.state === STATES.MOBS && phase === STATES.BOSS;
-        if (switchingToBoss) {
+        if (switchingToBoss && !this.config.immediateBoss) {
             if (!this.pendingBoss) {
                 const spawnPoint = this.lastKilledMobPosition;
                 const turnToBoss = Math.random() < 0.5 && spawnPoint !== null;
@@ -920,7 +773,7 @@ class AutoSlayer extends ModuleBase {
             }
             if (Date.now() < pending.readyAt) return;
         }
-        const bossOrigin = switchingToBoss ? this.pendingBoss.origin : { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
+        const bossOrigin = this.pendingBoss?.origin || this.lastKilledMobPosition || { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
         this.stopCombat();
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
@@ -934,10 +787,9 @@ class AutoSlayer extends ModuleBase {
             blacklistOnPathFailure: true,
         };
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
-        setItemSlot(this.combatSlot);
+        ensureHeldSlot(this.combatSlot);
         this.transition(phase);
-        if (switchingToBoss) {
-            // The selected delay or turn has already completed before entering boss combat.
+        if (switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
             this.readyAt = Date.now();
             this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
         }
@@ -993,22 +845,17 @@ class AutoSlayer extends ModuleBase {
             }
             return;
         }
-        if (!Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
+        const bossControlsSlot = this.state === STATES.BOSS && this.bossModule.controlsWeapon;
+        if (!bossControlsSlot && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
             if (this.state === STATES.BOSS) this.bossModule.pause();
             else CombatBot.toggle(false, true);
-            setItemSlot(this.combatSlot);
+            ensureHeldSlot(this.combatSlot);
             this.defer();
             return;
         }
         if (CombatBot.enabled && !CombatBot.isParentManaged) CombatBot.toggle(false);
-        let hasTarget;
-        if (this.state === STATES.BOSS) hasTarget = this.bossModule.tick();
-        else {
-            CombatBot.setExternalTargets(CombatBot.findMob(this.config), this.combatOptions);
-            CombatBot.toggle(true, true);
-            const targets = CombatBot.getTargets();
-            hasTarget = targets.some((target) => CombatBot.isTargetUsable(target, targets));
-        }
+        const hasTarget =
+            this.state === STATES.BOSS ? this.bossModule.tick() : CombatBot.fightExternalTargets(CombatBot.findMob(this.config), this.combatOptions);
         if (this.pendingBoss) this.noTargetSince = null;
         else if (hasTarget) {
             this.noTargetSince = null;
@@ -1029,10 +876,10 @@ class AutoSlayer extends ModuleBase {
             this.message(`&e${reason} Returning to ${this.config.area} to retry.`);
             this.pathTo([this.config.destination], STATES.CALL, this.config.area);
         } else if (this.noTargetAttempts === 2) {
-            this.message(`&e${reason} Warping to Hub, then returning to ${this.config.area} to retry.`);
+            this.message(`&e${reason} Warping to ${this.config.island}, then returning to ${this.config.area} to retry.`);
             this.stopCombat();
             this.recoveringSlayer = true;
-            this.forceHubWarp = true;
+            this.forceWarp = true;
             this.warpAttempts = 0;
             this.transition(STATES.WARP);
         } else {
@@ -1048,7 +895,7 @@ class AutoSlayer extends ModuleBase {
         this.lastCompletedAt = Date.now();
         this.completed++;
         this.questPhase = null;
-        if (this.checkPopulation()) return;
+        if (this.checkPopulation('completed')) return;
         if (this.restartSeen) {
             this.startCombat(STATES.MOBS, true);
             return;
@@ -1073,20 +920,15 @@ class AutoSlayer extends ModuleBase {
         }
     }
 
-    onWorldUnload() {
+    onWorldChange() {
         if (!this.enabled) return;
         const starting = this.state === STATES.STARTING;
         this.stopCombat();
         this.phoneSwap = null;
         this.questVerified = false;
         this.restartSeen = false;
-        this.hopAttempts = 0;
-        this.players = null;
-        this.areaPlayers = null;
-        this.populationStableAt = 0;
+        this.resetIsland();
         resetAreaCache();
-        this.transition(starting ? STATES.STARTING : STATES.HUB, 5000);
+        this.transition(starting ? STATES.STARTING : STATES.ISLAND, 5000);
     }
 }
-
-new AutoSlayer();

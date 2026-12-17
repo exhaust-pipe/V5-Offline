@@ -1,0 +1,165 @@
+import { angleToPlayer } from '../../../utils/Math';
+import Pathfinder from '../../../utils/pathfinder/PathFinder';
+import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
+import { ensureHeldSlot } from '../../../utils/player/Inventory';
+import { Rotations } from '../../../utils/player/Rotations';
+import { Raytrace } from '../../../utils/Raytrace';
+import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
+import { findAbilitySlot } from '../../../utils/slayer/VoidgloomItems';
+import { CombatBot } from '../CombatBot';
+import { VoidgloomGear } from './VoidgloomGear';
+import { VoidgloomLasers } from './VoidgloomLasers';
+import { VoidgloomMovement } from './VoidgloomMovement';
+import { VoidgloomTracker } from './VoidgloomTracker';
+
+export class VoidgloomBoss extends GenericSlayerBoss {
+    constructor(config) {
+        super(config);
+        this.controlsWeapon = true;
+        this.mechanic = null;
+        this.combatOptions.tickTarget = (target) => this.fightTarget(target);
+        this.gear = new VoidgloomGear(config);
+    }
+
+    start(origin) {
+        super.start(origin);
+        this.status = 'Finding your Seraph';
+        this.tracker = new VoidgloomTracker();
+        this.lasers = new VoidgloomLasers();
+        this.movement = new VoidgloomMovement(this.config, this.gear);
+        this.gear.summonedRound = 0;
+        this.bowStalledRound = 0;
+        this.bowProgressAt = 0;
+        this.nextRecoveryAt = 0;
+        this.recoverUntil = 0;
+    }
+
+    readVitals(text) {
+        this.gear.readVitals(text);
+    }
+
+    pause() {
+        this.setMechanic(null);
+        Client.setKey('shift', false);
+        Client.setKey('sprint', false);
+        super.pause();
+    }
+
+    stop() {
+        super.stop();
+        this.tracker = null;
+        this.lasers = null;
+        this.movement = null;
+    }
+
+    setMechanic(name) {
+        if (this.mechanic === name) return;
+        if (this.mechanic === 'HITSHIELD') this.bowProgressAt = 0;
+        this.movement?.stop();
+        this.mechanic = name;
+        CombatBot.setState(name || 'IDLE');
+    }
+
+    fightTarget(target) {
+        const position = CombatBot.getTargetPosition(target);
+        const now = Date.now();
+        const boss = target && target.toMC();
+        const previousHits = this.tracker?.hits;
+        if (position && this.tracker) this.tracker.update(boss, position, now);
+        if (!position || !this.tracker || this.tracker.ownerMismatch) {
+            if (this.tracker && this.tracker.ownerMismatch) {
+                this.target = null;
+                CombatBot.setTarget(null);
+            }
+            this.setMechanic(null);
+            Client.setKey('shift', false);
+            this.status = 'Finding your Seraph';
+            ensureHeldSlot(this.config.combatSlot);
+            return true;
+        }
+        const distance = CombatBot.getDistanceToPlayer(position);
+        const jump = this.lasers.update(boss, position, this.tracker.foreign, now);
+        const radiation = this.lasers.mountedAt !== null;
+        const { glyph, hits } = this.tracker;
+        if (hits !== previousHits) this.bowProgressAt = 0;
+        if (glyph) {
+            this.setMechanic('YANG_GLYPH');
+            this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
+            this.movement.touchGlyph(glyph, now, radiation);
+            if (jump) Client.setKey('space', true);
+            return true;
+        }
+        const head = this.tracker.gazeTarget(now);
+        if (radiation || head) {
+            this.setMechanic(radiation ? 'RADIATION' : 'NUKEKUBI');
+            this.status = radiation ? 'Radiation' : '';
+            if (head) {
+                this.status += (radiation ? ' + ' : '') + 'Nukekubi (' + this.tracker.heads.size + ')';
+                Rotations.lookAtVector(head, { precision: 1 });
+            } else CombatBot.trackTarget();
+            this.movement.keepDistance(position, distance.distanceFlat, radiation ? 4 : 2.5);
+            Client.setKey('space', jump);
+            return this.defend(now, distance.distance);
+        }
+
+        const health = this.gear.healthRatio(now);
+        if (this.config.healing && health < 0.3 && now >= this.nextRecoveryAt) {
+            this.recoverUntil = now + 900;
+            this.nextRecoveryAt = now + 4000;
+        }
+        if (now < this.recoverUntil && health < 0.5) {
+            this.setMechanic('RECOVERY');
+            this.status = 'Recovering health';
+            CombatBot.trackTarget();
+            this.movement.keepDistance(position, distance.distanceFlat, 5);
+            return this.defend(now, distance.distance);
+        }
+
+        if (hits && this.config.shortbow && this.tryBow(target, position, distance, now)) return true;
+
+        this.setMechanic(null);
+        this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
+        if (Aote.originalSlot !== -1 && Pathfinder.isPathing()) {
+            Client.setKey('shift', false);
+            return false;
+        }
+        if (!Pathfinder.isPathing() && this.gear.support(now, distance.distance, this.tracker)) return true;
+        Client.setKey('shift', this.config.sneak && distance.distanceFlat <= 3.2 && !Pathfinder.isPathing());
+        // Once the melee slot is ready Combat Bot can resume its ordinary pathing and attacks.
+        return !ensureHeldSlot(this.config.combatSlot);
+    }
+
+    defend(now, distance) {
+        if (!this.gear.support(now, distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
+        return true;
+    }
+
+    tryBow(target, position, distance, now) {
+        if (this.movement.waitingForWarp(now)) return true;
+        const { hits, shieldRound } = this.tracker;
+        if (this.bowStalledRound === shieldRound || distance.distance > 16 || !CombatBot.canSeeTarget(target)) return false;
+        const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
+        if (bow < 0) return false;
+        if (distance.distanceFlat <= 2.8) {
+            if (!this.config.retreat || now < this.movement.nextRetreatAt) return false;
+            this.setMechanic('HITSHIELD');
+            return this.movement.retreat(position, now);
+        }
+        if (!this.bowProgressAt) this.bowProgressAt = now;
+        if (now - this.bowProgressAt > 2000) {
+            this.bowStalledRound = shieldRound;
+            return false;
+        }
+        this.setMechanic('HITSHIELD');
+        this.status = 'Hitshield ' + hits + ' (bow)';
+        const aim = Rotations.getAimPoint(target);
+        if (!aim) return false;
+        Rotations.lookAtVector(aim, { precision: 1 });
+        this.movement.keepDistance(position, distance.distanceFlat, 5);
+        if (this.gear.support(now, distance.distance, this.tracker) || !ensureHeldSlot(bow)) return true;
+        if (now >= CombatBot.nextAttackAt && angleToPlayer(aim).distance < 4 && Raytrace.isLookingAtEntity(target, 17)) {
+            CombatBot.clickMouse(now, 100);
+        }
+        return true;
+    }
+}
