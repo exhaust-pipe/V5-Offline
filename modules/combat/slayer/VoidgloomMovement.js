@@ -3,6 +3,7 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Raytrace } from '../../../utils/Raytrace';
+import { stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';
@@ -30,6 +31,26 @@ export class VoidgloomMovement {
         CombatBot.cancelPath();
         this.approach = null;
         stopMovement();
+    }
+
+    shouldStepDown(boss, distanceFlat) {
+        const player = Player.getPlayer();
+        if (!player.onGround() || distanceFlat <= 2.8 || player.isWithinEntityInteractionRange(boss, 0)) return false;
+        const forward = Number(Client.isKeyDown('w')) - Number(Client.isKeyDown('s'));
+        const side = Number(Client.isKeyDown('d')) - Number(Client.isKeyDown('a'));
+        if (!forward && !side) return false;
+        const angle = (Player.getYaw() * Math.PI) / 180 + Math.atan2(side, forward);
+        const dx = -Math.sin(angle);
+        const dz = Math.cos(angle);
+        if (dx * (boss.getX() - Player.getX()) + dz * (boss.getZ() - Player.getZ()) < distanceFlat * 0.7) return false;
+
+        const ahead = player
+            .getBoundingBox()
+            .move(dx * 0.5, 0, dz * 0.5)
+            .setMaxY(Player.getY() + 1.8);
+        // Only release sneak when it would stop this stride and there is a safe lower landing.
+        if (!World.getWorld().noBlockCollision(player, ahead.expandTowards(0, -player.maxUpStep(), 0))) return false;
+        return stride(player, dx, dz, 1.2, 3.1, false, (point) => CombatBot.isRoamPositionSafe(point)) === WALK;
     }
 
     canWarp(now) {

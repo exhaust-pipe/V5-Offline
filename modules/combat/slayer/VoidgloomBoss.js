@@ -143,7 +143,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.setMechanic(null);
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
         const pathing = Pathfinder.isPathing();
-        setSneak(this.config.sneak && !pathing);
+        setSneak(this.config.sneak && !pathing && !this.movement.shouldStepDown(boss, distance.distanceFlat));
         if (pathing) {
             this.gear.pending = null;
             if (Aote.originalSlot !== -1) return false;
