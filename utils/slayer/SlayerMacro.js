@@ -37,6 +37,7 @@ const TIERS = ['I', 'II', 'III', 'IV', 'V'];
 export const MAX_ATTEMPTS = 4;
 const MAX_NO_TARGET_ATTEMPTS = 3;
 const RESPONSE_TIMEOUT_MS = 15000;
+const AUTO_RESTART_WAIT_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
 const RESPAWN_SETTLE_MS = 1000;
@@ -117,7 +118,7 @@ export class SlayerMacro extends ModuleBase {
             2000,
             this.clickDelay,
             (value) => (this.clickDelay = value),
-            'Random minimum/maximum delay in milliseconds for menu clicks, inventory interactions and phone use. Attacks use Combat Bot CPS.'
+            'Random delay for menus, inventory, phone use and boss items. Melee attacks use Combat Bot CPS.'
         );
         this.addRangeSlider(
             'Slayer Action Delay (s)',
@@ -166,7 +167,7 @@ export class SlayerMacro extends ModuleBase {
         this.questName = `${this.config.boss} ${TIERS[this.tier - 1]}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
-        this.bossModule = new BossModule({ ...this.config, combatSlot: this.combatSlot });
+        this.bossModule = new BossModule({ ...this.config, combatSlot: this.combatSlot, clickDelay: () => this.randomDelay(true) });
         this.originalSlot = Player.getHeldItemIndex();
         activeSlayer = this;
         this.phoneSwap = null;
@@ -181,7 +182,6 @@ export class SlayerMacro extends ModuleBase {
         this.resetIsland();
         this.questVerified = false;
         this.questPhase = null;
-        this.restartSeen = false;
         this.recoveringSlayer = false;
         Mouse.ungrab();
         this.stopCombat();
@@ -225,7 +225,6 @@ export class SlayerMacro extends ModuleBase {
         this.recoveringSlayer = true;
         this.questVerified = false;
         this.questPhase = null;
-        this.restartSeen = false;
         this.staleScoreboardPhase = null;
         this.menuAttempts = 0;
         this.warpAttempts = 0;
@@ -251,6 +250,7 @@ export class SlayerMacro extends ModuleBase {
     transition(state, minimum = 0, click = false) {
         this.revision++;
         this.state = state;
+        this.phoneReadySlot = -1;
         this.noTargetSince = null;
         this.defer(minimum, click);
         this.guiStability.reset();
@@ -258,6 +258,7 @@ export class SlayerMacro extends ModuleBase {
 
     stopCombat() {
         this.pendingBoss = null;
+        this.autoRestartUntil = 0;
         this.menuClickDelay = false;
         this.lastMobTarget = null;
         this.lastKilledMobPosition = null;
@@ -284,6 +285,14 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         const guiReady = this.guiStability.update();
+        if (
+            this.autoRestartUntil &&
+            (this.state === STATES.RESTART || this.state === STATES.CALL) &&
+            (this.restartConfirmed || this.scoreboardPhase(true) === STATES.MOBS)
+        ) {
+            this.startCombat(STATES.MOBS, true);
+            return;
+        }
         if (Date.now() < this.readyAt) return;
 
         if (this.recoveringSlayer && this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL) {
@@ -348,7 +357,7 @@ export class SlayerMacro extends ModuleBase {
                 else if (guiReady) this.preparePhone();
                 break;
             case STATES.RESTART:
-                this.beginMenu(true);
+                if (Date.now() >= this.autoRestartUntil) this.transition(STATES.CALL);
                 break;
             default:
                 this.tickMenu(guiReady);
@@ -576,8 +585,9 @@ export class SlayerMacro extends ModuleBase {
         if (this.config.restoreDisplacedItem && swap.itemName) {
             this.displacedItem = { source: swap.target, target: swap.source, itemName: swap.itemName };
         }
-        ensureHeldSlot(swap.target - 36);
-        this.transition(STATES.CALL);
+        this.transition(STATES.CALL, 0, true);
+        this.phoneReadySlot = swap.target - 36;
+        ensureHeldSlot(this.phoneReadySlot);
     }
 
     cancelPhoneSwap() {
@@ -620,8 +630,9 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         if (slot === this.combatSlot) return this.fail('The phone is occupying the Slayer Weapon Slot.');
-        if (!ensureHeldSlot(slot)) {
-            this.defer(150);
+        if (!ensureHeldSlot(slot) || this.phoneReadySlot !== slot) {
+            this.phoneReadySlot = slot;
+            this.defer(0, true);
             return;
         }
         Client.rightClick();
@@ -633,6 +644,7 @@ export class SlayerMacro extends ModuleBase {
         const slayerMenu = SLAYER_MENU.test(name);
         const completed = slayerMenu ? this.findMenuItem('Slayer Quest Complete!') : null;
         if (completed && this.state !== STATES.CLAIM) {
+            this.autoRestartUntil = 0;
             this.questVerified = false;
             this.questPhase = null;
             this.click(completed, STATES.CLAIM);
@@ -807,7 +819,6 @@ export class SlayerMacro extends ModuleBase {
         this.stopCombat();
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
-        this.restartSeen = false;
         this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
         this.combatOptions = {
             roam: true,
@@ -826,11 +837,20 @@ export class SlayerMacro extends ModuleBase {
         this.bossStartedAt = this.readyAt;
     }
 
-    scoreboardPhase() {
+    scoreboardPhase(requireProgress = false) {
         const lines = (Scoreboard.getLines() || []).map((line) => cleanLabel(line?.getName?.() ?? line));
-        if (!lines.some((line) => /\bSlayer\s+Quest\b/i.test(line))) return null;
-        if (lines.some((line) => /\bBoss slain\s*!/i.test(line))) return STATES.RESTART;
-        return lines.some((line) => /\bSlay\s+the\s+boss\b/i.test(line)) ? STATES.BOSS : STATES.MOBS;
+        const heading = lines.findIndex((line) => /\bSlayer Quest\b/i.test(line));
+        if (heading === -1) return null;
+        const quest = lines.slice(heading, heading + 4);
+        if (quest.some((line) => /\bBoss slain\s*!/i.test(line))) return STATES.RESTART;
+        if (quest.some((line) => /\b(?:Slay the boss|Boss spawning)\b/i.test(line))) return STATES.BOSS;
+        if (requireProgress) {
+            const title = quest.find((line) => / [IVX]+$/i.test(line))?.replace(/^Slayer Quest:\s*/i, '');
+            if (title && title.toLowerCase() !== this.questName.toLowerCase()) return null;
+            const progress = quest.join(' ').match(/\b([\d,.]+[kmb]?)\s*\/\s*([\d,.]+[kmb]?)\s*\)?\s*(?:Combat(?: XP)?|Kills?)\b/i);
+            if (!progress || progress[1] === progress[2]) return null;
+        }
+        return STATES.MOBS;
     }
 
     rememberMobKill(entity) {
@@ -849,12 +869,12 @@ export class SlayerMacro extends ModuleBase {
             }
             if (CombatBot.isCombatTargetCandidate(CombatBot.target, true)) this.lastMobTarget = CombatBot.target;
         }
-        let phase = this.scoreboardPhase();
+        let phase = this.scoreboardPhase(this.state === STATES.BOSS);
         // Auto-restart chat can arrive before the previous quest disappears from the scoreboard.
         if (phase === this.staleScoreboardPhase) phase = null;
         else this.staleScoreboardPhase = null;
-        if (phase === STATES.RESTART) {
-            this.finishQuest();
+        if (phase === STATES.RESTART || (this.state === STATES.BOSS && phase === STATES.MOBS)) {
+            this.finishQuest(phase === STATES.MOBS);
             return;
         }
         if (this.state === STATES.MOBS && (phase === STATES.BOSS || this.pendingBoss)) {
@@ -899,7 +919,6 @@ export class SlayerMacro extends ModuleBase {
 
     retryNoTarget(timeout) {
         this.questVerified = false;
-        this.restartSeen = false;
         this.noTargetAttempts = Math.min(this.noTargetAttempts + 1, MAX_NO_TARGET_ATTEMPTS);
         const reason = `No Slayer target for ${timeout / 1000} seconds (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}). ${this.locationDetails()}`;
         if (this.noTargetAttempts === 1) {
@@ -919,33 +938,52 @@ export class SlayerMacro extends ModuleBase {
         }
     }
 
-    finishQuest() {
+    finishQuest(restarted = false) {
         if (this.state !== STATES.MOBS && this.state !== STATES.BOSS) return;
-        if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < 5000) return;
+        if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < AUTO_RESTART_WAIT_MS) {
+            this.staleScoreboardPhase = this.scoreboardPhase();
+            return;
+        }
         this.lastCompletedAt = Date.now();
         this.completed++;
         this.questPhase = null;
         if (this.checkPopulation('completed')) return;
-        if (this.restartSeen) {
+        if (restarted) {
             this.startCombat(STATES.MOBS, true);
             return;
         }
         this.stopCombat();
+        this.restartConfirmed = false;
+        this.autoRestartUntil = Date.now() + AUTO_RESTART_WAIT_MS;
         this.menuClickDelay = true;
+        this.menuAttempts = 0;
         this.transition(STATES.RESTART);
     }
 
     onChat(message) {
         if (!this.enabled) return;
+        for (const line of message.split(/\r?\n/)) {
+            this.onQuestLine(
+                line
+                    .trim()
+                    .replace(/\s+/g, ' ')
+                    .replace(/^Auto-Slayer:\s*/i, '')
+            );
+        }
+    }
+
+    onQuestLine(message) {
         if (/^You cannot afford to start this quest!/i.test(message)) return this.fail('Not enough coins to start the Slayer quest.');
         if (/^☠ You |^SLAYER QUEST FAILED!/i.test(message)) return this.recoverSlayer('The player died or the Slayer quest failed.');
         if (!this.questVerified) return;
-        if (message === 'SLAYER QUEST STARTED!') {
-            if (this.state === STATES.BOSS || this.pendingBoss) this.restartSeen = true;
+        const namedRestart = this.autoRestartUntil && message.replace(/!$/, '').toLowerCase() === 'slayer quest: ' + this.questName.toLowerCase();
+        if (namedRestart || /^SLAYER QUEST STARTED!/i.test(message)) {
+            if (this.state === STATES.BOSS || this.pendingBoss) this.finishQuest(true);
+            else if (this.state === STATES.PREPARE_PHONE && this.autoRestartUntil) this.restartConfirmed = true;
             else if ([STATES.RESTART, STATES.ACCEPT, STATES.CALL, STATES.PHONE, STATES.SLAYER, STATES.MENU].includes(this.state)) {
                 this.startCombat(STATES.MOBS, true);
             }
-        } else if (message === 'NICE! SLAYER BOSS SLAIN!') {
+        } else if (/^(?:NICE! SLAYER BOSS SLAIN!|SLAYER QUEST COMPLETED?!)/i.test(message)) {
             this.finishQuest();
         }
     }
@@ -956,7 +994,6 @@ export class SlayerMacro extends ModuleBase {
         this.stopCombat();
         this.phoneSwap = null;
         this.questVerified = false;
-        this.restartSeen = false;
         this.resetIsland();
         resetAreaCache();
         this.transition(starting ? STATES.STARTING : STATES.ISLAND, 5000);

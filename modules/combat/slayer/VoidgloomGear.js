@@ -1,4 +1,4 @@
-import { findAbilitySlot, findDeployableSlot, readyKatanaSlot } from '../../../utils/slayer/VoidgloomItems';
+import { findAbilitySlot, findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../../utils/slayer/VoidgloomItems';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { getCurrentMana } from '../../../utils/Utils';
 
@@ -10,6 +10,8 @@ export class VoidgloomGear {
         this.healthAt = 0;
         this.manaAt = 0;
         this.blockedUntil = 0;
+        this.pending = null;
+        this.nextUseAt = 0;
     }
 
     readVitals(text) {
@@ -42,7 +44,20 @@ export class VoidgloomGear {
         return now >= this.blockedUntil && (mana === null || mana >= cost);
     }
 
-    use(now, key, getSlot, delay, mana = 0, round = 0) {
+    prepareClick(now, key, slot) {
+        pauseMelee();
+        Client.setKey('shift', false);
+        if (!ensureHeldSlot(slot) || this.pending?.key !== key || this.pending.slot !== slot) {
+            this.pending = { key, slot, readyAt: now + this.config.clickDelay() };
+            return false;
+        }
+        if (now < this.pending.readyAt || Player.getPlayer().isUsingItem() || Client.getMinecraft().gameMode.isDestroying()) return false;
+        this.pending = null;
+        this.nextUseAt = now + this.config.clickDelay();
+        return true;
+    }
+
+    use(now, key, getSlot, cooldown, mana = 0, round = 0) {
         if (now < (this.cooldowns[key] || 0) || now < this.blockedUntil) return false;
         const slot = getSlot();
         if (slot < 0) {
@@ -58,16 +73,25 @@ export class VoidgloomGear {
             this.cooldowns[key] = now + 500;
             return false;
         }
-        Client.setKey('shift', false);
-        if (ensureHeldSlot(slot)) {
+        if (this.prepareClick(now, key, slot)) {
             Client.rightClick();
-            this.cooldowns[key] = now + delay;
+            this.cooldowns[key] = now + cooldown;
             if (key === 'summon') this.summonedRound = round;
         }
         return true;
     }
 
     support(now, distance, tracker, defensive = false) {
+        if (now < this.nextUseAt) {
+            pauseMelee();
+            return true;
+        }
+        const busy = this.chooseAbility(now, distance, tracker, defensive);
+        if (!busy) this.pending = null;
+        return busy;
+    }
+
+    chooseAbility(now, distance, tracker, defensive) {
         const health = this.healthRatio(now);
         if (this.config.healing) {
             if (health < 0.45 && this.use(now, 'sword', () => findAbilitySlot('Zombie Sword'), 900, 35)) return true;
@@ -84,7 +108,7 @@ export class VoidgloomGear {
             if (this.use(now, 'summon', () => findAbilitySlot('Reaper Scythe', 'Summoning Ring', 'Necromancer Sword'), 1500, 0, tracker.shieldRound))
                 return true;
         }
-        if (this.config.soulcry && this.use(now, 'soulcry', () => readyKatanaSlot(this.config.combatSlot), 4000, 50)) return true;
+        if (this.config.soulcry && this.use(now, 'soulcry', () => soulcrySlot(this.config.combatSlot), SOULCRY_COOLDOWN_MS, 200)) return true;
         if (this.config.buffs && !tracker.hits && distance < 4.5 && health >= 0.6) {
             if (this.use(now, 'tuba', () => findAbilitySlot('Weird Tuba'), 20100, 200)) return true;
             if (this.use(now, 'veil', () => findAbilitySlot('Fire Veil Wand'), 5100, 150)) return true;
