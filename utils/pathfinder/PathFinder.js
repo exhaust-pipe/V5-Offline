@@ -141,12 +141,13 @@ class Finder {
         const walkArrivalHeightTolerance = options?.walkArrivalHeightTolerance;
         this.walkArrivalHeightTolerance = Number.isFinite(walkArrivalHeightTolerance) && walkArrivalHeightTolerance >= 0 ? walkArrivalHeightTolerance : null;
         if (!preserveRecalculateAttempts) {
+            NonChangeRecovery.resetTracking();
             this.entityTarget = options?.entityTarget || null;
             this.entityTargetResolver = options && typeof options.resolveEntityTarget === 'function' ? options.resolveEntityTarget : null;
             this.entityGoalOffsets = this.createEntityGoalOffsets(end, this.entityTarget);
             this.entityTrackDistance = Number.isFinite(options?.entityTrackDistance) && options.entityTrackDistance > 0 ? options.entityTrackDistance : 8;
             this.pitchJitter = options?.pitchJitter ?? null;
-            this.pathValidator = typeof options?.pathValidator === 'function' ? options.pathValidator : null;
+            this.pathValidator = options && typeof options.pathValidator === 'function' ? options.pathValidator : null;
             this.silent = options?.silent === true;
             this.addAvoidPoints(options?.avoidPoints, options?.avoidRadius);
         }
@@ -199,6 +200,9 @@ class Finder {
         PathExecutor.execute();
 
         this.tick = register('tick', () => {
+            // A backup can finish and unregister this handler during the same tick.
+            if (!this.tick || Movement.isBackingUp()) return;
+
             if (Swift.isSearching()) {
                 if (this.searchStartedAt > 0 && Date.now() - this.searchStartedAt > this.SEARCH_TIMEOUT_MS) {
                     if (PathConfig.PATHFINDING_DEBUG) {
@@ -244,12 +248,13 @@ class Finder {
                 return;
             }
 
-            if (this.pathValidator && this.validatedPathResult !== result) {
-                if (!this.pathValidator(result.path)) {
+            if (this.validatedPathResult !== result) {
+                if (this.pathValidator && !this.pathValidator(result.path)) {
                     this.recalculate('unsafe_path');
                     return;
                 }
                 this.validatedPathResult = result;
+                this.updatePathSignatureState(result);
             }
 
             if (!this.saidInfo && this.calledFromFile && PathConfig.PATHFINDING_DEBUG) {
@@ -261,7 +266,6 @@ class Finder {
                 }
                 this.saidInfo = true;
             }
-            this.updatePathSignatureState(result);
 
             if (!this.handleStartPointWarp(result)) return;
 
@@ -297,6 +301,15 @@ class Finder {
                 this.applyPathRuntimeHints(result);
                 Movement.beginMovement();
 
+                const inFluid = Jump.isPlayerInFluid();
+                if (inFluid || NonChangeRecovery.getFluidTarget()) {
+                    Recovery.stop();
+                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, Jump.lastNearestIndex, inFluid)) {
+                        this.recalculate('fluid_stall');
+                    }
+                    return;
+                }
+
                 if (this.recalculateAttempts > 0 && Recovery.hasMadeProgress()) {
                     if (PathConfig.PATHFINDING_DEBUG) {
                         Chat.messagePathfinder('§aUnstuck!');
@@ -313,10 +326,7 @@ class Finder {
                     }
                 }
 
-                if (
-                    (NonChangeRecovery.isTrackingFluid() || !Recovery.isStallRecoveryActive()) &&
-                    NonChangeRecovery.trackProgress(Rotations.currentPathPosition)
-                ) {
+                if (!Recovery.isStallRecoveryActive() && NonChangeRecovery.trackProgress(Rotations.currentPathPosition)) {
                     this.recalculate('nonchange_progress');
                     return;
                 }
@@ -427,7 +437,14 @@ class Finder {
             Chat.messagePathfinder(`§eRecalculating (${this.recalculateAttempts}/${this.MAX_RECALCULATE_ATTEMPTS})`);
         }
 
-        this.schedulePathRetry(3);
+        if (reason === 'fluid_stall') {
+            if (PathConfig.PATHFINDING_DEBUG) Chat.messagePathfinder('§6Recovery: Backing away from a fluid obstruction');
+            Rotations.resetRotations();
+            Movement.stopMovement();
+            Movement.backup(12, () => this.schedulePathRetry(3));
+        } else {
+            this.schedulePathRetry(3);
+        }
     }
 
     updatePathSignatureState(result) {

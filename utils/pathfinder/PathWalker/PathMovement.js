@@ -59,6 +59,7 @@ export const Movement = {
     beginMovement,
     forceJump,
     backup,
+    isBackingUp: () => backupTicks > 0,
     isRecovering,
     stopMovement,
 };
