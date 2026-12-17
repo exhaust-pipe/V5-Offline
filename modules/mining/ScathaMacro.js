@@ -15,6 +15,7 @@ import { clickSlot, closeInventory, getGuiName, setItemSlot } from '../../utils/
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { applyToPlayer, clampPitch } from '../../utils/player/RotationGCD';
 import { getRotationCurveOffset, RotationModule, Rotations } from '../../utils/player/Rotations';
+import { getLobbyId } from '../../utils/player/ServerInfo';
 import { CombatBot } from '../combat/CombatBot';
 
 const HORIZONTAL_STATES = new Set(['FORWARD', 'BACKWARD', 'RETURN', 'TURN', 'ALIGN']);
@@ -397,7 +398,7 @@ class ScathaMacro extends ModuleBase {
             this.setLaneStart(position());
             this.safePoint = position();
             this.turnGoal = null;
-            this.lobbyId = this.getLobbyId();
+            this.lobbyId = getLobbyId();
             this.switchLoadout(this.forwardLoadout, 'FORWARD');
         } else this.setState('WARP');
         this.message('&aEnabled');
@@ -755,7 +756,7 @@ class ScathaMacro extends ModuleBase {
         if (this.refueling) return this.stop(`Refueling interrupted: ${reason}.`);
         if (this.state === 'HOP') return;
         this.message(`&eSwitching Crystal Hollows lobby: ${reason}`);
-        this.previousServer = this.lobbyId || this.getLobbyId() || this.previousServer;
+        this.previousServer = this.lobbyId || getLobbyId() || this.previousServer;
         this.generation++;
         if (this.state === 'LOADOUT') closeInventory();
         this.resetLobby();
@@ -985,7 +986,7 @@ class ScathaMacro extends ModuleBase {
     tickWarp() {
         const inNucleus = Player.getX() >= 472 && Player.getX() <= 554 && Player.getZ() >= 472 && Player.getZ() <= 554 && Player.getY() >= 90;
         if (Date.now() - this.lastCommandAt >= 3000 && getArea() === 'Crystal Hollows' && inNucleus) {
-            const server = this.getLobbyId();
+            const server = getLobbyId();
             if (this.previousServer && server === this.previousServer) {
                 if (++this.hopAttempts >= 5) return this.stop('Could not find a different Crystal Hollows lobby after five attempts.');
                 return this.switchLobby('Returned to the previous lobby');
@@ -998,14 +999,6 @@ class ScathaMacro extends ModuleBase {
             return this.switchLoadout(this.forwardLoadout, 'SCAN_LAVA');
         }
         this.retryCommand('warp nucleus');
-    }
-
-    getLobbyId() {
-        for (const line of Scoreboard.getLines() || []) {
-            const match = ChatLib.removeFormatting(String(line.getName())).match(/\b(?:mini|mega)\d+[a-zA-Z]*\b/);
-            if (match) return match[0];
-        }
-        return null;
     }
 
     closeLoadout(open = isLoadoutMenu()) {
