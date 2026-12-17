@@ -33,6 +33,8 @@ const BLACKHOLE_TEXTURES = new Set([
     'ewogICJ0aW1lc3RhbXAiIDogMTczNjE5OTc0NTg5NCwKICAicHJvZmlsZUlkIiA6ICJmYjZkM2E5Zjk3MWY0ZTdlYmQ0MjE2Yjk0MjE5NDA3NCIsCiAgInByb2ZpbGVOYW1lIiA6ICJtYXJjaXhkZCIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9jYjgzMmZjOTdkMzhjY2NhOGJkMTE4YmZiZGEyZmE1N2M1MjA4ZTFmYmJkNmI4ZWE0MjhmNzBjN2NhMTY1NmY0IiwKICAgICAgIm1ldGFkYXRhIiA6IHsKICAgICAgICAibW9kZWwiIDogInNsaW0iCiAgICAgIH0KICAgIH0KICB9Cn0=',
 ]);
 
+// Rhino can dereference null even with optional chaining in an if condition.
+const EMPTY_TARGET_OPTIONS = Object.freeze({});
 const ATTACK_REACH = 4;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
@@ -92,8 +94,7 @@ class Combat extends ModuleBase {
 
         this.bindToggleKey('Toggle Combat Bot');
 
-        this.externalTargets = null;
-        this.externalTargetOptions = null;
+        this.clearExternalTargets();
         this.enabledPresets = new Set(['Graveyard']);
         this.targetNames = [];
         this.targetNameBlacklist = [];
@@ -279,7 +280,7 @@ class Combat extends ModuleBase {
         this.rememberSpawnLocations();
 
         if (this.target && !this.isTargetUsable(this.target)) this.setTarget(null);
-        if (this.externalTargetOptions?.tickTarget) {
+        if (typeof this.externalTargetOptions.tickTarget === 'function') {
             if (!this.target) this.setTarget(this.bestTarget());
             this.externalTargetOptions.tickTarget(this.target);
             return;
@@ -361,7 +362,7 @@ class Combat extends ModuleBase {
     }
 
     isPursuitStalled(distance) {
-        if (this.externalTargets !== null && !this.externalTargetOptions?.blacklistOnPathFailure) {
+        if (this.externalTargets !== null && !this.externalTargetOptions.blacklistOnPathFailure) {
             this.pursuitProgress = null;
             return false;
         }
@@ -420,7 +421,7 @@ class Combat extends ModuleBase {
     }
 
     clickMouse(now) {
-        const rightClickChance = this.externalTargetOptions?.rightClickChance ?? this.rightClickChance;
+        const rightClickChance = this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
         if (Math.random() * 100 < rightClickChance) Client.rightClick();
         else Client.leftClick();
         const jitter = 0.82 + Math.random() * 0.36;
@@ -433,7 +434,7 @@ class Combat extends ModuleBase {
     }
 
     tryTravelClicks(distance) {
-        if (this.externalTargetOptions?.travelClicks === false || distance <= this.attackRange + 0.35) {
+        if (this.externalTargetOptions.travelClicks === false || distance <= this.attackRange + 0.35) {
             this.resetTravelClicks();
             return;
         }
@@ -477,7 +478,7 @@ class Combat extends ModuleBase {
         let target = this.target;
         const token = ++this.pathToken;
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, target, success), {
-            allowWarpStarts: this.externalTargetOptions?.allowWarpStarts !== false,
+            allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             resolveEntityTarget: (result) => {
                 const selected = this.getPathResultTarget(result, candidates);
                 const selectedPosition = this.getTargetPosition(selected);
@@ -529,7 +530,7 @@ class Combat extends ModuleBase {
             return;
         }
 
-        if (this.externalTargets === null || this.externalTargetOptions?.blacklistOnPathFailure) this.blacklistTarget(target);
+        if (this.externalTargets === null || this.externalTargetOptions.blacklistOnPathFailure) this.blacklistTarget(target);
         this.setTarget(null);
     }
 
@@ -568,7 +569,7 @@ class Combat extends ModuleBase {
 
     isRoamPositionSafe(position) {
         if (!this.isPositionSafe(position.x, position.y, position.z)) return false;
-        if (this.externalTargets !== null && this.externalTargetOptions?.boundaryCheck) {
+        if (this.externalTargets !== null && this.externalTargetOptions.boundaryCheck) {
             return this.externalTargetOptions.boundaryCheck(position.x, position.y, position.z);
         }
         if (this.externalTargets !== null || this.targetNames.length) return true;
@@ -579,7 +580,7 @@ class Combat extends ModuleBase {
     }
 
     roam() {
-        if (this.externalTargetOptions?.roam === false) return;
+        if (this.externalTargetOptions.roam === false) return;
         const now = Date.now();
         if (this.state === STATES.ROAMING) {
             if (now - this.pathStartedAt < ROAM_PATH_TIMEOUT_MS) return;
@@ -626,7 +627,7 @@ class Combat extends ModuleBase {
                 this.nextRoamAt = Date.now() + (success ? 100 + Math.random() * 300 : 1000 + Math.random() * 1000);
             },
             {
-                allowWarpStarts: this.externalTargetOptions?.allowWarpStarts !== false,
+                allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
                 pitchJitter: () => this.pathPitchJitter,
                 walkArrivalRadius: 1.5,
                 avoidPoints: this.activeBlackholes,
@@ -676,7 +677,7 @@ class Combat extends ModuleBase {
         if (!target) return false;
 
         try {
-            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions?.allowArmorStands, this.externalTargetOptions?.ignoreArmorStandPickable))
+            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions.allowArmorStands, this.externalTargetOptions.ignoreArmorStandPickable))
                 return false;
 
             const uuid = this.getTargetUuid(target);
@@ -708,9 +709,10 @@ class Combat extends ModuleBase {
     }
 
     getTargetPosition(target) {
+        if (!target) return null;
         try {
-            const entity = target?.toMC ? target.toMC() : target;
-            if (!entity?.getX) return null;
+            const entity = target.toMC ? target.toMC() : target;
+            if (!entity || !entity.getX) return null;
             return { x: entity.getX(), y: entity.getY(), z: entity.getZ() };
         } catch (e) {
             return null;
@@ -766,7 +768,7 @@ class Combat extends ModuleBase {
         const nametagMobs = names ? entities.filter((entity) => this.isCombatTargetCandidate(entity, true)) : [];
         const mobs = entities.filter((entity) => {
             try {
-                if (whitelist?.has(entity.getUUID())) return false;
+                if (whitelist && whitelist.has(entity.getUUID())) return false;
                 if (!this.isCombatTargetCandidate(entity, config.allowInvisible)) return false;
                 if (config.entityClass && !(entity.toMC() instanceof config.entityClass)) return false;
                 if (this.isTargetNameBlacklisted(entity)) return false;
@@ -883,12 +885,12 @@ class Combat extends ModuleBase {
 
     setExternalTargets(targets, options = null) {
         this.externalTargets = Array.isArray(targets) ? targets : [];
-        this.externalTargetOptions = options;
+        this.externalTargetOptions = options ?? EMPTY_TARGET_OPTIONS;
     }
 
     clearExternalTargets() {
         this.externalTargets = null;
-        this.externalTargetOptions = null;
+        this.externalTargetOptions = EMPTY_TARGET_OPTIONS;
     }
 
     scanBlackholes() {
