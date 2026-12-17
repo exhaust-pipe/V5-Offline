@@ -169,6 +169,7 @@ class EtherwarpPathHandler {
             silent: options.silent === true,
             autoExecute: options.autoExecute !== false,
             restoreSlot: options.restoreSlot !== false,
+            clickDelay: Math.max(0, finiteNumber(options.clickDelay, 0)),
             onReady: typeof options.onReady === 'function' ? options.onReady : null,
             onSuccess: typeof options.onSuccess === 'function' ? options.onSuccess : null,
             onFail: typeof options.onFail === 'function' ? options.onFail : null,
@@ -420,7 +421,9 @@ class EtherwarpPathHandler {
         this.resetExecutionRuntime();
 
         this.preparePlayer(slot);
-        ScheduleTask(2, () => this.executePath(this.executionToken));
+        const token = this.executionToken;
+        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
+        ScheduleTask(2, () => this.executePath(token));
 
         this.messagePathfinder('&7Executing etherpath...');
         return true;
@@ -456,8 +459,13 @@ class EtherwarpPathHandler {
             return;
         }
         if (!this.ensureEtherwarpHeld(token, () => this.executeHop(token, index))) return;
+        if (Date.now() < this.currentRun.clickAt) {
+            ScheduleTask(1, () => this.executeHop(token, index));
+            return;
+        }
 
         applyToPlayer(angles.yaw, angles.pitch);
+        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
         this.sendEtherwarpClick();
         if (index >= this.path.length - 1) {
             this.startAwaitingHop(token, index);
@@ -547,6 +555,7 @@ class EtherwarpPathHandler {
         if (Player.getHeldItemIndex() === slot) return true;
 
         setItemSlot(slot);
+        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
         ScheduleTask(1, continuation);
         return false;
     }

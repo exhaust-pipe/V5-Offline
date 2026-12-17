@@ -3,6 +3,7 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Raytrace } from '../../../utils/Raytrace';
+import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';
 import { GlyphApproach } from './GlyphApproach';
@@ -32,7 +33,7 @@ export class VoidgloomMovement {
     }
 
     canWarp(now) {
-        if (!this.gear.canSpend(100, now)) return false;
+        if (now < this.gear.nextUseAt || !this.gear.canSpend(100, now)) return false;
         const slot = FastEtherwarp.getEtherwarpSlot();
         if (slot < 0) return false;
         const item = Player.getInventory().getStackInSlot(slot);
@@ -41,9 +42,13 @@ export class VoidgloomMovement {
     }
 
     warp(point, now, timeout = 1250) {
+        const clickDelay = this.config.clickDelay();
+        if (clickDelay + 250 >= timeout) return false;
         this.stop();
+        this.gear.pending = null;
+        pauseMelee();
         this.warpDeadline = now + timeout;
-        this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1 });
+        this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1, clickDelay });
         return this.warping;
     }
 

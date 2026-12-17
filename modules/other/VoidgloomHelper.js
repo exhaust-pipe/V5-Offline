@@ -3,7 +3,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { setItemSlot } from '../../utils/player/Inventory';
 import { slayerOwner } from '../../utils/slayer/GenericSlayerBoss';
 import { isSlayerRunning } from '../../utils/slayer/SlayerMacro';
-import { findDeployableSlot, readyKatanaSlot } from '../../utils/slayer/VoidgloomItems';
+import { findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/VoidgloomItems';
 
 const ACTION = {
     IDLE: 'idle',
@@ -134,8 +134,8 @@ class VoidgloomHelper extends ModuleBase {
             return;
         }
 
-        if (!this.enableSoulcry || (this.soulcryBossOnly && !this.bossActive) || Date.now() - this.lastSoulcry <= 1000) return;
-        const katanaSlot = readyKatanaSlot();
+        if (!this.enableSoulcry || (this.soulcryBossOnly && !this.bossActive) || Date.now() - this.lastSoulcry < SOULCRY_COOLDOWN_MS) return;
+        const katanaSlot = soulcrySlot();
         if (katanaSlot !== -1) this.beginAction(FEATURE.SOULCRY, katanaSlot);
     }
 
@@ -157,6 +157,7 @@ class VoidgloomHelper extends ModuleBase {
 
         switch (this.actionPhase) {
             case ACTION.USE:
+                pauseMelee();
                 if (Player.getHeldItemIndex() !== this.targetSlot) {
                     setItemSlot(this.targetSlot);
                     return;

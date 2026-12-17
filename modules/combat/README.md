@@ -15,7 +15,9 @@
 - 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
 - `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
 - 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
-- 战斗沿用 Combat Bot 的点击速度、视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
+- 击杀后给服务器的 Auto-Slayer 留出 6 秒。聊天提示新任务已开始，或计分板已显示新一轮的 Combat XP 或 Kills 进度时，直接恢复刷怪。超时后才尝试呼叫 Maddox，呼叫前还会复查一次。
+- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
 ## Voidgloom Seraph IV
@@ -37,7 +39,7 @@
 | 选项                   | 默认 | 生效条件与行为                                                                            |
 | ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
 | Bow Hitshield          | 开   | 用 Terminator 或 Juju Shortbow 破盾。缺弓、距离过近、看不到目标或持续射击无进展时改用近战 |
-| Auto Soulcry           | 开   | 检查快捷栏中的 Katana 是否就绪，优先使用指定近战槽                                        |
+| Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。施放前后暂停左键，技能冷却 4 秒      |
 | Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
 | Auto Healing           | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
 | Summon on Hitshield    | 关   | 每轮护盾尝试一次 Reaper Scythe、Summoning Ring 或 Necromancer Sword，需预先选好灵魂       |
@@ -46,7 +48,7 @@
 | Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
 | Etherwarp to Glyph     | 关   | 对远处的信标优先尝试瞬移，失败或超时后走路                                                |
 
-两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。开启 `Etherwarp to Glyph` 后，距离超过 4 格、剩余时间超过 1.5 秒且信标可见时，最多尝试一次瞬移，等待上限为 0.7 秒。辐射阶段直接步行。
+两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。开启 `Etherwarp to Glyph` 后，距离超过 4 格、剩余时间超过 1.5 秒且信标可见时，最多尝试一次瞬移，等待上限为 0.7 秒。辐射阶段或点击延迟过长、没有足够时间完成瞬移时直接步行。
 
 确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时直接朝信标中心移动，不启动通用寻路。每步检查身前的通行空间和落脚点，能踏上的台阶直接走，确实需要起跳时才按跳跃，遇到高墙或深坑则短距离侧移。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
 

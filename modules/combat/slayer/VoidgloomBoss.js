@@ -5,7 +5,7 @@ import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
-import { findAbilitySlot } from '../../../utils/slayer/VoidgloomItems';
+import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { VoidgloomGear } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
@@ -39,6 +39,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     pause() {
+        this.gear.pending = null;
         this.setMechanic(null);
         Client.setKey('shift', false);
         Client.setKey('sprint', false);
@@ -69,6 +70,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         // A confirmed beacon remains urgent even if the boss briefly falls out of the target list.
         const glyph = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
         if (!this.tracker || this.tracker.ownerMismatch || (!position && !glyph)) {
+            this.gear.pending = null;
             if (this.tracker && this.tracker.ownerMismatch) {
                 this.target = null;
                 CombatBot.setTarget(null);
@@ -84,6 +86,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
+            this.gear.pending = null;
             this.setMechanic('YANG_GLYPH');
             this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
             this.movement.touchGlyph(glyph, now, radiation);
@@ -121,11 +124,17 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
         this.setMechanic(null);
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
-        if (Aote.originalSlot !== -1 && Pathfinder.isPathing()) {
-            Client.setKey('shift', false);
-            return false;
+        if (Pathfinder.isPathing()) {
+            this.gear.pending = null;
+            if (Aote.originalSlot !== -1) {
+                Client.setKey('shift', false);
+                return false;
+            }
+        } else if (this.gear.support(now, distance.distance, this.tracker)) {
+            Client.stopMovement();
+            CombatBot.trackTarget();
+            return true;
         }
-        if (!Pathfinder.isPathing() && this.gear.support(now, distance.distance, this.tracker)) return true;
         Client.setKey('shift', this.config.sneak && distance.distanceFlat <= 3.2 && !Pathfinder.isPathing());
         // Once the melee slot is ready Combat Bot can resume its ordinary pathing and attacks.
         return !ensureHeldSlot(this.config.combatSlot);
@@ -147,20 +156,31 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.setMechanic('HITSHIELD');
             return this.movement.retreat(position, now);
         }
-        if (!this.bowProgressAt) this.bowProgressAt = now;
-        if (now - this.bowProgressAt > 2000) {
-            this.bowStalledRound = shieldRound;
-            return false;
-        }
         this.setMechanic('HITSHIELD');
         this.status = 'Hitshield ' + hits + ' (bow)';
         const aim = Rotations.getAimPoint(target);
         if (!aim) return false;
         Rotations.lookAtVector(aim, { precision: 1 });
         this.movement.keepDistance(position, distance.distanceFlat, 5);
-        if (this.gear.support(now, distance.distance, this.tracker) || !ensureHeldSlot(bow)) return true;
-        if (now >= CombatBot.nextAttackAt && angleToPlayer(aim).distance < 4 && Raytrace.isLookingAtEntity(target, 17)) {
+        if (this.gear.support(now, distance.distance, this.tracker)) {
+            this.bowProgressAt = 0;
+            return true;
+        }
+        pauseMelee();
+        if (!ensureHeldSlot(bow)) {
+            this.bowProgressAt = 0;
+            CombatBot.nextAttackAt = Math.max(CombatBot.nextAttackAt, now + this.config.clickDelay());
+            return true;
+        }
+        if (now < CombatBot.nextAttackAt) return true;
+        if (!this.bowProgressAt) this.bowProgressAt = now;
+        if (now - this.bowProgressAt > 2000) {
+            this.bowStalledRound = shieldRound;
+            return false;
+        }
+        if (angleToPlayer(aim).distance < 4 && Raytrace.isLookingAtEntity(target, 17)) {
             CombatBot.clickMouse(now, 100);
+            CombatBot.nextAttackAt = Math.max(CombatBot.nextAttackAt, now + this.config.clickDelay());
         }
         return true;
     }
