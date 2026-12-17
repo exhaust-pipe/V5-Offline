@@ -12,6 +12,7 @@ export class GenericSlayerBoss {
         this.target = null;
         this.origin = null;
         this.combatOptions = {
+            rotation: config.bossRotation,
             roam: false,
             allowWarpStarts: false,
             boundaryCheck: config.boundaryCheck,

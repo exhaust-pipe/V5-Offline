@@ -11,14 +11,14 @@ export class GlyphApproach {
         this.lastJump = null;
     }
 
-    move(now) {
+    move(now, rotation) {
         const player = Player.getPlayer();
         const x = Player.getX();
         const z = Player.getZ();
         const targetX = this.glyph.x + 0.5;
         const targetZ = this.glyph.z + 0.5;
         const gap = Math.hypot(targetX - x, targetZ - z);
-        if (!player.onGround() || gap < 0.45) return walkToCenter(targetX, targetZ, false);
+        if (!player.onGround() || gap < 0.45) return walkToCenter(targetX, targetZ, false, rotation);
 
         const dx = (targetX - x) / gap;
         const dz = (targetZ - z) / gap;
@@ -26,11 +26,11 @@ export class GlyphApproach {
         const last = this.lastJump;
         const retry = last && now - last.at < 900 && Math.hypot(x - last.x, z - last.z) < 0.9 && Player.getY() < last.y + 0.5;
         const direct = stride(player, dx, dz, Math.min(gap, 1.6), drop, true);
-        if (direct === JUMP && retry && now - last.at < 200) return walkToCenter(targetX, targetZ, false);
+        if (direct === JUMP && retry && now - last.at < 200) return walkToCenter(targetX, targetZ, false, rotation);
         if (direct === WALK || (direct === JUMP && !retry)) {
             this.bypass = null;
             if (direct === JUMP) this.lastJump = { x, y: Player.getY(), z, at: now };
-            return walkToCenter(targetX, targetZ, direct === JUMP);
+            return walkToCenter(targetX, targetZ, direct === JUMP, rotation);
         }
 
         // Keep the chosen direction briefly so an obstructed diagonal cannot oscillate left and right.
@@ -39,7 +39,7 @@ export class GlyphApproach {
             this.bypass = this.findBypass(player, dx, dz, drop, now);
         }
         if (!this.bypass) return stopMovement();
-        Rotations.lookAtVector([targetX, Player.getY() + 1.3, targetZ]);
+        Rotations.lookAtVector([targetX, Player.getY() + 1.3, targetZ], rotation);
         Client.setKey('shift', false);
         Client.setKey('sprint', false);
         Movement.setKeysForStraightLineCoords(x + this.bypass.x, Player.getY(), z + this.bypass.z, false, false);

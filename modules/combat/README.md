@@ -16,6 +16,7 @@
 - `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
 - 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
 - 击杀 Boss 后按 `Slayer Action Delay (s)` 等待一次，默认 1–3 秒。期间通过聊天消息和计分板的 Combat XP 或 Kills 进度确认自动续接。到时已有新任务就恢复刷怪，仍未续接才呼叫 Maddox。服务器响应较慢时可以调高这个范围。
+- `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
 - `Extra Boss Movement` 位于地区设置下方，默认关闭。开启后，距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 2 格时停止。两者之间保持原状态。用 `Boss Movement Range (blocks)` 分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
 - `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
