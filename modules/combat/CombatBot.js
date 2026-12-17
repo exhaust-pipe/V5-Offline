@@ -170,7 +170,7 @@ class Combat extends ModuleBase {
                 this.targetLockJitter = value;
                 this.refreshTargetRotation();
             },
-            'Maximum random yaw and pitch offset while approaching a target. Inside melee reach the crosshair stays on the hitbox. 0 disables jitter.'
+            'Maximum random yaw and pitch offset in degrees. In melee, offsets are limited to the target hitbox. 0 disables jitter.'
         );
 
         this.addSlider(

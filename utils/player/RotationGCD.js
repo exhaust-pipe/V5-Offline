@@ -52,7 +52,7 @@ export function getCurrentRotation(player = Player.getPlayer()) {
     return { yaw: initialized ? lastYaw : player.getYRot(), pitch: initialized ? lastPitch : player.getXRot() };
 }
 
-export function applyToPlayer(yaw, pitch) {
+export function applyToPlayer(yaw, pitch, constrain = null) {
     const player = Player.getPlayer();
     if (!player || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return null;
 
@@ -61,8 +61,11 @@ export function applyToPlayer(yaw, pitch) {
     if (!initialized) syncFromPlayer();
     else if (now - lastApplyAt > DRIFT_RESYNC_MS) resyncIfDrifted(player, gcd);
 
-    lastYaw = applyGCD(angleDifference(yaw, lastYaw), lastYaw, gcd);
-    lastPitch = applyGCD(clampPitch(pitch) - clampPitch(lastPitch), clampPitch(lastPitch), gcd, -90, 90);
+    const nextYaw = applyGCD(angleDifference(yaw, lastYaw), lastYaw, gcd);
+    const nextPitch = applyGCD(clampPitch(pitch) - clampPitch(lastPitch), clampPitch(lastPitch), gcd, -90, 90);
+    const adjusted = constrain?.(lastYaw, lastPitch, nextYaw, nextPitch, gcd);
+    lastYaw = adjusted?.yaw ?? nextYaw;
+    lastPitch = adjusted?.pitch ?? nextPitch;
     lastApplyAt = now;
     player.setYRot(lastYaw);
     player.setXRot(lastPitch);

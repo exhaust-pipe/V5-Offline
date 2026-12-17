@@ -154,13 +154,14 @@ export function getLookingAt(distance = 5) {
     }
 }
 
-const playerLookDirection = (player = Player.getPlayer()) => {
-    if (!player) return null;
-    const yaw = (-wrapTo180(player.getYRot()) * Math.PI) / 180;
-    const pitch = (-player.getXRot() * Math.PI) / 180;
+const lookDirection = (yawDegrees, pitchDegrees) => {
+    const yaw = (-wrapTo180(yawDegrees) * Math.PI) / 180;
+    const pitch = (-pitchDegrees * Math.PI) / 180;
     const cosPitch = Math.cos(pitch);
     return { x: Math.sin(yaw) * cosPitch, y: Math.sin(pitch), z: Math.cos(yaw) * cosPitch };
 };
+
+const playerLookDirection = (player = Player.getPlayer()) => player && lookDirection(player.getYRot(), player.getXRot());
 
 const rayBoxInterval = (origin, direction, box, maxDistance) => {
     let minDistance = 0;
@@ -185,6 +186,40 @@ const rayBoxInterval = (origin, direction, box, maxDistance) => {
 
 const unobstructed = (player, hit) => hit.near === 0 || String(player.pick(hit.near, 1, false).getType()) === 'MISS';
 
+function constrainJitter(player, eyes, eye, box, reach) {
+    const hits = (yaw, pitch) => {
+        const direction = lookDirection(Math.fround(yaw), Math.fround(pitch));
+        const hit = rayBoxInterval(eye, direction, box, reach);
+        if (!hit || hit.near === 0) return !!hit;
+        const end = eyes.add(direction.x * hit.near, direction.y * hit.near, direction.z * hit.near);
+        const block = World.getWorld().clip(new RaycastContext(eyes, end, RaycastContext.Block.OUTLINE, RaycastContext.Fluid.NONE, player));
+        return String(block.getType()) === 'MISS';
+    };
+    return (yaw, pitch, nextYaw, nextPitch, gcd) => {
+        if ((yaw === nextYaw && pitch === nextPitch) || hits(nextYaw, nextPitch)) return;
+
+        // Keep the free axis moving along the edge. Search in mouse steps so rounding cannot put the ray outside again.
+        if (hits(yaw, nextPitch)) pitch = nextPitch;
+        else if (hits(nextYaw, pitch)) yaw = nextYaw;
+        const dx = (nextYaw - yaw) / gcd;
+        const dy = (nextPitch - pitch) / gcd;
+        const steps = Math.round(Math.max(Math.abs(dx), Math.abs(dy)));
+        let low = 0;
+        let high = steps;
+        let best = { yaw, pitch };
+        while (high - low > 1) {
+            const mid = Math.floor((low + high) / 2);
+            const x = yaw + Math.round((dx * mid) / steps) * gcd;
+            const y = pitch + Math.round((dy * mid) / steps) * gcd;
+            if (hits(x, y)) {
+                best = { yaw: x, pitch: y };
+                low = mid;
+            } else high = mid;
+        }
+        return best;
+    };
+}
+
 export function getMeleeAngles(entity, reach) {
     const player = Player.getPlayer();
     const target = entity?.toMC ? entity.toMC() : entity;
@@ -197,7 +232,7 @@ export function getMeleeAngles(entity, reach) {
     const current = { yaw: player.getYRot(), pitch: player.getXRot() };
     const hit = rayBoxInterval(eye, playerLookDirection(player), box, reach);
     if (hit) {
-        if (unobstructed(player, hit)) return current;
+        if (unobstructed(player, hit)) return { ...current, constrainJitter: constrainJitter(player, eyes, eye, box, reach) };
         const dx = target.getX() - eye.x;
         const dz = target.getZ() - eye.z;
         return {
