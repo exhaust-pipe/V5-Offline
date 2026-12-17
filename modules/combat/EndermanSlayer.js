@@ -1,7 +1,8 @@
 import { EndermanEntity } from '../../utils/Constants';
 import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
-import { SlayerMacro } from '../../utils/slayer/SlayerMacro';
+import { getLobbyId } from '../../utils/player/ServerInfo';
+import { MAX_ATTEMPTS, SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
 import { EndermanRoute, inEndFarm } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
@@ -95,6 +96,8 @@ class EndermanSlayer extends SlayerMacro {
     }
 
     onEnable() {
+        this.lobbyHop = null;
+        this.gateHops = 0;
         Object.assign(this.config, AREAS[this.farmArea], { area: this.farmArea });
         super.onEnable();
     }
@@ -107,17 +110,49 @@ class EndermanSlayer extends SlayerMacro {
         return Player.getPlayer().onGround() && inEndFarm(this.config);
     }
 
+    switchEndLobby(reason) {
+        if (++this.gateHops > MAX_ATTEMPTS) return this.fail('Could not get past the Dragon gate after switching End lobbies.');
+        this.stopCombat();
+        this.questVerified = false;
+        this.restartSeen = false;
+        this.warpAttempts = 0;
+        this.lobbyHop = { previous: getLobbyId(), returning: false };
+        this.message('&e' + reason + ' Switching End lobbies (' + this.gateHops + '/' + MAX_ATTEMPTS + ').');
+        this.warpTo('warp hub');
+    }
+
+    checkIsland() {
+        if (this.lobbyHop) {
+            if (!this.lobbyHop.returning) {
+                if (getArea() === 'Hub') {
+                    this.lobbyHop.returning = true;
+                    this.warpTo(this.warpCommand());
+                } else if (Date.now() >= this.deadline) this.switchEndLobby('Hub transfer timed out.');
+                return;
+            }
+            if (this.onIsland()) {
+                const current = getLobbyId();
+                if (this.lobbyHop.previous && !current && Date.now() < this.readyAt + 2000) return;
+                if (current && current === this.lobbyHop.previous) return this.switchEndLobby('Returned to the same End lobby.');
+                this.lobbyHop = null;
+            }
+        }
+        super.checkIsland();
+    }
+
     travel() {
         if (!this.route) {
             if (this.pathPending || this.atFarmArea()) {
                 this.pathFromPlayer = true;
                 return super.travel();
             }
-            this.route = new EndermanRoute(this.config);
+            this.route = new EndermanRoute(this.config, this.combatSlot);
         }
         this.route.tick();
+        if (this.route.switchLobby) return this.switchEndLobby('Dragon gate is still blocked.');
         if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());
         if (this.route.arrived) {
+            this.gateHops = 0;
             this.route = null;
             this.transition(this.afterTravel);
         }

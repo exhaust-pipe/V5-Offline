@@ -1,8 +1,10 @@
-import { Blocks, BP } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
+import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
 import { subArea } from '../../../utils/Utils';
+import { CombatBot } from '../CombatBot';
+import { stopMovement, walkToCenter } from './EndMovement';
 
 const PIT = [
     [-537, 101, -269],
@@ -13,8 +15,16 @@ const PLATFORM = [
     [-627, 14, -275],
     [-628, 15, -276],
 ];
-const END_PORTAL = [-562, 6, -314];
-const PORTAL_APPROACH = [END_PORTAL, [-562, 7, -313], [-561, 7, -314]];
+const DRAGON_GATE = [
+    [-594, 21, -275],
+    [-594, 22, -276],
+    [-592, 22, -276],
+];
+const GATE_TIMEOUT_MS = 20000;
+const GATE_COLUMNS = [-276, -275, -277];
+const PORTAL_CENTER = [-562.5, 6, -314.5];
+const END_PORTAL = PORTAL_CENTER.map(Math.floor);
+const PORTAL_APPROACH = [END_PORTAL, [-562, 7, -315], [-563, 7, -314], [-562, 7, -314]];
 const GATES = [
     { minZ: -272, maxZ: -267, entrance: [-613, 5, -270] },
     { minZ: -283, maxZ: -278, entrance: [-613, 5, -281] },
@@ -47,13 +57,6 @@ function walkGoals(points) {
     return goals.length ? goals : points;
 }
 
-function stopMovement() {
-    Client.stopMovement();
-    Client.setKey('sprint', false);
-    Client.setKey('shift', false);
-    Rotations.stop();
-}
-
 function steer(x, z, jump) {
     Client.setKey('shift', false);
     Client.setKey('sprint', jump);
@@ -62,17 +65,14 @@ function steer(x, z, jump) {
     Client.setKey('space', (jump || Player.getPlayer().horizontalCollision) && Player.getPlayer().onGround());
 }
 
-function portalCenter() {
-    const [x, y, z] = END_PORTAL;
-    const world = World.getWorld();
-    for (const dx of [0, -1, 1]) {
-        for (const dz of [0, -1, 1]) {
-            if (Blocks.END_PORTAL.equals(world.getBlockState(new BP(x + dx, y, z + dz)).getBlock())) {
-                return { x: x + dx + 0.5, z: z + dz + 0.5 };
-            }
+function dragonGateBlock(z) {
+    // The gate can change material as it takes damage. Check the two blocks needed to cross.
+    for (let x = Math.min(-594, Math.floor(Player.getX())); x >= -602; x--) {
+        for (const y of [24, 23]) {
+            if (!Pathfinder.isBlockWalkable(x, y, z)) return { x, y, z };
         }
     }
-    return { x: x + 0.5, z: z + 0.5 };
+    return null;
 }
 
 // A landing halfway down the shaft needs another jump, sometimes from the side of the ledge.
@@ -97,8 +97,9 @@ function findDrop(blocked) {
 }
 
 export class EndermanRoute {
-    constructor(config) {
+    constructor(config, combatSlot) {
         this.config = config;
+        this.combatSlot = combatSlot;
         this.status = 'Approaching ' + config.area;
         this.pathDeadline = 0;
         this.attempts = 0;
@@ -107,12 +108,20 @@ export class EndermanRoute {
         this.manualAttempts = 0;
         this.nextDropAt = 0;
         this.descending = Player.getY() >= 35;
+        this.passedDragonGate = config.area === 'Void Sepulture';
     }
 
     cancelPath() {
         this.pathDeadline = 0;
         if (Pathfinder.isPathing()) Pathfinder.resetPath();
         stopMovement();
+    }
+
+    finishLeg() {
+        this.cancelPath();
+        this.manualUntil = 0;
+        this.manualAttempts = 0;
+        this.attempts = 0;
     }
 
     tick() {
@@ -125,16 +134,15 @@ export class EndermanRoute {
         if (Client.isInGui()) {
             this.cancelPath();
             this.manualUntil = 0;
+            this.gateDeadline = 0;
             return;
         }
         if (this.descending) {
             if (Player.getY() >= 35) return this.descend(now);
-            this.cancelPath();
+            this.finishLeg();
             this.descending = false;
-            this.manualUntil = 0;
-            this.manualAttempts = 0;
-            this.attempts = 0;
         }
+        if (!this.passedDragonGate && !this.crossDragonGate(now)) return;
         if (this.config.area === "Dragon's Nest") this.dragon(now);
         else if (this.config.area === 'Void Sepulture') this.sepulture(now);
         else this.hideout(now);
@@ -145,7 +153,6 @@ export class EndermanRoute {
         if (this.manualUntil) {
             this.cancelPath();
             this.manualUntil = 0;
-            this.portal = null;
             this.drop = null;
             if (this.gate) this.gate = this.gate === GATES[0] ? GATES[1] : GATES[0];
             if (++this.manualAttempts >= 4) this.error = 'Could not pass ' + name;
@@ -190,26 +197,63 @@ export class EndermanRoute {
         else stopMovement();
     }
 
+    crossDragonGate(now) {
+        const x = Player.getX();
+        const y = Player.getY();
+        if (x < -602 || (x < -585 && y < 15)) {
+            this.passedDragonGate = true;
+            this.finishLeg();
+            return true;
+        }
+        if (!this.gateDeadline) {
+            const atGate = x <= -590 && Math.abs(Player.getZ() + 275.5) <= 4 && y >= 21 && y <= 26;
+            if (!this.approach(DRAGON_GATE, atGate, 'Dragon gate', now)) return false;
+            this.gateDeadline = now + GATE_TIMEOUT_MS;
+            this.gateColumn = 0;
+            this.aimSince = now;
+        }
+        if (now >= this.gateDeadline) {
+            this.cancelPath();
+            this.switchLobby = true;
+            return false;
+        }
+        const center = dragonGateBlock(GATE_COLUMNS[0]);
+        if (!center) {
+            this.status = 'Crossing Dragon gate';
+            steer(-603.5, -275.5, false);
+            return false;
+        }
+        this.status = 'Opening Dragon gate';
+        if (now - this.aimSince >= 900) {
+            this.gateColumn = (this.gateColumn + 1) % GATE_COLUMNS.length;
+            this.aimSince = now;
+        }
+        const block = this.gateColumn ? dragonGateBlock(GATE_COLUMNS[this.gateColumn]) || center : center;
+        if (distance(block.x + 1, block.z + 0.5) > 3.25) {
+            steer(block.x + 2.5, block.z + 0.5, false);
+            return false;
+        }
+        Client.stopMovement();
+        Client.setKey('sprint', false);
+        Rotations.lookAtVector([block.x + 0.95, block.y + 0.5, block.z + 0.5], { precision: 1 });
+        if (!ensureHeldSlot(this.combatSlot) || now < CombatBot.nextAttackAt || !Player.getHeldItem()) return false;
+        const hit = Player.lookingAt();
+        if (hit instanceof Block && hit.x === block.x && hit.y === block.y && hit.z === block.z) {
+            CombatBot.clickMouse(now, 0);
+            this.aimSince = now;
+        }
+        return false;
+    }
+
     dragon(now) {
-        if (
-            !this.approach(
-                PLATFORM,
-                PLATFORM.some((point) => near(point, 2.5)),
-                'Dragon platform',
-                now
-            )
-        )
-            return;
+        const atPlatform = PLATFORM.some((point) => near(point, 2.5));
+        if (!this.approach(PLATFORM, atPlatform, 'Dragon platform', now)) return;
         steer(-636, -275.5, true);
     }
 
     sepulture(now) {
-        if (!this.approach(PORTAL_APPROACH, near(END_PORTAL, 3.25), 'Void portal', now)) return;
-        if (!this.portal) this.portal = portalCenter();
-        const { x, z } = this.portal;
-        const nextDistance = Math.hypot(Player.getX() + Player.getMotionX() - x, Player.getZ() + Player.getMotionZ() - z);
-        if (distance(x, z) < 0.35 || nextDistance < 0.3) stopMovement();
-        else steer(x, z, false);
+        if (!this.approach(PORTAL_APPROACH, near(END_PORTAL, 3.75), 'Void portal', now)) return;
+        walkToCenter(PORTAL_CENTER[0], PORTAL_CENTER[2]);
     }
 
     hideout(now) {

@@ -138,6 +138,14 @@ export function getPingColor(ping) {
 
 export const getServerInfo = () => ({ ping: getPing(), tps: getTPS() });
 
+export function getLobbyId() {
+    for (const line of Scoreboard.getLines() || []) {
+        const match = ChatLib.removeFormatting(String(line.getName())).match(/\b(?:mini|mega)\d+[a-zA-Z]*\b/);
+        if (match) return match[0];
+    }
+    return null;
+}
+
 // Legacy compatibility for Offline files that still use the pre-5.2 object API.
 export const ServerInfo = {
     getPing,

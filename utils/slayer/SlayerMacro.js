@@ -328,8 +328,7 @@ export class SlayerMacro extends ModuleBase {
                 if (++this.warpAttempts > MAX_ATTEMPTS) return this.fail(`Could not travel to ${this.config.island}. Check your warp access.`);
                 const command = this.warpCommand(this.forceWarp);
                 this.forceWarp = false;
-                ChatLib.command(command);
-                this.transition(STATES.ISLAND, 3000);
+                this.warpTo(command);
                 break;
             }
             case STATES.ISLAND:
@@ -368,6 +367,11 @@ export class SlayerMacro extends ModuleBase {
 
     warpCommand() {
         return this.config.warp;
+    }
+
+    warpTo(command) {
+        ChatLib.command(command);
+        this.transition(STATES.ISLAND, 3000);
     }
 
     resetIsland() {}
