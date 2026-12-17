@@ -170,7 +170,7 @@ class Combat extends ModuleBase {
                 this.targetLockJitter = value;
                 this.refreshTargetRotation();
             },
-            'Maximum random yaw and pitch offset in degrees. Moves linearly to each offset over 150 ms, then holds it for 0-3 seconds while tracking. 0 disables it.'
+            'Maximum random yaw and pitch offset while approaching a target. Inside melee reach the crosshair stays on the hitbox. 0 disables jitter.'
         );
 
         this.addSlider(
@@ -383,6 +383,7 @@ class Combat extends ModuleBase {
         if (!this.target || (this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target))) return;
         const options = this.overrideRotationSpeed ? { rotationSpeed: this.combatRotationSpeed } : { speedMultiplier: 0.9 };
         options.entityJitter = this.targetLockJitter;
+        options.meleeReach = this.attackRange + 0.5;
         if (Rotations.trackEntity(this.target, options)) this.trackedTarget = this.target;
     }
 
@@ -415,7 +416,7 @@ class Combat extends ModuleBase {
     tryAttack(distance) {
         const now = Date.now();
         if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
-        if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5)) return;
+        if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5, true)) return;
 
         this.clickMouse(now);
     }

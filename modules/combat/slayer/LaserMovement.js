@@ -4,6 +4,8 @@ import { CombatBot } from '../CombatBot';
 
 const JUMP_STRENGTH = net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH;
 const CLEAR_HEIGHT = 7;
+const APEX_TOLERANCE = 0.2;
+const APEX_SPEED = 0.16;
 const STEP = 0.4;
 const STILL = { x: 0, z: 0 };
 
@@ -19,7 +21,7 @@ function jumpArc(player, floor) {
         speed = (speed - gravity) * 0.98;
         ticks++;
     } while (y > 0 && ticks < 40);
-    return { ticks, height: peak + 1.85 };
+    return { ticks, peakY: floor + peak, height: peak + 1.85 };
 }
 
 function directions(center, rotation, previous) {
@@ -38,8 +40,9 @@ function directions(center, rotation, previous) {
 }
 
 export class LaserMovement {
-    constructor() {
-        this.floor = null;
+    constructor(clickDelay) {
+        this.clickDelay = clickDelay;
+        this.flight = null;
         this.previous = null;
         this.nextSearchAt = 0;
     }
@@ -50,8 +53,18 @@ export class LaserMovement {
         Client.setKey('shift', false);
         const player = Player.getPlayer();
         const grounded = player.onGround();
-        if (grounded) this.floor = Player.getY();
-        if (this.floor === null) return;
+        if (grounded) {
+            this.flight = null;
+            this.floor = Player.getY();
+        } else {
+            if (!this.flight) return;
+            const vy = Player.getMotionY();
+            if (vy < -APEX_SPEED) {
+                this.flight = null;
+                return;
+            }
+            if (now < this.flight.moveAt || vy > APEX_SPEED || Math.abs(Player.getY() - this.flight.peakY) > APEX_TOLERANCE) return;
+        }
 
         this.player = player;
         this.world = World.getWorld();
@@ -79,8 +92,11 @@ export class LaserMovement {
                 return;
             }
             const friction = this.world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
-            arc.input = player.getSpeed() * Math.pow(0.6 / friction, 3);
             arc.drag = friction * 0.91;
+            if (!this.safeFlight(STILL, arc, arc.height)) return;
+            lasers.jump(now);
+            this.flight = { moveAt: now + this.clickDelay(), peakY: arc.peakY };
+            return;
         }
 
         const safe = (option) => this.safeFlight(option, arc, arc.height);
@@ -92,7 +108,6 @@ export class LaserMovement {
             if (!brake) return;
             this.press(brake);
         }
-        if (grounded) lasers.jump(now);
     }
 
     press(option) {
@@ -151,17 +166,14 @@ export class LaserMovement {
     }
 
     safeFlight(option, arc, height) {
-        let vx = Player.getMotionX();
-        let vz = Player.getMotionZ();
+        // Only commit one tick of input. The next tick may already be past the apex.
+        let vx = Player.getMotionX() + option.x * 0.02;
+        let vz = Player.getMotionZ() + option.z * 0.02;
         let x = 0;
         let z = 0;
         let traveled = 0;
-        // Predict a short key press followed by coasting. Recheck from actual velocity every tick.
         for (let tick = 0; tick < arc.ticks; tick++) {
-            const input = tick === 0 ? (arc.input ?? 0.02) : tick < 3 ? 0.02 : 0;
             const drag = tick === 0 ? (arc.drag ?? 0.91) : 0.91;
-            vx += option.x * input;
-            vz += option.z * input;
             x += vx;
             z += vz;
             traveled += Math.hypot(vx, vz);

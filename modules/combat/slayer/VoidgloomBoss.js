@@ -58,7 +58,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         if (this.mechanic === name) return;
         if (this.mechanic === 'HITSHIELD') this.bowProgressAt = 0;
         this.movement?.stop();
-        this.laserMovement = name === 'RADIATION' ? new LaserMovement() : null;
+        this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
         this.mechanic = name;
         CombatBot.setState(name || 'IDLE');
     }
