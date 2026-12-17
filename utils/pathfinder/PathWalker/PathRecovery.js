@@ -1,6 +1,5 @@
 import { chatPathfinder } from '../../Chat';
 import PathConfig from '../PathConfig';
-import { Jump } from './PathJumps';
 
 class PathRecovery {
     constructor() {
@@ -22,12 +21,6 @@ class PathRecovery {
     trackProgress() {
         const player = Player.getPlayer();
         if (!player) return null;
-
-        const playerMP = Player.asPlayerMP();
-        if (playerMP && (playerMP.isInLava() || playerMP.isInWater())) {
-            this.resetTracking();
-            return null;
-        }
 
         const pX = Player.getX();
         const pZ = Player.getZ();
@@ -128,56 +121,76 @@ class PathNonChangeRecovery {
     constructor() {
         this.PATH_PROGRESS_DELTA = 0.45;
         this.NON_CHANGE_TICKS_RECALC = 35;
+        this.FLUID_NODE_RADIUS = 0.45;
         this.FLUID_PROGRESS_DELTA = 0.5;
+        this.FLUID_COLLISION_TICKS_RECALC = 20;
         this.FLUID_NON_CHANGE_TICKS_RECALC = 80;
+        this.FLUID_EXIT_TICKS = 10;
 
-        this.bestPathPosition = null;
-        this.nonChangeTicks = 0;
-        this.fluidProgress = null;
-        this.fluidExitTicks = 0;
+        this.resetTracking();
     }
 
-    trackProgress(pathPosition) {
+    trackFluidProgress(path, nearestIndex, inFluid) {
         const player = Player.getPlayer();
         if (!player) return false;
 
-        if (typeof pathPosition !== 'number' || !Number.isFinite(pathPosition)) {
+        const x = Player.getX();
+        const y = Player.getY();
+        const z = Player.getZ();
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
             this.resetTracking();
             return false;
         }
 
-        const playerInFluid = Jump.isPlayerInFluid();
-        // Brief landings at a fluid edge must not restart stall tracking.
-        const inFluid = playerInFluid || this.isTrackingFluid();
-        let madeProgress = this.bestPathPosition === null || pathPosition > this.bestPathPosition + this.PATH_PROGRESS_DELTA;
-
-        if (inFluid) {
-            const pX = Player.getX();
-            const pY = Player.getY();
-            const pZ = Player.getZ();
-            if (!Number.isFinite(pX) || !Number.isFinite(pY) || !Number.isFinite(pZ)) {
-                this.resetTracking();
-                return false;
-            }
-
-            this.fluidExitTicks = playerInFluid ? 0 : this.fluidExitTicks + 1;
-            const previous = this.fluidProgress;
-            const movedHorizontally = !previous || Math.hypot(pX - previous.x, pZ - previous.z) > this.FLUID_PROGRESS_DELTA;
-            madeProgress = movedHorizontally || pY > previous.maxY + this.FLUID_PROGRESS_DELTA || pY < previous.minY - this.FLUID_PROGRESS_DELTA;
-
-            if (!playerInFluid && player.onGround() && movedHorizontally && this.fluidExitTicks >= this.FLUID_NON_CHANGE_TICKS_RECALC) {
-                this.resetTracking();
-            } else if (madeProgress) {
-                this.fluidProgress = {
-                    x: pX,
-                    z: pZ,
-                    minY: movedHorizontally ? pY : Math.min(previous.minY, pY),
-                    maxY: movedHorizontally ? pY : Math.max(previous.maxY, pY),
-                };
-            }
+        // A jump can briefly leave the fluid and touch the lip before falling back in.
+        this.fluidExitTicks = !inFluid && player.onGround() ? this.fluidExitTicks + 1 : 0;
+        if (this.fluidExitTicks >= this.FLUID_EXIT_TICKS) {
+            this.resetTracking();
+            return false;
         }
 
-        if (madeProgress) {
+        // A smoothed turn can cut through a bank. Keep the next block as the target even if bobbing changes the nearest node.
+        const previous = this.fluidProgress;
+        let index = Math.max(nearestIndex, previous?.index ?? -1);
+        if (index < 0) return false;
+
+        let node = path[index];
+        if (index + 1 < path.length && Math.hypot(node.x + 0.5 - x, node.z + 0.5 - z) < this.FLUID_NODE_RADIUS) {
+            index++;
+            node = path[index];
+        }
+
+        const distance = Math.hypot(node.x + 0.5 - x, node.z + 0.5 - z);
+        if (!previous || index > previous.index || distance < previous.distance - this.FLUID_PROGRESS_DELTA) {
+            this.fluidProgress = {
+                index,
+                distance,
+                minY: y,
+                maxY: y,
+                target: { x: node.x + 0.5, y: node.y + 2.62, z: node.z + 0.5 },
+            };
+        } else if (inFluid && (y > previous.maxY + this.FLUID_PROGRESS_DELTA || y < previous.minY - this.FLUID_PROGRESS_DELTA)) {
+            previous.minY = Math.min(previous.minY, y);
+            previous.maxY = Math.max(previous.maxY, y);
+        } else {
+            if (player.horizontalCollision) this.fluidCollisionTicks++;
+            this.nonChangeTicks++;
+            return this.fluidCollisionTicks >= this.FLUID_COLLISION_TICKS_RECALC || this.nonChangeTicks >= this.FLUID_NON_CHANGE_TICKS_RECALC;
+        }
+
+        this.fluidCollisionTicks = 0;
+        this.nonChangeTicks = 0;
+        return false;
+    }
+
+    trackProgress(pathPosition) {
+        if (!Player.getPlayer()) return false;
+        if (!Number.isFinite(pathPosition)) {
+            this.resetTracking();
+            return false;
+        }
+
+        if (this.bestPathPosition === null || pathPosition > this.bestPathPosition + this.PATH_PROGRESS_DELTA) {
             this.bestPathPosition = pathPosition;
             this.nonChangeTicks = 0;
             return false;
@@ -185,8 +198,7 @@ class PathNonChangeRecovery {
 
         this.nonChangeTicks++;
 
-        const recalcTicks = inFluid ? this.FLUID_NON_CHANGE_TICKS_RECALC : this.NON_CHANGE_TICKS_RECALC;
-        if (this.nonChangeTicks >= recalcTicks) {
+        if (this.nonChangeTicks >= this.NON_CHANGE_TICKS_RECALC) {
             if (PathConfig.PATHFINDING_DEBUG) {
                 chatPathfinder('§6Recovery (nonchange): Recalculating');
             }
@@ -197,8 +209,8 @@ class PathNonChangeRecovery {
         return false;
     }
 
-    isTrackingFluid() {
-        return this.fluidProgress !== null;
+    getFluidTarget() {
+        return this.fluidProgress?.target ?? null;
     }
 
     resetTracking() {
@@ -206,6 +218,7 @@ class PathNonChangeRecovery {
         this.nonChangeTicks = 0;
         this.fluidProgress = null;
         this.fluidExitTicks = 0;
+        this.fluidCollisionTicks = 0;
     }
 
     stop() {
