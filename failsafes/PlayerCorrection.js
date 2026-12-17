@@ -2,12 +2,13 @@ import { chatDebug } from '../utils/Chat';
 import { System } from '../utils/Constants';
 import { isFailsafeMacroRunning, subscribe } from '../utils/MacroState';
 import { getAngleDifference, wrapTo180 } from '../utils/Math';
-import { ServerboundMovePlayerPacket } from '../utils/Packets';
+import { ClientboundPlayerRotationPacket, ServerboundMovePlayerPacket } from '../utils/Packets';
 import { getRecentTickGap, hasTickStreamRecoveredSince } from '../utils/player/ServerInfo';
 import { registerSkyblockEvent } from '../utils/SkyblockEvents';
 import FailsafeUtils from './FailsafeUtils';
 
 const PositionMoveRotation = net.minecraft.world.entity.PositionMoveRotation;
+const Relative = net.minecraft.world.entity.Relative;
 const HISTORY_MS = 2500;
 const MAX_SAMPLES = 64;
 const MIN_ROLLBACK_AGE_MS = 100;
@@ -96,8 +97,11 @@ export function readPlayerCorrection(packet) {
     if (!player) return null;
     const receivedAt = System.nanoTime() / 1_000_000;
     const source = PositionMoveRotation.of(player);
+    const rotationOnly = packet instanceof ClientboundPlayerRotationPacket;
+    const change = rotationOnly ? source.withRotation(packet.yRot(), packet.xRot()) : packet.change();
+    const relatives = rotationOnly ? Relative.rotation(packet.relativeY(), packet.relativeX()) : packet.relatives();
     const from = pose(source);
-    const to = pose(PositionMoveRotation.calculateAbsolute(source, packet.change(), packet.relatives()));
+    const to = pose(PositionMoveRotation.calculateAbsolute(source, change, relatives));
     const distance = distanceTo(from, to);
     const yawDiff = Math.abs(getAngleDifference(from.yaw, to.yaw));
     const pitchDiff = Math.abs(from.pitch - to.pitch);
@@ -112,8 +116,10 @@ export function readPlayerCorrection(packet) {
     return correction;
 }
 
-export function reportCorrection({ type, session: originalSession, receivedAt, rollback }, baseIntensity, reason, details) {
-    if (session !== originalSession) return 0;
+// The loader's Rhino binds destructured parameters after ordinary parameters, regardless of their declared order.
+export function reportCorrection(correction, baseIntensity, reason, details) {
+    if (session !== correction.session) return 0;
+    const { type, receivedAt, rollback } = correction;
     let rollbackConfidence = 0;
     let intensity = baseIntensity;
     if (rollback) {

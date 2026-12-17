@@ -1,5 +1,5 @@
 import { isFailsafeMacroRunning } from '../utils/MacroState';
-import { ClientboundPlayerPositionPacket } from '../utils/Packets';
+import { ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket } from '../utils/Packets';
 import { readPlayerCorrection } from './PlayerCorrection';
 import './impl/ChatMentionFailsafe';
 import './impl/PlayerGriefFailsafe';
@@ -14,4 +14,4 @@ register('packetReceived', (packet, event) => {
     if (!correction) return;
     if (correction.type === 'TP') TeleportFailsafe.handleCorrection(correction);
     else RotationFailsafe.handleCorrection(correction);
-}).setFilteredClass(ClientboundPlayerPositionPacket);
+}).setFilteredClasses([ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket]);
