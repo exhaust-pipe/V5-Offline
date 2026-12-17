@@ -92,6 +92,7 @@ const LANE_CORRECTION_MIN = 0.29;
 const LANE_CORRECTION_MAX = 0.71;
 const LANE_CORRECTION_SETTLE_DISTANCE = 0.15;
 const BACKWARD_ARRIVAL_DISTANCE = 0.45;
+const MINING_PATH_TIMEOUT_MS = 60000;
 const RETURN_STALL_GRACE_MS = 2000;
 const RETURN_STALL_TIMEOUT_MS = 20000;
 const RETURN_CUMULATIVE_STALL_TIMEOUT_MS = 60000;
@@ -116,6 +117,7 @@ const isInLavaScanRegion = (point) =>
 const ABILITY_STATES = new Set(['FORWARD', 'BACKWARD', 'TURN', 'DESCEND']);
 const ABILITY_FALLBACK_COOLDOWN_MS = 200000;
 const ABILITY_RETRY_DELAY_MS = 5000;
+const LOADOUT_RESPONSE_TIMEOUT_MS = 10000;
 const HOTM_PERKS = ['Efficient Miner', 'Mole'];
 const HOTM_OPEN_TIMEOUT_MS = 10000;
 const HOTM_PERK_TIMEOUT_MS = 4000;
@@ -124,6 +126,7 @@ const cleanChat = (text) =>
         .replace(/[\u200b-\u200d\ufeff]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
+const isLoadoutMenu = () => /^(?:\(\d+\/\d+\)\s*)?Loadouts?(?:\s*\(\d+\/\d+\))?$/i.test(cleanChat(getGuiName() || ''));
 
 class ScathaMacro extends ModuleBase {
     constructor() {
@@ -442,6 +445,7 @@ class ScathaMacro extends ModuleBase {
         this.lane = null;
         this.currentLoadout = null;
         this.loadoutRequest = null;
+        this.loadoutCloseUntil = 0;
         this.hotmRequest = null;
         this.hotmPerksEnabled = null;
         this.combatResume = null;
@@ -703,7 +707,8 @@ class ScathaMacro extends ModuleBase {
                 this.refueling = null;
                 setItemSlot(request.toolSlot);
                 this.message('&aRefueling successful. Resuming the previous state.');
-                if (request.snapshot.state === 'RESUME_PATH' && this.returnJob) this.returnToSnapshot(this.returnJob.snapshot, this.returnJob.after);
+                if (request.snapshot.state === 'RESUME_PATH' && this.returnJob)
+                    this.returnToSnapshot(this.returnJob.snapshot, this.returnJob.after, request.snapshot.returnElapsed);
                 else this.restore(request.snapshot, 0);
                 if (request.wormPending) this.interruptForWorm();
                 else if (request.goblinPending) this.interruptForGoblin(request.goblinPending);
@@ -786,6 +791,9 @@ class ScathaMacro extends ModuleBase {
                 return;
             }
         }
+        // Backtracking counts as movement, and retrying RESUME_PATH resets the state timer.
+        if (this.state === 'RESUME_PATH' && this.returnJob && !this.guiPausedAt && Date.now() - this.returnJob.startedAt >= MINING_PATH_TIMEOUT_MS)
+            return this.switchLobby('Return path timed out after 60 seconds');
         if (this.checkHeight()) return;
         // Entity packets can arrive while the combat loadout screen is open.
         // Keep tracking without starting combat or interrupting the GUI transition.
@@ -793,8 +801,10 @@ class ScathaMacro extends ModuleBase {
         if (Date.now() < this.readyAt) return;
         if (Client.isInGui() && this.state !== 'LOADOUT' && !this.hotmRequest) {
             this.stopActivities();
-            if (!this.guiPausedAt) this.guiPausedAt = Date.now();
-            if (Date.now() - this.guiPausedAt > 30000) {
+            const now = Date.now();
+            if (!this.guiPausedAt) this.guiPausedAt = now;
+            if (now < this.loadoutCloseUntil && isLoadoutMenu()) return closeInventory();
+            if (now - this.guiPausedAt > 30000) {
                 const guiName = getGuiName();
                 const guiClass = Client.currentGui.getClassName();
                 const guiInfo = guiName ? `"${guiName}" (${guiClass})` : guiClass;
@@ -821,6 +831,7 @@ class ScathaMacro extends ModuleBase {
             if (this.chest) {
                 this.chest.progressAt += elapsed;
                 if (this.chest.overlapClickedAt) this.chest.overlapClickedAt += elapsed;
+                if (this.chest.approachStartedAt != null) this.chest.approachStartedAt += elapsed;
                 if (this.chest.approach) this.chest.approach.startedAt += elapsed;
             }
             this.guiPausedAt = 0;
@@ -997,11 +1008,17 @@ class ScathaMacro extends ModuleBase {
         return null;
     }
 
+    closeLoadout(open = isLoadoutMenu()) {
+        // A pending /loadout or slot click can still open or refresh the menu after combat starts.
+        if (this.loadoutRequest?.sentAt != null) this.loadoutCloseUntil = Date.now() + LOADOUT_RESPONSE_TIMEOUT_MS;
+        if (open) closeInventory();
+    }
+
     interruptLoadout() {
         if (this.state !== 'LOADOUT') return;
+        this.closeLoadout();
         this.currentLoadout = null;
         this.loadoutRequest = null;
-        closeInventory();
     }
 
     switchLoadout(number, nextState, transitionDelay = this.actionDelay) {
@@ -1031,7 +1048,7 @@ class ScathaMacro extends ModuleBase {
         const container = Player.getContainer();
         const loadoutOpen = container && /loadout/i.test(String(getGuiName() || ''));
         if (request.phase === 'WAIT') {
-            if (now - request.sentAt > 10000) {
+            if (now - request.sentAt > LOADOUT_RESPONSE_TIMEOUT_MS) {
                 request.phase = 'OPEN';
                 request.dueAt = now + this.delay(this.actionDelay);
                 return;
@@ -1069,7 +1086,7 @@ class ScathaMacro extends ModuleBase {
             return;
         }
         if (request.phase === 'CLOSE') {
-            closeInventory();
+            this.closeLoadout(loadoutOpen);
             request.phase = 'SETTLE';
             request.dueAt = now + (request.nextState === 'WAIT_WORM' ? 0 : this.delay(this.actionDelay));
             if (now < request.dueAt) return;
@@ -2276,7 +2293,9 @@ class ScathaMacro extends ModuleBase {
                 forward && this.initialized ? Math.max(0, this.forwardUntil - Date.now()) : forward || resumingForward ? this.forwardRemaining : null,
             recoveryElapsed: this.recovery ? Date.now() - this.recovery.startedAt : null,
             recoveryContext: this.recovery,
+            returnElapsed: this.returnJob ? Date.now() - this.returnJob.startedAt : 0,
             returnContext: this.returnJob,
+            approachElapsed: this.chest?.approachStartedAt != null ? Date.now() - this.chest.approachStartedAt : null,
             chestContext: this.chest,
             wormPause: ['WAIT_WORM', 'WORM'].includes(this.state)
                 ? {
@@ -2297,6 +2316,7 @@ class ScathaMacro extends ModuleBase {
         this.chest = snapshot.chestContext;
         if (this.chest) {
             this.chest.approach = null;
+            if (snapshot.approachElapsed != null) this.chest.approachStartedAt = Date.now() - snapshot.approachElapsed;
             this.chest.progressAt = Date.now();
         }
         if (this.recovery && snapshot.recoveryElapsed !== null) {
@@ -2304,6 +2324,7 @@ class ScathaMacro extends ModuleBase {
             this.recovery.pillar = null;
         }
         if (this.returnJob) {
+            this.returnJob.startedAt = Date.now() - snapshot.returnElapsed;
             this.returnJob.progressPoint = null;
             this.returnJob.obstacle = null;
             if (this.returnJob.alignment) {
@@ -2445,6 +2466,7 @@ class ScathaMacro extends ModuleBase {
         if (!chest.dueAt) chest.dueAt = now + this.delay(this.clickDelay);
         if (now < chest.dueAt) return;
         Client.rightClick();
+        chest.approachStartedAt = null;
         chest.clickedAt = now;
         chest.dueAt = now + Math.max(1000, this.delay(this.clickDelay));
     }
@@ -2453,6 +2475,7 @@ class ScathaMacro extends ModuleBase {
         this.stopControls();
         this.mineTarget = null;
         const origin = { x: Math.floor(Player.getX()), y: Math.floor(Player.getY()), z: Math.floor(Player.getZ()) };
+        this.chest.approachStartedAt ??= Date.now();
         this.chest.approach = {
             target: point,
             origin,
@@ -2472,6 +2495,7 @@ class ScathaMacro extends ModuleBase {
         Client.stopMovement();
         Client.setKey('leftclick', false);
         Client.setKey('shift', false);
+        if (now - chest.approachStartedAt >= MINING_PATH_TIMEOUT_MS) return this.switchLobby('Treasure chest path timed out after 60 seconds');
         if (now - job.startedAt > 30000) return this.switchLobby('Could not reach the treasure chest');
         const eyeHeight = Player.getPlayer().getEyePosition().y() - Player.getY();
         const overlapping = this.overlappingChest();
@@ -3285,7 +3309,7 @@ class ScathaMacro extends ModuleBase {
         this.restore(snapshot);
     }
 
-    returnToSnapshot(snapshot, after) {
+    returnToSnapshot(snapshot, after, returnElapsed = 0) {
         const resume = this.resolveBackwardResume(snapshot);
         if (this.combatResume === snapshot) this.combatResume = resume;
         snapshot = resume;
@@ -3306,6 +3330,7 @@ class ScathaMacro extends ModuleBase {
             snapshot,
             after,
             tunnel,
+            startedAt: Date.now() - returnElapsed,
             yawOffset: random(-3, 3),
             result: null,
             alignmentAttempted: false,
@@ -3597,7 +3622,14 @@ class ScathaMacro extends ModuleBase {
         const snapshot = returning ? returning.snapshot : this.snapshot();
         const goalY = returning ? expectedY : Math.floor(expectedY);
         if (!returning) snapshot.point = this.safePoint ? { ...this.safePoint, y: goalY } : { ...position(), y: goalY };
-        this.recovery = { snapshot, after: returning?.after, goalY, startedAt: Date.now(), pillar: null };
+        this.recovery = {
+            snapshot,
+            after: returning?.after,
+            returnElapsed: returning ? Date.now() - returning.startedAt : 0,
+            goalY,
+            startedAt: Date.now(),
+            pillar: null,
+        };
         if (returning) this.returnJob = null;
         if (this.state === 'LOADOUT') closeInventory();
         this.switchLoadout(this.forwardLoadout, 'RECOVERY_HEIGHT');
@@ -3659,7 +3691,7 @@ class ScathaMacro extends ModuleBase {
             const snapshot = recovery.snapshot;
             const after = recovery.after || 'RESTORE';
             this.recovery = null;
-            return this.returnToSnapshot(snapshot, after);
+            return this.returnToSnapshot(snapshot, after, recovery.returnElapsed);
         }
         if (!player.onGround()) {
             this.stopControls();
