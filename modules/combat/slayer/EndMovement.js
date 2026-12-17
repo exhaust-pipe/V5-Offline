@@ -9,7 +9,7 @@ export function stopMovement() {
     Rotations.stop();
 }
 
-export function walkToCenter(x, z, jump) {
+export function walkToCenter(x, z, jump, rotation) {
     const player = Player.getPlayer();
     const dx = x - Player.getX();
     const dz = z - Player.getZ();
@@ -24,7 +24,7 @@ export function walkToCenter(x, z, jump) {
     const closing = (dx * driftX + dz * driftZ) / distance;
     if (!jump && closing >= distance - 0.12) return stopMovement();
 
-    if (distance > 1) Rotations.lookAtVector([x, Player.getY() + 1.3, z]);
+    if (distance > 1) Rotations.lookAtVector([x, Player.getY() + 1.3, z], rotation);
     else Rotations.stop();
     // Sneaking over a gap would prevent stepping down into the portal.
     const fineStep = grounded && distance < 0.85 && !jump && Pathfinder.isWalkColumnValid(Math.floor(x), Math.floor(Player.getY()) - 1, Math.floor(z));

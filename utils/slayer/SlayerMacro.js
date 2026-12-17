@@ -138,6 +138,9 @@ export class SlayerMacro extends ModuleBase {
                 ? 'Delay in seconds for commands, travel and quest changes, including the wait after a kill. Boss combat starts immediately.'
                 : 'Delay in seconds for commands, travel, slot changes and quest changes, including the wait after a kill.'
         );
+        this.mobRotation = this.addRotationSettings('Mob', false);
+        this.config.bossRotation = this.addRotationSettings('Boss', true);
+
         const slider = (title, field, min, max, initial, description) => {
             this[field] = initial;
             const update = (value) => (this[field] = Math.max(min, Math.min(max, Math.round(finiteNumber(value, initial)))));
@@ -171,6 +174,24 @@ export class SlayerMacro extends ModuleBase {
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
+    }
+
+    addRotationSettings(phase, defaultEnabled) {
+        const rotation = {};
+        const update = () => {
+            slider.visible = toggle.enabled;
+            rotation.rotationSpeed = toggle.enabled ? slider.value * 10 : null;
+            if (CombatBot.externalTargetOptions.rotation === rotation && Rotations.isTrackingEntity(CombatBot.target)) CombatBot.refreshTargetRotation();
+        };
+        const toggle = this.addToggle(
+            `Override ${phase} Rotation Speed`,
+            update,
+            `Use a custom rotation speed during the ${phase.toLowerCase()} phase. Takes priority over Combat Bot and global speed settings.`,
+            defaultEnabled
+        );
+        const slider = this.addSlider(`${phase} Rotation Speed`, 30, 60, 35, update, 'Uses the same scale as the global Rotation Speed setting.');
+        update();
+        return rotation;
     }
 
     addBossMovementSettings() {
@@ -897,7 +918,8 @@ export class SlayerMacro extends ModuleBase {
                         angles &&
                         Rotations.lookAtAngles(
                             angles.yaw + (Math.random() * 2 - 1) * BOSS_TURN_JITTER_DEGREES,
-                            angles.pitch + (Math.random() * 2 - 1) * BOSS_TURN_JITTER_DEGREES
+                            angles.pitch + (Math.random() * 2 - 1) * BOSS_TURN_JITTER_DEGREES,
+                            this.config.bossRotation
                         )
                     ) {
                         pending.rotating = true;
@@ -918,6 +940,7 @@ export class SlayerMacro extends ModuleBase {
         this.menuAttempts = 0;
         this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
         this.combatOptions = {
+            rotation: this.mobRotation,
             roam: true,
             keepTargetAirborne: true,
             allowWarpStarts: false,

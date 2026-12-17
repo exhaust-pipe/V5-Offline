@@ -131,6 +131,6 @@ export class VoidgloomMovement {
         }
         if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);
         ensureHeldSlot(this.config.combatSlot);
-        this.approach.move(now);
+        this.approach.move(now, this.config.bossRotation);
     }
 }

@@ -112,7 +112,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.status = radiation ? 'Radiation' : '';
             if (head) {
                 this.status += (radiation ? ' + ' : '') + 'Nukekubi (' + this.tracker.heads.size + ')';
-                Rotations.lookAtVector(head, { precision: 1 });
+                Rotations.lookAtVector(head, { ...this.config.bossRotation, precision: 1 });
             } else CombatBot.trackTarget();
             if (radiation) this.laserMovement.move(position, this.lasers, jump, now);
             else this.movement.keepDistance(position, distance.distanceFlat, 2.5);
@@ -179,7 +179,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.status = 'Hitshield ' + hits + ' (bow)';
         const aim = Rotations.getAimPoint(target);
         if (!aim) return false;
-        Rotations.lookAtVector(aim, { precision: 1 });
+        Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 1 });
         this.movement.keepDistance(position, distance.distanceFlat, 5);
         if (this.gear.support(now, distance.distance, this.tracker)) {
             this.bowProgressAt = 0;
