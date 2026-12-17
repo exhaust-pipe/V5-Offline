@@ -10,11 +10,11 @@ import { CombatBot } from '../CombatBot';
 import { VoidgloomGear } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
-import { VoidgloomTracker } from './VoidgloomTracker';
+import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
 export class VoidgloomBoss extends GenericSlayerBoss {
     constructor(config) {
-        super(config);
+        super({ ...config, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
         this.controlsWeapon = true;
         this.mechanic = null;
         this.combatOptions.tickTarget = (target) => this.fightTarget(target);
@@ -24,7 +24,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     start(origin) {
         super.start(origin);
         this.status = 'Finding your Seraph';
-        this.tracker = new VoidgloomTracker();
+        this.tracker = new VoidgloomTracker(this.config.tierName);
         this.lasers = new VoidgloomLasers();
         this.movement = new VoidgloomMovement(this.config, this.gear);
         this.gear.summonedRound = 0;

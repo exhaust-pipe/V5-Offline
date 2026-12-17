@@ -99,7 +99,6 @@ export class HubSlayerMacro extends SlayerMacro {
     switchHub(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
         this.message(`${reason} Finding another Hub.`);
         this.questVerified = false;
-        this.restartSeen = false;
         this.selectorClicks = 0;
         this.selectorAimed = false;
         if (Client.isInGui()) closeInventory();

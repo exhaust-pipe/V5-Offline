@@ -12,7 +12,7 @@ const BEACON_ITEM = net.minecraft.world.item.Items.BEACON;
 const NUKEKUBI = 'eb07594e2df273921a77c101d0bfdfa1115abed5b9b2029eb496ceba9bdbb4b3';
 const HITS = /\b([1-9]\d{0,2})\s*hits?\b/i;
 const SERAPH = /\bvoidgloom seraph\b/i;
-const LOWER_TIER = /\bvoidgloom seraph\s+i{1,3}\b/i;
+const SERAPH_TIER = /\bvoidgloom seraph\s+([ivx]+)\b/i;
 const SHIELD_LABEL = /^[^\w]*[1-9]\d{0,2}\s*hits?[^\w]*$/i;
 const HEALTH = /(?:^|\s)(\d[\d,.]*)([mk]?)(?:\s*\/\s*[\d,.]+[mk]?)?\s*(?:❤|\uE000|$)/i;
 const flat = (a, b) => distance2D(a.x, a.z, b.x, b.z);
@@ -21,8 +21,13 @@ const key = (point) => [point.x, point.y, point.z].join(',');
 const isBeacon = (state) => !!state && Blocks.BEACON.equals(state.getBlock());
 const beaconAt = (point) => isBeacon(World.getWorld().getBlockState(new BP(point.x, point.y, point.z)));
 
-export function isSeraphLabel(text) {
-    return (SERAPH.test(text) && !LOWER_TIER.test(text)) || SHIELD_LABEL.test(text);
+function differentTier(text, tierName) {
+    const match = text.match(SERAPH_TIER);
+    return match && match[1].toUpperCase() !== tierName;
+}
+
+export function isSeraphLabel(text, tierName) {
+    return (SERAPH.test(text) && !differentTier(text, tierName)) || SHIELD_LABEL.test(text);
 }
 
 function readHealth(text) {
@@ -34,7 +39,8 @@ function readHealth(text) {
 }
 
 export class VoidgloomTracker {
-    constructor() {
+    constructor(tierName) {
+        this.tierName = tierName;
         this.hp = null;
         this.hits = 0;
         this.shieldRound = 0;
@@ -67,7 +73,7 @@ export class VoidgloomTracker {
             const seraph = SERAPH.test(text);
             const owner = slayerOwner(text);
             if (owner === player && offset <= 1.8) ownLabel = true;
-            if ((seraph && (offset > 1.5 || LOWER_TIER.test(text))) || (owner && owner !== player)) {
+            if ((seraph && (offset > 1.5 || differentTier(text, this.tierName))) || (owner && owner !== player)) {
                 if (owner && owner !== player && offset < 0.85 && Math.abs(point.y - position.y) <= 5.5) otherOwner = true;
                 this.foreign.push(point);
                 return;
