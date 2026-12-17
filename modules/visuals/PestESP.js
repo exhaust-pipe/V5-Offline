@@ -1,11 +1,11 @@
-import { ArmorStandEntity, BatEntity, BP, DataComponents } from '../../utils/Constants';
+import { ArmorStandEntity, BatEntity, BP } from '../../utils/Constants';
+import { getHeadTexture } from '../../utils/HeadTexture';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getArea, resetAreaCache } from '../../utils/TabListUtils';
 import { getGardenPestStatus } from '../../utils/Utils';
 
 const SilverfishEntity = net.minecraft.world.entity.monster.Silverfish;
 const HEAD_SLOT = net.minecraft.world.entity.EquipmentSlot.HEAD;
-const PLAYER_HEAD = net.minecraft.world.item.Items.PLAYER_HEAD;
 const PEST_SKINS = new Set(
     Object.values({
         Beetle: '70a1e836bf1968b2eaa4837227a19204f17295d870ee9e754bd6b6d60ddbed3c',
@@ -75,35 +75,12 @@ class PestESP extends ModuleBase {
         });
 
         this.persistentPests = new Map();
-        this.skinMatches = new Map();
         this.on('step', () => this.scanPests()).setFps(5);
         this.on('postRenderWorld', (partialTicks) => this.renderPests(partialTicks));
         this.on('worldUnload', () => {
             this.clearPests();
             resetAreaCache();
         });
-    }
-
-    isPestHead(helmet) {
-        if (!PLAYER_HEAD.equals(helmet.getItem())) return false;
-
-        const profile = helmet.getComponents().get(DataComponents.PROFILE);
-        if (!profile) return false;
-        const gameProfile = profile.partialProfile();
-        if (!gameProfile) return false;
-        const textures = gameProfile.properties().get('textures').iterator();
-        if (!textures.hasNext()) return false;
-
-        const value = String(textures.next().value());
-        if (!this.skinMatches.has(value)) {
-            try {
-                const url = JSON.parse(FileLib.decodeBase64(value)).textures?.SKIN?.url;
-                this.skinMatches.set(value, typeof url === 'string' && PEST_SKINS.has(url.split('/').pop()));
-            } catch (error) {
-                this.skinMatches.set(value, false);
-            }
-        }
-        return this.skinMatches.get(value);
     }
 
     scanPests() {
@@ -118,7 +95,7 @@ class PestESP extends ModuleBase {
         for (const entity of entities) {
             const stand = entity.toMC();
             if (!(stand instanceof ArmorStandEntity) || entity.isDead()) continue;
-            if (!this.isPestHead(stand.getItemBySlot(HEAD_SLOT))) continue;
+            if (!PEST_SKINS.has(getHeadTexture(stand.getItemBySlot(HEAD_SLOT)))) continue;
             // A pest's head can still be tracked after its bat or silverfish leaves tracking range.
             const position = stand.position();
             if (!bodyBounds.some((box) => box.contains(position))) pests.push(entity);
@@ -153,7 +130,6 @@ class PestESP extends ModuleBase {
 
     clearPests() {
         this.persistentPests.clear();
-        this.skinMatches.clear();
     }
 
     onDisable() {

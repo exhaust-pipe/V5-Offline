@@ -1,4 +1,4 @@
-import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, Vec3d, ZombieEntity } from '../../utils/Constants';
+import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, TextDisplay, Vec3d, ZombieEntity } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
@@ -282,8 +282,7 @@ class Combat extends ModuleBase {
         if (this.target && !this.isTargetUsable(this.target)) this.setTarget(null);
         if (typeof this.externalTargetOptions.tickTarget === 'function') {
             if (!this.target) this.setTarget(this.bestTarget());
-            this.externalTargetOptions.tickTarget(this.target);
-            return;
+            if (this.externalTargetOptions.tickTarget(this.target) !== false) return;
         }
         if (!this.target) {
             this.setTarget(this.bestTarget());
@@ -420,8 +419,8 @@ class Combat extends ModuleBase {
         this.clickMouse(now);
     }
 
-    clickMouse(now) {
-        const rightClickChance = this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
+    clickMouse(now, overrideChance) {
+        const rightClickChance = overrideChance ?? this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
         if (Math.random() * 100 < rightClickChance) Client.rightClick();
         else Client.leftClick();
         const jitter = 0.82 + Math.random() * 0.36;
@@ -764,8 +763,10 @@ class Combat extends ModuleBase {
             : null;
         if (names && !names.length) return [];
 
-        const entities = names ? World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
-        const nametagMobs = names ? entities.filter((entity) => this.isCombatTargetCandidate(entity, true)) : [];
+        const entities = names ? config.entities || World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
+        const nametagMobs = names
+            ? entities.filter((entity) => (!config.entityClass || entity.toMC() instanceof config.entityClass) && this.isCombatTargetCandidate(entity, true))
+            : [];
         const mobs = entities.filter((entity) => {
             try {
                 if (whitelist && whitelist.has(entity.getUUID())) return false;
@@ -785,19 +786,36 @@ class Combat extends ModuleBase {
         if (!names) return [...candidates.values()];
 
         const targets = new Map();
+        const priorityNames = (config.priorityNames || []).map((name) => name.toLowerCase());
+        const priority = new Map();
         for (const entity of entities) {
             try {
                 const name = this.getCleanEntityName(entity);
                 if (!names.some((candidate) => name.includes(candidate)) || this.isTargetNameBlacklisted(entity)) continue;
+                if (config.labelCheck && !config.labelCheck(name)) continue;
 
-                const target = entity.toMC() instanceof ArmorStandEntity ? this.resolveNametagTarget(entity, nametagMobs) : entity;
-                if (target && candidates.has(this.getTargetUuid(target))) targets.set(this.getTargetUuid(target), target);
+                const raw = entity.toMC();
+                const target =
+                    raw instanceof ArmorStandEntity || raw instanceof TextDisplay
+                        ? this.resolveNametagTarget(entity, nametagMobs, config.labelRange ?? NAMETAG_MOB_RANGE)
+                        : entity;
+                if (!target) continue;
+                const uuid = this.getTargetUuid(target);
+                if (!candidates.has(uuid)) continue;
+                targets.set(uuid, target);
+                if (
+                    priorityNames.some((priorityName) => name.includes(priorityName)) &&
+                    !this.blacklistedTargets.has(uuid) &&
+                    this.isPositionSafe(target.getX(), target.getY(), target.getZ())
+                ) {
+                    priority.set(uuid, target);
+                }
             } catch (e) {
                 console.error('V5 Combat Bot target scan error: ' + e);
             }
         }
 
-        return [...targets.values()];
+        return priority.size ? [...priority.values()] : [...targets.values()];
     }
 
     isCombatTargetCandidate(entity, allowInvisible = false, allowArmorStands = false, ignoreArmorStandPickable = false) {
@@ -850,6 +868,11 @@ class Combat extends ModuleBase {
     }
 
     getCleanEntityName(entity) {
+        const raw = entity.toMC ? entity.toMC() : entity;
+        if (raw instanceof TextDisplay) {
+            const state = raw.textRenderState();
+            if (state) return ChatLib.removeFormatting(String(state.text().getString())).toLowerCase();
+        }
         return ChatLib.removeFormatting(String(entity.getName()?.getString?.() ?? entity.getName())).toLowerCase();
     }
 
@@ -886,6 +909,13 @@ class Combat extends ModuleBase {
     setExternalTargets(targets, options = null) {
         this.externalTargets = Array.isArray(targets) ? targets : [];
         this.externalTargetOptions = options ?? EMPTY_TARGET_OPTIONS;
+    }
+
+    fightExternalTargets(targets, options) {
+        this.setExternalTargets(targets, options);
+        this.toggle(true, true);
+        const candidates = this.getTargets();
+        return candidates.some((target) => this.isTargetUsable(target, candidates));
     }
 
     clearExternalTargets() {

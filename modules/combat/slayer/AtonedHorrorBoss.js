@@ -3,7 +3,7 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
 import { Rotations } from '../../../utils/player/Rotations';
 import { CombatBot } from '../CombatBot';
-import { GenericSlayerBoss } from './GenericSlayerBoss';
+import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
 
 const DANGEROUS_BLOCKS = [
     'minecraft:white_terracotta',
