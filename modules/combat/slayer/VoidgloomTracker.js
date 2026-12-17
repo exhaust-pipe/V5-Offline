@@ -44,6 +44,7 @@ export class VoidgloomTracker {
         this.hp = null;
         this.hits = 0;
         this.shieldRound = 0;
+        this.shieldBroken = false;
         this.lastHitAt = 0;
         this.heads = new Map();
         this.focus = null;
@@ -102,10 +103,12 @@ export class VoidgloomTracker {
             hp ??= standaloneHp;
         }
         if (hits) {
-            if (!this.shieldRound || now - this.lastHitAt > 2500 || (this.hits && hits > this.hits + 10)) this.shieldRound++;
+            if (!this.shieldRound || this.shieldBroken || now - this.lastHitAt > 2500 || (this.hits && hits > this.hits + 10)) this.shieldRound++;
+            this.shieldBroken = false;
             this.hits = hits;
             this.lastHitAt = now;
         } else if (hp !== null && (this.hits <= 12 || (this.hp !== null && hp < this.hp) || now - this.lastHitAt >= 100)) {
+            if (this.hp !== null && hp < this.hp) this.shieldBroken = true;
             this.hits = 0;
         } else if (now - this.lastHitAt > 1000) this.hits = 0;
         if (hp !== null) this.hp = hp;

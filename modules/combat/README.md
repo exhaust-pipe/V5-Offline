@@ -18,7 +18,7 @@
 - 击杀 Boss 后按 `Slayer Action Delay (s)` 等待一次，默认 1–3 秒。期间通过聊天消息和计分板的 Combat XP 或 Kills 进度确认自动续接。到时已有新任务就恢复刷怪，仍未续接才呼叫 Maddox。服务器响应较慢时可以调高这个范围。
 - `Extra Boss Movement` 位于地区设置下方，默认关闭。开启后，距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 2 格时停止。两者之间保持原状态。用 `Boss Movement Range (blocks)` 分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
-- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
@@ -44,14 +44,18 @@
 | 选项                   | 默认 | 生效条件与行为                                                                            |
 | ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
 | Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 破盾。缺弓、距离过近、看不到目标或持续射击无进展时改用近战 |
-| Summon on Hitshield    | 开   | 每轮护盾尝试一次 Reaper Scythe、Summoning Ring 或 Necromancer Sword，需预先选好灵魂       |
-| Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。施放前后暂停左键，技能冷却 4 秒      |
+| Summon on Hitshield    | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
+| Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
 | Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
 | Auto Healing           | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
 | Damage Buffs           | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
-| Final Destination      | 开   | 在近战范围内潜行以触发套装效果                                                            |
+| Final Destination      | 开   | 近战输出和近战破盾期间持续潜行，使用技能或切换物品时也保持潜行                            |
 | Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
 | Etherwarp to Glyph     | 开   | 对远处的信标优先尝试瞬移，失败或超时后走路                                                |
+
+开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。默认随后进入近战。若另行开启短弓破盾，则沿用短弓设置。启用 `Final Destination` 时，一进入近战就按住潜行。
+
+Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
 
 两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。开启 `Etherwarp to Glyph` 后，距离超过 4 格、剩余时间超过 1.5 秒且信标可见时，最多尝试一次瞬移，等待上限为 0.7 秒。辐射阶段或点击延迟过长、没有足够时间完成瞬移时直接步行。
 
