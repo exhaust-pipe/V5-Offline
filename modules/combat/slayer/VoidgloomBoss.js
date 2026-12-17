@@ -13,6 +13,8 @@ import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
+const LASER_ATTACK_WINDOW_MS = 2000;
+
 function setSneak(pressed) {
     // With toggle sneak, another press flips the state and releasing the key alone does nothing.
     if (pressed && Client.isKeyDown('shift')) return;
@@ -92,16 +94,17 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
         const jump = position && this.lasers.update(boss, position, this.tracker.foreign, now);
-        const radiation = this.lasers.mountedAt !== null;
+        const { mountedAt } = this.lasers;
         const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
             this.gear.pending = null;
             this.setMechanic('YANG_GLYPH');
             this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
-            this.movement.touchGlyph(glyph, now, radiation);
+            this.movement.touchGlyph(glyph, now, mountedAt !== null);
             return true;
         }
+        const radiation = mountedAt !== null && now - mountedAt >= LASER_ATTACK_WINDOW_MS;
         const distance = CombatBot.getDistanceToPlayer(position);
         const head = this.tracker.gazeTarget(now);
         if (radiation || head) {
