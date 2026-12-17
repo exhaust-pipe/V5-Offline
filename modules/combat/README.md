@@ -1,6 +1,6 @@
 # Combat 里的 Slayer 模块
 
-在 `/v5` 的 Combat 分类里分别配置模块，用对应的 `Toggle Auto … Slayer` 快捷键启停。一次只能运行一个 Slayer。启动时会检查电话和近战武器，按屏幕提示可在倒计时内取消。
+在 `/v5` 的 Combat 分类里分别配置模块，用对应的 `Toggle Auto … Slayer` 快捷键启停。一次只能运行一个 Slayer。启动时会检查近战武器和所选呼叫方式需要的物品，按屏幕提示可在倒计时内取消。
 
 | 模块                 | 可选等级 | 刷怪地点                                                            |
 | -------------------- | -------- | ------------------------------------------------------------------- |
@@ -12,14 +12,23 @@
 
 ## 开始前
 
-- 在 `Slayer Phone` 选择背包里的 Maddox Batphone 或已添加 Maddox 联系人的 Abiphone。`Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
+- 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
+- `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
 - 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
-- 战斗沿用 Combat Bot 的点击速度、视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。末地没有可用的直达点时，会尝试 `/warp end` 后寻路。
+- 战斗沿用 Combat Bot 的点击速度、视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
 ## Voidgloom Seraph IV
 
 在 `Farm Area` 选好地点并把要用的装备放进快捷栏。末影人模块临时从背包换入电话时，会在接完任务后把被换走的装备放回原槽。交换期间请勿移动物品。独立的 `Voidgloom Helper` 在 Slayer 运行期间暂停操作。
+
+模块优先使用已勾选的 `/warp sepulture` 或 `/warp drag`。从 `/warp end` 出发时会先走到 `(-537, 101, -269)` 附近，朝 −X 跳入大坑。若落在中途的平台上，会寻找附近能继续跳下的位置。Y 低于 35 并落地后立即开始下一段，路线切换不套用动作延迟。浮窗的 `Route` 显示当前路段。
+
+| 目的地                 | 入口与到达方式                                                                                                                    |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Dragon's Nest          | 走到 `(-627, 14, -275)` 附近，朝 −X 跳下平台，落到下层。                                                                          |
+| Void Sepulture         | 走到 `(-562, 6, -314)` 附近，接管移动并对准末地传送门中心，传送到墓地后才结束赶路。                                               |
+| Zealot Bruiser Hideout | 先走到 X = −616 的两扇门之一的 +X 侧，再走进门内。门的 Y 范围为 5–11，Z 范围为 −272 至 −267 或 −283 至 −278。进门超时会换另一扇。 |
 
 刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
 
@@ -40,7 +49,7 @@
 ## 扩展其他 Slayer
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
-2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换和停机清理。新区域可覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。坐标采用 V5 寻路的脚下支撑方块坐标。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换和停机清理。新区域可覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
 3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。特殊等级通过 `bossModules` 指定实现，参照 [ZombieSlayer.js](ZombieSlayer.js) 或 [EndermanSlayer.js](EndermanSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 
 T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。
