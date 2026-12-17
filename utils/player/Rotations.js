@@ -1,6 +1,7 @@
 import { ModuleBase } from '../ModuleBase';
 import { aimModulo360, angleDifference, applyToPlayer, calculateGCD, clampPitch, getCurrentRotation, syncFromPlayer } from './RotationGCD';
-import { convertToVector } from '../Utils';
+import { clamp, convertToVector } from '../Utils';
+import { getMeleeAngles } from '../Raytrace';
 import { v5Command } from '../V5Commands';
 import { Rotations as PathRotations } from '../pathfinder/PathWalker/PathRotations';
 import { PathFlyer } from '../pathfinder/PathFlyer';
@@ -51,6 +52,7 @@ export const RotationModule = new RotationConfig();
 const DEFAULT_PRECISION = 0.1;
 const ENTITY_PRECISION = 0.5;
 const ENTITY_JITTER_DURATION_MS = 150;
+const MELEE_PITCH_SPEED = 120;
 const TARGET_SHIFT_RESET_DEGREES = 5;
 
 export function getRotationCurveOffset(progress, distance, seed) {
@@ -102,7 +104,7 @@ class RotationController {
     // MAKE SURE YOU ONLY CALL THIS ONCE PER ENTITY. REPEATDLY CALLING trackEntity EVERY TICK CAUSES IT TO BREAK.
     trackEntity(entity, options = {}) {
         if (!this.isEntityUsable(entity)) return false;
-        return this.start({ type: 'entity', value: entity }, options);
+        return this.start({ type: 'entity', value: entity, meleeReach: options.meleeReach }, options);
     }
 
     isTrackingEntity(entity) {
@@ -173,6 +175,10 @@ class RotationController {
             return;
         }
 
+        const melee = this.targetAngles.melee;
+        const remainder = this.request.meleeRemainder;
+        this.request.meleeRemainder = null;
+        if (melee) this.request.jitter = null;
         const jitter = this.request.jitter;
         if (jitter) {
             current.yaw -= jitter.appliedYaw;
@@ -180,7 +186,7 @@ class RotationController {
         }
         const now = Date.now();
         const deltaTime = this.lastTime > 0 ? Math.max(0, (now - this.lastTime) / 1000) : 0;
-        this.updateEntityJitter(deltaTime, now);
+        if (!melee) this.updateEntityJitter(deltaTime, now);
 
         const targetYaw = aimModulo360(current.yaw, this.targetAngles.yaw);
         const targetPitch = clampPitch(this.targetAngles.pitch);
@@ -212,12 +218,25 @@ class RotationController {
         this.lastTime = now;
 
         const ratio = this.getStepRatio(distance, deltaTime);
-        const curve = this.getCurveOffset(this.getProgress(distance));
-        const nextYaw = current.yaw + deltaYaw * ratio + curve.x * ratio;
-        const nextPitch = clampPitch(current.pitch + deltaPitch * ratio + curve.y * ratio);
+        let yawStep = deltaYaw * ratio;
+        let pitchStep = deltaPitch * ratio;
+        if (melee) {
+            const limit = MELEE_PITCH_SPEED * Math.min(deltaTime, 0.05);
+            pitchStep = clamp(pitchStep, -limit, limit);
+            if (deltaYaw && remainder) yawStep += remainder.yaw;
+            if (deltaPitch && remainder) pitchStep += remainder.pitch;
+        } else {
+            const curve = this.getCurveOffset(this.getProgress(distance));
+            yawStep += curve.x * ratio;
+            pitchStep += curve.y * ratio;
+        }
+        const nextYaw = current.yaw + yawStep;
+        const nextPitch = clampPitch(current.pitch + pitchStep);
 
         if (Number.isFinite(nextYaw) && Number.isFinite(nextPitch)) {
             const applied = this.applyRotation(nextYaw, nextPitch);
+            // At high frame rates a correction can be smaller than one mouse step.
+            if (melee && applied) this.request.meleeRemainder = { yaw: angleDifference(nextYaw, applied.yaw), pitch: nextPitch - applied.pitch };
             if (this.request.jitter && applied && Math.hypot(angleDifference(targetYaw, nextYaw), targetPitch - nextPitch) <= this.getPrecision()) {
                 this.onReachedTarget();
             }
@@ -309,6 +328,10 @@ class RotationController {
         if (request.type === 'angles') return request.value;
         if (request.type === 'vector') return this.getAnglesFromVector(request.value);
         if (request.type === 'entity') {
+            if (request.meleeReach) {
+                const angles = getMeleeAngles(request.value, request.meleeReach);
+                if (angles) return { ...angles, melee: true };
+            }
             const aimPoint = this.getAimPoint(request.value);
             return aimPoint ? this.getAnglesFromVector(aimPoint) : null;
         }

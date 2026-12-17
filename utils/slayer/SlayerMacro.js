@@ -118,7 +118,7 @@ export class SlayerMacro extends ModuleBase {
             2000,
             this.clickDelay,
             (value) => (this.clickDelay = value),
-            'Random delay for menus, inventory, phone use and boss items. Melee attacks use Combat Bot CPS.'
+            'Random delay for menus, inventory, phone use, boss items, close-range movement and laser strafes. Melee attacks use Combat Bot CPS.'
         );
         this.addRangeSlider(
             'Slayer Action Delay (s)',
