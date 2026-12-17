@@ -30,9 +30,21 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null) {
     return WALK;
 }
 
+export function movementDirections() {
+    const yaw = Player.getYaw();
+    const directions = [];
+    for (let turn = 180; turn > -180; turn -= 45) {
+        const angle = ((yaw + turn) * Math.PI) / 180;
+        directions.push({ turn, x: -Math.sin(angle), z: Math.cos(angle) });
+    }
+    return directions;
+}
+
 export class MeleeMovement {
-    constructor(clickDelay, safeStep) {
-        this.clickDelay = clickDelay;
+    constructor(config, safeStep) {
+        this.clickDelay = config.clickDelay;
+        this.startDistance = config.movementRange.low;
+        this.stopDistance = config.movementRange.high;
         this.safeStep = safeStep;
         this.reset();
     }
@@ -43,18 +55,24 @@ export class MeleeMovement {
         this.previous = null;
     }
 
+    observe(target, distance) {
+        if (!target || this.target !== String(target.getUUID()) || distance > this.stopDistance) this.reset();
+    }
+
     move(target, position, distance) {
-        if (distance.distance >= 1.5) return this.reset();
+        this.observe(target, distance.distance);
+        if (!this.target && distance.distance >= this.startDistance) return false;
         const tick = Number(World.getTime());
         const now = Date.now();
-        const id = String(target.getUUID());
-        if (this.target !== id || tick > this.lastTick + 1 || tick < this.lastTick) {
+        if (!this.target || tick > this.lastTick + 1 || tick < this.lastTick) {
             this.reset();
-            this.target = id;
+            this.target = String(target.getUUID());
             this.sample = { x: target.getLastX(), z: target.getLastZ() };
             this.reactAt = now + this.clickDelay();
         }
         this.lastTick = tick;
+        Client.stopMovement();
+        Client.setKey('sprint', false);
 
         // Sample displacement over the reaction window so packet jitter doesn't flip the strafe every tick.
         if (now >= this.reactAt) {
@@ -66,16 +84,12 @@ export class MeleeMovement {
             this.reactAt = now + this.clickDelay();
         }
         const player = Player.getPlayer();
-        if (!this.direction || !player.onGround()) return;
+        if (!this.direction || !player.onGround()) return true;
         const gap = Math.max(0.01, distance.distanceFlat);
         const awayX = (Player.getX() - position.x) / gap;
         const awayZ = (Player.getZ() - position.z) / gap;
-        const yaw = Player.getYaw();
         const options = [];
-        for (let turn = 180; turn > -180; turn -= 45) {
-            const angle = ((yaw + turn) * Math.PI) / 180;
-            const x = -Math.sin(angle);
-            const z = Math.cos(angle);
+        for (const { turn, x, z } of movementDirections()) {
             const away = x * awayX + z * awayZ;
             // A head-on charge calls for a sidestep instead of walking straight into the boss.
             if (away < -0.25) continue;
@@ -88,9 +102,9 @@ export class MeleeMovement {
         for (const option of options) {
             if (stride(player, option.x, option.z, 1.2, 0.65, false, this.safeStep) === BLOCKED) continue;
             this.previous = option;
-            Client.setKey('sprint', false);
             Movement.setKeysForStraightLine(option.turn, false, false);
-            return;
+            break;
         }
+        return true;
     }
 }

@@ -20,7 +20,7 @@ export class GenericSlayerBoss {
             blacklistOnPathFailure: false,
         };
         if (config.extraMovement) {
-            this.meleeMovement = new MeleeMovement(config.clickDelay, (point) => this.isMeleeStepSafe(point));
+            this.meleeMovement = new MeleeMovement(config, (point) => this.isMeleeStepSafe(point));
             this.combatOptions.moveInMelee = (target, position, distance) => this.meleeMovement.move(target, position, distance);
         }
     }
@@ -36,7 +36,12 @@ export class GenericSlayerBoss {
     }
 
     tick() {
-        return CombatBot.fightExternalTargets(this.getTargets(), this.combatOptions);
+        const targets = this.getTargets();
+        if (this.meleeMovement && this.meleeMovement.target) {
+            const position = CombatBot.getTargetPosition(this.target);
+            this.meleeMovement.observe(this.target, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity);
+        }
+        return CombatBot.fightExternalTargets(targets, this.combatOptions);
     }
 
     pause() {

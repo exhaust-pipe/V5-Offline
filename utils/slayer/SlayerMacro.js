@@ -130,12 +130,6 @@ export class SlayerMacro extends ModuleBase {
                 ? 'Delay in seconds for commands, travel and quest changes, including the wait after a kill. Boss combat starts immediately.'
                 : 'Delay in seconds for commands, travel, slot changes and quest changes, including the wait after a kill.'
         );
-        this.addToggle(
-            'Extra Boss Movement',
-            (value) => (this.config.extraMovement = !!value),
-            'When a boss comes within 1.5 blocks, react after Slayer Click Delay and move against its motion, sidestepping obstacles. Applies on the next start.',
-            false
-        );
 
         this.createOverlay([
             {
@@ -159,6 +153,26 @@ export class SlayerMacro extends ModuleBase {
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
+    }
+
+    addBossMovementSettings() {
+        this.addToggle(
+            'Extra Boss Movement',
+            (value) => (this.config.extraMovement = !!value),
+            'React after Slayer Click Delay and move against boss movement, sidestepping obstacles. Applies on the next start.',
+            false
+        );
+        this.config.movementRange = { low: 1, high: 2 };
+        const range = this.addRangeSlider(
+            'Boss Movement Range (blocks)',
+            1,
+            5,
+            this.config.movementRange,
+            (value) => (this.config.movementRange = value),
+            'Start moving below the lower distance and stop above the upper distance. Applies on the next start.'
+        );
+        range.step = 0.1;
+        range.precision = 1;
     }
 
     overlayFields() {

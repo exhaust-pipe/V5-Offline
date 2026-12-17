@@ -33,6 +33,7 @@ export class HubSlayerMacro extends SlayerMacro {
             (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
             'Maximum loaded players in the Slayer area, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
+        this.addBossMovementSettings();
     }
 
     overlayFields() {

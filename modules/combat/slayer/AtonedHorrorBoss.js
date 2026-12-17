@@ -95,13 +95,19 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         this.dangerousSince = dangerous ? (this.dangerousSince ?? now) : null;
         this.outOfReachSince = canAttack ? null : (this.outOfReachSince ?? now);
         const leaveDanger = dangerous && now - this.dangerousSince >= DANGEROUS_GROUND_GRACE_MS;
+        if (this.meleeMovement && !this.goal && !dangerous && CombatBot.canSeeTarget(target)) {
+            if (this.meleeMovement.move(target, position, CombatBot.getDistanceToPlayer(position))) {
+                this.hasSafeGoal = true;
+                CombatBot.setState('FIGHTING');
+                return;
+            }
+        }
         const holdPosition = !this.goal && !leaveDanger && (dangerous || canAttack || now - this.outOfReachSince < OUT_OF_REACH_GRACE_MS);
         const reachedFightPosition = Player.getPlayer().onGround() && this.isSafePosition(playerPosition) && (canAttack || this.goal?.escape);
         if (holdPosition || reachedFightPosition) {
             this.cancelNavigation();
             this.hasSafeGoal = true;
             CombatBot.setState('FIGHTING');
-            if (this.meleeMovement && !dangerous && canAttack) this.meleeMovement.move(target, position, CombatBot.getDistanceToPlayer(position));
             return;
         }
 
