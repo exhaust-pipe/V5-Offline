@@ -1,35 +1,7 @@
 import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
+import { BLOCKED, JUMP, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { stopMovement, walkToCenter } from './EndMovement';
-
-const BLOCKED = -1;
-const WALK = 0;
-const JUMP = 1;
-
-// Check the player's width along the next stride. A clear eye-level ray can still hide a step or a hole.
-function stride(player, dx, dz, length, drop, canJump) {
-    const world = World.getWorld();
-    const body = player.getBoundingBox();
-    const clear = (box) => world.noBlockCollision(player, box);
-    const step = player.maxUpStep();
-    const samples = Math.ceil(length / 0.4);
-    for (let i = 1; i <= samples; i++) {
-        const offset = (length * i) / samples;
-        const ahead = body.move(dx * offset, 0, dz * offset);
-        if (clear(ahead)) {
-            if (clear(ahead.expandTowards(0, -drop, 0))) return BLOCKED;
-            continue;
-        }
-        if (clear(ahead.move(0, step, 0))) continue;
-        if (!canJump) return BLOCKED;
-        const rise = clear(ahead.move(0, 1.01, 0)) ? 1.01 : 2.01;
-        if (rise > 2 && (player.getJumpBoostPower() < 0.2 || !clear(ahead.move(0, rise, 0)))) return BLOCKED;
-        if (!clear(body.expandTowards(0, rise, 0))) return BLOCKED;
-        // Re-evaluate the next stair from the new floor after landing.
-        return offset <= 1.2 ? JUMP : WALK;
-    }
-    return WALK;
-}
 
 export class GlyphApproach {
     constructor(glyph) {

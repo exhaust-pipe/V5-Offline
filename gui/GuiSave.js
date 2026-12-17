@@ -170,8 +170,13 @@ function migrateAutoSlayer(settings) {
     const legacy = settings['Auto Slayer'];
     if (!legacy || typeof legacy !== 'object') return;
     legacy['Slayer Click Delay (ms)'] ??= legacy['Slayer Action Delay (ms)'];
-    for (const name of ['Auto Zombie Slayer', 'Auto Wolf Slayer', 'Auto Enderman Slayer']) {
+    for (const name of ['Auto Zombie Slayer', 'Auto Wolf Slayer']) {
         settings[name] ??= legacy;
+    }
+    if (!settings['Auto Enderman Slayer']) {
+        const enderman = { ...legacy };
+        delete enderman['Slayer Tier'];
+        settings['Auto Enderman Slayer'] = enderman;
     }
 
     // Sharing a key would start two macros on the same press.

@@ -6,7 +6,7 @@
 | -------------------- | -------- | ------------------------------------------------------------------- |
 | Auto Zombie Slayer   | I–V      | Crypts，V 级沿用 Atoned Horror 避险逻辑                             |
 | Auto Wolf Slayer     | I–IV     | Ruins                                                               |
-| Auto Enderman Slayer | IV       | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
+| Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
 
 首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。Hub 人数和区域人数限制只用于 Zombie 和 Wolf。
 
@@ -15,12 +15,15 @@
 - 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
 - `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
 - 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
-- 击杀后给服务器的 Auto-Slayer 留出 6 秒。聊天提示新任务已开始，或计分板已显示新一轮的 Combat XP 或 Kills 进度时，直接恢复刷怪。超时后才尝试呼叫 Maddox，呼叫前还会复查一次。
+- 击杀 Boss 后按 `Slayer Action Delay (s)` 等待一次，默认 1–3 秒。期间通过聊天消息和计分板的 Combat XP 或 Kills 进度确认自动续接。到时已有新任务就恢复刷怪，仍未续接才呼叫 Maddox。服务器响应较慢时可以调高这个范围。
+- `Extra Boss Movement` 在各模块中默认关闭。开启后，Boss 进入 1.5 格内时，按 `Slayer Click Delay (ms)` 观察其移动，再向大致相反的方向移动。迎面冲来时侧移，静止时后退。遇墙或缺少落脚点时尝试从侧面绕开，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
 - `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
-## Voidgloom Seraph IV
+## Voidgloom Seraph
+
+在 `Slayer Tier` 选择任务等级，默认 IV。各等级共用下列选项，按实际出现的机制响应。新配置使用表中的默认值，已有配置保留原来的选择。
 
 在 `Farm Area` 选好地点并把要用的装备放进快捷栏。末影人模块临时从背包换入电话时，会在接完任务后把被换走的装备放回原槽。交换期间请勿移动物品。独立的 `Voidgloom Helper` 在 Slayer 运行期间暂停操作。
 
@@ -38,15 +41,15 @@
 
 | 选项                   | 默认 | 生效条件与行为                                                                            |
 | ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
-| Bow Hitshield          | 开   | 用 Terminator 或 Juju Shortbow 破盾。缺弓、距离过近、看不到目标或持续射击无进展时改用近战 |
+| Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 破盾。缺弓、距离过近、看不到目标或持续射击无进展时改用近战 |
+| Summon on Hitshield    | 开   | 每轮护盾尝试一次 Reaper Scythe、Summoning Ring 或 Necromancer Sword，需预先选好灵魂       |
 | Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。施放前后暂停左键，技能冷却 4 秒      |
 | Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
 | Auto Healing           | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
-| Summon on Hitshield    | 关   | 每轮护盾尝试一次 Reaper Scythe、Summoning Ring 或 Necromancer Sword，需预先选好灵魂       |
 | Damage Buffs           | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
-| Final Destination      | 关   | 在近战范围内潜行以触发套装效果                                                            |
+| Final Destination      | 开   | 在近战范围内潜行以触发套装效果                                                            |
 | Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
-| Etherwarp to Glyph     | 关   | 对远处的信标优先尝试瞬移，失败或超时后走路                                                |
+| Etherwarp to Glyph     | 开   | 对远处的信标优先尝试瞬移，失败或超时后走路                                                |
 
 两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。开启 `Etherwarp to Glyph` 后，距离超过 4 格、剩余时间超过 1.5 秒且信标可见时，最多尝试一次瞬移，等待上限为 0.7 秒。辐射阶段或点击延迟过长、没有足够时间完成瞬移时直接步行。
 
@@ -58,6 +61,6 @@
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
 2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换和停机清理。新区域可覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
-3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。特殊等级通过 `bossModules` 指定实现，参照 [ZombieSlayer.js](ZombieSlayer.js) 或 [EndermanSlayer.js](EndermanSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
+3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 
 T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。

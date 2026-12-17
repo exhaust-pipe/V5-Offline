@@ -37,7 +37,7 @@ const TIERS = ['I', 'II', 'III', 'IV', 'V'];
 export const MAX_ATTEMPTS = 4;
 const MAX_NO_TARGET_ATTEMPTS = 3;
 const RESPONSE_TIMEOUT_MS = 15000;
-const AUTO_RESTART_WAIT_MS = 6000;
+const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
 const RESPAWN_SETTLE_MS = 1000;
@@ -64,7 +64,8 @@ export class SlayerMacro extends ModuleBase {
         });
         this.bindToggleKey();
         this.config = config;
-        this.tier = config.minTier || 1;
+        const minimumTier = config.minTier ?? 1;
+        this.tier = config.defaultTier ?? minimumTier;
         this.phone = 'Maddox Batphone';
         this.weaponSlot = 1;
         this.clickDelay = { low: 200, high: 400 };
@@ -85,15 +86,14 @@ export class SlayerMacro extends ModuleBase {
         this.restartQuestPending = false;
         this.forceWarp = false;
 
-        const minimumTier = this.tier;
         if (minimumTier < config.maxTier) {
             this.addSlider(
                 'Slayer Tier',
-                this.tier,
+                minimumTier,
                 config.maxTier,
                 this.tier,
                 (value) => (this.tier = Math.max(minimumTier, Math.min(config.maxTier, Math.round(finiteNumber(value, minimumTier))))),
-                `${config.type} Slayer tier, up to ${TIERS[config.maxTier - 1]}. Applies on the next start.`
+                'Slayer quest tier. Applies on the next start.'
             );
         }
         this.addMultiToggle(
@@ -127,8 +127,14 @@ export class SlayerMacro extends ModuleBase {
             this.actionDelay,
             (value) => (this.actionDelay = value),
             config.immediateBoss
-                ? 'Delay in seconds for commands, travel and quest changes. Boss combat starts immediately.'
-                : 'Delay in seconds for commands, travel, slot changes and state changes. On boss spawn, keep fighting briefly or turn toward the last kill.'
+                ? 'Delay in seconds for commands, travel and quest changes, including the wait after a kill. Boss combat starts immediately.'
+                : 'Delay in seconds for commands, travel, slot changes and quest changes, including the wait after a kill.'
+        );
+        this.addToggle(
+            'Extra Boss Movement',
+            (value) => (this.config.extraMovement = !!value),
+            'When a boss comes within 1.5 blocks, react after Slayer Click Delay and move against its motion, sidestepping obstacles. Applies on the next start.',
+            false
         );
 
         this.createOverlay([
@@ -163,11 +169,12 @@ export class SlayerMacro extends ModuleBase {
         if (activeSlayer) return this.fail(`Stop ${activeSlayer.name} first.`);
         if (CombatBot.enabled && CombatBot.isParentManaged) return this.fail('Combat Bot is already managed by another macro.');
         if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Slayer.');
-        const BossModule = this.config.bossModules?.[this.tier] || GenericSlayerBoss;
-        this.questName = `${this.config.boss} ${TIERS[this.tier - 1]}`;
+        const BossModule = this.config.bossModules?.[this.tier] || this.config.bossModule || GenericSlayerBoss;
+        const tierName = TIERS[this.tier - 1];
+        this.questName = `${this.config.boss} ${tierName}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
-        this.bossModule = new BossModule({ ...this.config, combatSlot: this.combatSlot, clickDelay: () => this.randomDelay(true) });
+        this.bossModule = new BossModule({ ...this.config, tierName, combatSlot: this.combatSlot, clickDelay: () => this.randomDelay(true) });
         this.originalSlot = Player.getHeldItemIndex();
         activeSlayer = this;
         this.phoneSwap = null;
@@ -248,11 +255,15 @@ export class SlayerMacro extends ModuleBase {
     }
 
     transition(state, minimum = 0, click = false) {
+        this.defer(minimum, click);
+        this.enterState(state);
+    }
+
+    enterState(state) {
         this.revision++;
         this.state = state;
         this.phoneReadySlot = -1;
         this.noTargetSince = null;
-        this.defer(minimum, click);
         this.guiStability.reset();
     }
 
@@ -346,6 +357,7 @@ export class SlayerMacro extends ModuleBase {
             case STATES.TRAVEL:
                 this.travel();
                 break;
+            case STATES.RESTART:
             case STATES.CALL:
                 if (!this.restartQuestPending && this.checkPopulation('area')) break;
                 if (guiReady) this.callMaddox();
@@ -355,9 +367,6 @@ export class SlayerMacro extends ModuleBase {
             case STATES.RESTORE_GEAR:
                 if (Date.now() >= this.deadline) this.fail('Moving the phone timed out.');
                 else if (guiReady) this.preparePhone();
-                break;
-            case STATES.RESTART:
-                if (Date.now() >= this.autoRestartUntil) this.transition(STATES.CALL);
                 break;
             default:
                 this.tickMenu(guiReady);
@@ -816,6 +825,7 @@ export class SlayerMacro extends ModuleBase {
             if (Date.now() < pending.readyAt) return;
         }
         const bossOrigin = this.pendingBoss?.origin || this.lastKilledMobPosition || { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
+        const resumeAt = newQuest && this.autoRestartUntil;
         this.stopCombat();
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
@@ -829,11 +839,11 @@ export class SlayerMacro extends ModuleBase {
         };
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
         ensureHeldSlot(this.combatSlot);
-        this.transition(phase);
-        if (switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
-            this.readyAt = Date.now();
+        if (resumeAt || switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
+            this.readyAt = Math.max(Date.now(), resumeAt || 0);
             this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
-        }
+        } else this.defer();
+        this.enterState(phase);
         this.bossStartedAt = this.readyAt;
     }
 
@@ -940,7 +950,7 @@ export class SlayerMacro extends ModuleBase {
 
     finishQuest(restarted = false) {
         if (this.state !== STATES.MOBS && this.state !== STATES.BOSS) return;
-        if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < AUTO_RESTART_WAIT_MS) {
+        if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < DUPLICATE_COMPLETION_MS) {
             this.staleScoreboardPhase = this.scoreboardPhase();
             return;
         }
@@ -954,10 +964,10 @@ export class SlayerMacro extends ModuleBase {
         }
         this.stopCombat();
         this.restartConfirmed = false;
-        this.autoRestartUntil = Date.now() + AUTO_RESTART_WAIT_MS;
-        this.menuClickDelay = true;
         this.menuAttempts = 0;
         this.transition(STATES.RESTART);
+        this.autoRestartUntil = this.readyAt;
+        this.menuClickDelay = true;
     }
 
     onChat(message) {

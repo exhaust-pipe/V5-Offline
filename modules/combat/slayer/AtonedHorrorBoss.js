@@ -47,6 +47,10 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         return super.tick() && this.hasSafeGoal;
     }
 
+    isMeleeStepSafe(point) {
+        return super.isMeleeStepSafe(point) && !this.isNearDangerousBlocks(point);
+    }
+
     pause() {
         this.cancelNavigation();
         this.nextSearchAt = 0;
@@ -97,6 +101,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             this.cancelNavigation();
             this.hasSafeGoal = true;
             CombatBot.setState('FIGHTING');
+            if (this.meleeMovement && !dangerous && canAttack) this.meleeMovement.move(target, position, CombatBot.getDistanceToPlayer(position));
             return;
         }
 

@@ -6,7 +6,6 @@ import { MAX_ATTEMPTS, SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
 import { EndermanRoute, inEndFarm } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
-import { isSeraphLabel } from './slayer/VoidgloomTracker';
 
 const MINIBOSSES = ['Voidling Devotee', 'Voidling Radical', 'Voidcrazed Maniac'];
 const AREAS = {
@@ -34,17 +33,16 @@ class EndermanSlayer extends SlayerMacro {
     constructor() {
         super({
             type: 'Enderman',
-            description: 'Hunt Voidgloom Seraph IV in The End.',
+            description: 'Hunt Voidgloom Seraphs in The End.',
             tooltip: 'Select a melee weapon slot. Keep optional abilities and a shortbow in the hotbar. Settings apply on the next start.',
             island: 'The End',
             boss: 'Voidgloom Seraph',
-            minTier: 4,
+            defaultTier: 4,
             maxTier: 4,
-            bossModules: { 4: VoidgloomBoss },
+            bossModule: VoidgloomBoss,
             bossClass: EndermanEntity,
             bossNames: ['Voidgloom Seraph', 'Hit'],
             bossLabelRange: 1.8,
-            bossLabelCheck: isSeraphLabel,
             requireOwner: true,
             immediateBoss: true,
             restoreDisplacedItem: true,
@@ -64,21 +62,16 @@ class EndermanSlayer extends SlayerMacro {
             this.farmArea
         );
 
-        this.addSeparator('Voidgloom IV');
-        this.option('shortbow', 'Bow Hitshield', 'Use Terminator or Juju Shortbow to break hitshields. Fall back to melee at close range.');
-        this.option('summons', 'Summon on Hitshield', 'Use a summoning item once per shield. Requires selected souls.', false);
+        this.addSeparator('Voidgloom');
+        this.option('shortbow', 'Bow Hitshield', 'Use Terminator or Juju Shortbow to break hitshields. Fall back to melee at close range.', false);
+        this.option('summons', 'Summon on Hitshield', 'Use a summoning item once per shield. Requires selected souls.');
         this.option('soulcry', 'Auto Soulcry', 'Use a ready katana for Soulcry during damage and hitshield phases.');
         this.option('deploy', 'Auto Deployable', 'Place a Power Orb or Flare during the fight.');
         this.option('healing', 'Auto Healing', 'Use a healing wand and, at low health, a Zombie Sword.');
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
-        this.option('sneak', 'Final Destination', 'Sneak in melee range for the Final Destination set bonus.', false);
+        this.option('sneak', 'Final Destination', 'Sneak in melee range for the Final Destination set bonus.');
         this.option('retreat', 'Etherwarp on Hitshield', 'If the boss is too close to shoot, reposition with an etherwarp-enabled AOTV or AOTE.', false);
-        this.option(
-            'etherwarp',
-            'Etherwarp to Glyph',
-            'Use an etherwarp-enabled AOTV or AOTE for distant beacons. Walk if unavailable or unsuccessful.',
-            false
-        );
+        this.option('etherwarp', 'Etherwarp to Glyph', 'Use an etherwarp-enabled AOTV or AOTE for distant beacons. Walk if unavailable or unsuccessful.');
         this.on('actionBar', (text) => this.bossModule.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
         this.on('packetReceived', (packet) => {
             const tracker = this.bossModule.tracker;
@@ -114,7 +107,6 @@ class EndermanSlayer extends SlayerMacro {
         if (++this.gateHops > MAX_ATTEMPTS) return this.fail('Could not get past the Dragon gate after switching End lobbies.');
         this.stopCombat();
         this.questVerified = false;
-        this.restartSeen = false;
         this.warpAttempts = 0;
         this.lobbyHop = { previous: getLobbyId(), returning: false };
         this.message('&e' + reason + ' Switching End lobbies (' + this.gateHops + '/' + MAX_ATTEMPTS + ').');

@@ -1,4 +1,5 @@
 import { CombatBot } from '../../modules/combat/CombatBot';
+import { MeleeMovement } from './SlayerMovement';
 
 export function slayerOwner(label) {
     const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s\s+slayer\s+boss)\s*$/im);
@@ -18,6 +19,14 @@ export class GenericSlayerBoss {
             rightClickChance: 0,
             blacklistOnPathFailure: false,
         };
+        if (config.extraMovement) {
+            this.meleeMovement = new MeleeMovement(config.clickDelay, (point) => this.isMeleeStepSafe(point));
+            this.combatOptions.moveInMelee = (target, position, distance) => this.meleeMovement.move(target, position, distance);
+        }
+    }
+
+    isMeleeStepSafe(point) {
+        return CombatBot.isRoamPositionSafe(point);
     }
 
     start(origin) {
@@ -31,6 +40,7 @@ export class GenericSlayerBoss {
     }
 
     pause() {
+        this.meleeMovement?.reset();
         CombatBot.toggle(false, true);
     }
 

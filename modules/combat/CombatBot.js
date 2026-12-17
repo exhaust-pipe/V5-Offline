@@ -401,6 +401,8 @@ class Combat extends ModuleBase {
             Client.setKey('sprint', true);
         } else {
             Client.stopMovement();
+            const move = this.externalTargetOptions.moveInMelee;
+            if (typeof move === 'function') move(this.target, position, distance);
         }
 
         if (distance.distanceY < -1.5) Client.setKey('space', true);
