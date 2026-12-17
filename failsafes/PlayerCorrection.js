@@ -1,10 +1,10 @@
-import { chatDebug } from '../utils/Chat';
 import { System } from '../utils/Constants';
 import { isFailsafeMacroRunning, subscribe } from '../utils/MacroState';
 import { getAngleDifference, wrapTo180 } from '../utils/Math';
 import { ClientboundPlayerRotationPacket, ServerboundMovePlayerPacket } from '../utils/Packets';
-import { getRecentTickGap, hasTickStreamRecoveredSince } from '../utils/player/ServerInfo';
+import { getCorrectionLag, hasTickStreamRecoveredSince } from '../utils/player/ServerInfo';
 import { registerSkyblockEvent } from '../utils/SkyblockEvents';
+import { showCorrectionDebug } from './FailsafeDebug';
 import FailsafeUtils from './FailsafeUtils';
 
 const PositionMoveRotation = net.minecraft.world.entity.PositionMoveRotation;
@@ -56,40 +56,68 @@ function matchQuality(error, tolerance, limit) {
     return error <= tolerance ? 1 : (limit - error) / (limit - tolerance);
 }
 
-function findRollback({ type, receivedAt, from, to, distance, yawDiff, pitchDiff, settings }) {
-    const gap = getRecentTickGap(receivedAt, settings.lagGapRange, settings.rollbackWindowMs);
-    if (!gap || history.length < 2) return null;
+function findRollback(correction) {
+    const { type, receivedAt, from, to, distance, yawDiff, pitchDiff, settings } = correction;
+    const lag = getCorrectionLag(receivedAt, settings.lagGapRange, settings.rollbackWindowMs);
+    const samples = history.filter((sample) => sample.at <= receivedAt && receivedAt - sample.at <= HISTORY_MS);
+    const result = { lag, samples: samples.length, match: 0 };
+    if (!lag.strength) {
+        if (lag.expired) return { ...result, reason: 'gap outside window' };
+        return { ...result, reason: lag.tick?.baseline == null ? 'no tick baseline or RTT spike' : 'no qualifying gap' };
+    }
+    if (samples.length < 2) return { ...result, reason: 'insufficient movement history' };
 
-    const samples = history.slice();
-    const last = samples[samples.length - 1];
-    if (!last || last.at < gap.start || last.at > receivedAt) return null;
-
-    // The last sent state must also support movement away from the old pose during the stall.
-    const rotation = yawDiff + pitchDiff;
-    const moved = type === 'TP' ? distanceTo(last, from) < distance / 2 : rotationTo(last, from) < rotation / 2;
-    if (!moved) return null;
-
+    const { gap } = lag;
     const earliest = Math.max(receivedAt - HISTORY_MS, gap.start - settings.rollbackWindowMs);
     const latest = Math.min(receivedAt - MIN_ROLLBACK_AGE_MS, gap.end);
-    const positionLimit = type === 'TP' ? Math.min(0.18, distance / 2) : 0.1;
+    const last = samples[samples.length - 1];
+    if (last.at < earliest) return { ...result, reason: 'movement outside window' };
+
+    const teleport = type === 'TP';
+    const rotation = yawDiff + pitchDiff;
+    const delta = teleport ? distance : rotation;
+    const difference = teleport ? distanceTo : rotationTo;
+    const lastError = difference(last, from);
+    if (!Number.isFinite(lastError)) return { ...result, reason: teleport ? 'no sent position' : 'no sent rotation' };
+    const movement = matchQuality(lastError, delta / 2, delta);
+    if (!movement) return { ...result, reason: 'no sent movement away from target' };
+
+    const positionLimit = Math.min(0.18, distance / 2);
     const angleTolerance = Math.min(0.5, rotation / 4);
     const angleLimit = Math.min(3, rotation / 2);
     let best = 0;
-    let ageMs = 0;
-    for (let i = samples.length - 1; i >= 0; i--) {
+    let bestIndex = -1;
+    for (let i = samples.length - 2; i >= 0; i--) {
         const sample = samples[i];
-        if (sample.at < earliest) break;
+        // While standing still the last sent pose remains valid until the next movement packet.
+        if (samples[i + 1].at < earliest) break;
         if (sample.at > latest) continue;
-        const position = matchQuality(distanceTo(sample, to), 0.03, positionLimit);
-        const angle = rotation === 0 ? 1 : matchQuality(rotationTo(sample, to), angleTolerance, angleLimit);
-        // Position and rotation must agree on the same historical pose.
-        const quality = Math.min(position, angle);
-        if (quality <= best) continue;
+        const posError = distanceTo(sample, to);
+        const angleError = rotationTo(sample, to);
+        const angle = matchQuality(angleError, angleTolerance, angleLimit);
+        // A rotation-only correction leaves the player's current position untouched.
+        const position = matchQuality(posError, 0.03, positionLimit);
+        const quality = teleport ? position * (rotation <= 0.5 ? 1 : 0.5 + 0.5 * angle) : angle;
+        const error = teleport ? posError : angleError;
+        if (!Number.isFinite(error) || quality < best || (quality === best && error >= (result.error ?? Infinity))) continue;
         best = quality;
-        ageMs = receivedAt - sample.at;
+        bestIndex = i;
+        result.ageMs = receivedAt - sample.at;
+        result.error = error;
+        result.angleError = angleError;
         if (best === 1) break;
     }
-    return best > 0 ? { gapMs: gap.end - gap.start, ageMs, strength: gap.strength, match: best } : null;
+    if (!best) return { ...result, reason: result.ageMs ? 'target off sent path' : 'no eligible historical pose' };
+    if (difference(last, to) <= result.error) return { ...result, reason: 'no sent movement away from target' };
+
+    // A position-only packet can repeat a turn that finished before the gap, and vice versa.
+    const departure = samples.slice(bestIndex + 1).find((sample) => difference(sample, to) >= delta / 2);
+    const duringGap = departure && departure.at >= gap.start && departure.at <= gap.end;
+    result.match = best * movement * (duringGap ? 1 : 0.5);
+    if (!duringGap) result.reason = 'movement outside gap';
+    else if (movement < 1) result.reason = 'partial movement';
+    else result.reason = best === 1 ? 'matched' : 'partial match';
+    return result;
 }
 
 export function readPlayerCorrection(packet) {
@@ -119,21 +147,14 @@ export function readPlayerCorrection(packet) {
 // The loader's Rhino binds destructured parameters after ordinary parameters, regardless of their declared order.
 export function reportCorrection(correction, baseIntensity, reason, details) {
     if (session !== correction.session) return 0;
-    const { type, receivedAt, rollback } = correction;
-    let rollbackConfidence = 0;
-    let intensity = baseIntensity;
-    if (rollback) {
-        const recovered = hasTickStreamRecoveredSince(receivedAt);
-        rollbackConfidence = rollback.strength * rollback.match * (recovered ? 1 : 0.5);
-        // Rounding must not silence an uncertain correction, even for the 5-point tier.
-        intensity = rollbackConfidence >= 1 ? 0 : Math.max(1, Math.round(baseIntensity * (1 - rollbackConfidence)));
-        chatDebug(
-            `${type} rollback score ${rollbackConfidence.toFixed(3)}, gap ${Math.round(rollback.gapMs)}ms (strength ${rollback.strength.toFixed(2)}), ` +
-                `pose ${Math.round(rollback.ageMs)}ms earlier, match ${rollback.match.toFixed(2)}, recovered ${recovered}, intensity ${baseIntensity} -> ${intensity}.`
-        );
-    }
+    const { type, receivedAt, rollback, settings } = correction;
+    const recovered = hasTickStreamRecoveredSince(receivedAt);
+    const rollbackConfidence = rollback.lag.strength * rollback.match * (recovered ? 1 : 0.5);
+    // Rounding must not silence an uncertain correction, even for the 5-point tier.
+    const intensity = rollbackConfidence >= 1 ? 0 : Math.max(1, Math.round(baseIntensity * (1 - rollbackConfidence) * 10) / 10);
     if (intensity > 0) {
         FailsafeUtils.reportTrigger({ type, reason, intensity, details: { ...details, baseIntensity, rollbackConfidence } });
     }
+    if (settings.debug) showCorrectionDebug(correction, recovered, rollbackConfidence, baseIntensity, intensity);
     return intensity;
 }
