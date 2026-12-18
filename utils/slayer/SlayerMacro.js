@@ -205,9 +205,13 @@ export class SlayerMacro extends ModuleBase {
     }
 
     addBossMovementSettings() {
-        this.addToggle(
+        const update = () => {
+            this.config.extraMovement = !!toggle.enabled;
+            range.visible = this.config.extraMovement;
+        };
+        const toggle = this.addToggle(
             'Extra Boss Movement',
-            (value) => (this.config.extraMovement = !!value),
+            update,
             'React after Slayer Click Delay and move against boss movement, sidestepping obstacles. Applies on the next start.',
             false
         );
@@ -222,6 +226,7 @@ export class SlayerMacro extends ModuleBase {
         );
         range.step = 0.1;
         range.precision = 1;
+        update();
     }
 
     overlayFields() {
