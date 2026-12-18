@@ -1,3 +1,4 @@
+import { OverlayManager } from '../../gui/OverlayUtils';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
 import Pathfinder from '../pathfinder/PathFinder';
@@ -95,7 +96,6 @@ export class SlayerMacro extends ModuleBase {
         this.state = STATES.IDLE;
         this.revision = 0;
         this.guiStability = new GuiStability();
-        this.completed = 0;
         this.noTargetAttempts = 0;
         this.restartQuestPending = false;
         this.forceWarp = false;
@@ -156,21 +156,25 @@ export class SlayerMacro extends ModuleBase {
         slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
-        this.createOverlay([
-            {
-                title: 'Status',
-                data: {
-                    State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
-                    Quest: () => this.questName || 'None',
-                    Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
-                    ...this.overlayFields(),
-                    'Bosses Slain': () => this.completed,
-                    'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
-                    'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
-                    'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
+        this.createOverlay(
+            [
+                {
+                    title: 'Status',
+                    data: {
+                        State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
+                        Quest: () => this.questName || 'None',
+                        Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
+                        ...this.overlayFields(),
+                        'Bosses Slain': () => OverlayManager.getTrackedValue(this.oid, 'bossesSlain'),
+                        'Killed by Boss': () => OverlayManager.getTrackedValue(this.oid, 'bossDeaths'),
+                        'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
+                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
+                        'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
+                    },
                 },
-            },
-        ]);
+            ],
+            { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } }
+        );
 
         this.on('tick', () => this.tick());
         this.on('entityDamage', (entity) => {
@@ -244,7 +248,6 @@ export class SlayerMacro extends ModuleBase {
         this.displacedItem = null;
         this.menuAttempts = 0;
         this.warpAttempts = 0;
-        this.completed = 0;
         this.noTargetAttempts = 0;
         this.restartQuestPending = false;
         this.forceWarp = false;
@@ -295,6 +298,11 @@ export class SlayerMacro extends ModuleBase {
     recoverSlayer(reason, questFailed = false) {
         if (this.recoveringSlayer && !this.pathPending) return;
         this.recoveringSlayer = true;
+        // Quest failure can arrive before the death message or tick, and recovery clears the target.
+        this.failedBoss =
+            questFailed && this.questVerified && this.inBossPhase()
+                ? { name: this.bossModule.config.boss.toLowerCase(), uuid: CombatBot.getTargetUuid(this.bossModule.target) }
+                : null;
         if (questFailed && this.questVerified && this.autoSlayer.afterFailure) this.resumeAfterFailure = true;
         this.questVerified = false;
         this.questPhase = null;
@@ -304,6 +312,18 @@ export class SlayerMacro extends ModuleBase {
         this.cancelPhoneSwap();
         this.message(`&e${reason} Returning to ${this.config.area} to resume Slayer.`);
         this.pathTo([this.config.destination], STATES.CALL, this.config.area, RESPAWN_SETTLE_MS);
+    }
+
+    onPlayerDeath(message) {
+        this.recoverSlayer('The player died.', true);
+        const boss = this.failedBoss;
+        if (!boss) return;
+        const killedByBoss = message
+            ? message.toLowerCase().includes(boss.name)
+            : boss.uuid && CombatBot.getTargetUuid(Player.getPlayer().getLastDamageSource()?.getEntity()) === boss.uuid;
+        if (!killedByBoss) return;
+        this.failedBoss = null;
+        OverlayManager.incrementTrackedValue(this.oid, 'bossDeaths');
     }
 
     randomDelay(click = false) {
@@ -398,7 +418,7 @@ export class SlayerMacro extends ModuleBase {
         const player = Player.getPlayer();
         if (!player || !World.getWorld()) return this.stopCombat();
         if (player.isDeadOrDying()) {
-            this.recoverSlayer('The player died.', true);
+            this.onPlayerDeath();
             this.readyAt = Math.max(this.readyAt, Date.now() + RESPAWN_SETTLE_MS);
             this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
             return;
@@ -889,6 +909,7 @@ export class SlayerMacro extends ModuleBase {
 
     startCombat(phase, newQuest = false) {
         this.questVerified = true;
+        this.failedBoss = null;
         if (this.displacedItem) {
             if (Client.isInGui()) closeInventory();
             this.phoneSwap = { ...this.displacedItem, step: 0, openAttempts: 0, phase, newQuest };
@@ -1071,7 +1092,7 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         this.lastCompletedAt = Date.now();
-        this.completed++;
+        OverlayManager.incrementTrackedValue(this.oid, 'bossesSlain');
         this.questPhase = null;
         if (!this.pendingFailsafe && this.checkPopulation('completed')) return;
         if (this.autoSlayer.afterSuccess) return this.startCombat(STATES.MOBS, true);
@@ -1093,7 +1114,8 @@ export class SlayerMacro extends ModuleBase {
 
     onQuestLine(message) {
         if (/^You cannot afford to start this quest!/i.test(message)) return this.fail('Not enough coins to start the Slayer quest.');
-        if (/^☠ You |^SLAYER QUEST FAILED!/i.test(message)) return this.recoverSlayer('The player died or the Slayer quest failed.', true);
+        if (/^☠ You /i.test(message)) return this.onPlayerDeath(message);
+        if (/^SLAYER QUEST FAILED!/i.test(message)) return this.recoverSlayer('The Slayer quest failed.', true);
         if (this.state === STATES.ACCEPT && /^SLAYER QUEST STARTED!/i.test(message)) return this.startCombat(STATES.MOBS, true);
         if (this.questVerified && /^(?:NICE! SLAYER BOSS SLAIN!|SLAYER QUEST COMPLETED?!)/i.test(message)) this.finishQuest();
     }

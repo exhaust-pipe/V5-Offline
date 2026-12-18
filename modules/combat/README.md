@@ -10,6 +10,8 @@
 
 首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。Hub 人数和区域人数限制只用于 Zombie 和 Wolf。
 
+浮窗中的 `Bosses Slain` 和 `Killed by Boss` 分别统计击杀 Boss 和被 Boss 击杀的次数。只有死亡消息或伤害来源能确认是当前 Boss 击杀时，才计入后者。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
+
 ## 开始前
 
 - 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
