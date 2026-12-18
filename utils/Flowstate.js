@@ -1,19 +1,19 @@
 import { chat } from './Chat';
+import { Blocks } from './Constants';
 import { ClientboundBlockUpdatePacket } from './Packets';
 
 let countdown = 0;
 let multiplier = 1;
 let blocksBroken = 0;
 let isMax = false;
-let block = { x: 0, y: 0, z: 0 };
+let pendingBlock = null;
 
 register('playerInteract', (action, target) => {
     if (String(action) !== 'AttackBlock' || !(target instanceof Block)) return;
-    const type = String(target.type?.getRegistryName() || '').toLowerCase();
-    block = type && !type.includes('bedrock') ? { x: target.getX(), y: target.getY(), z: target.getZ() } : { x: 0, y: 0, z: 0 };
-});
+    pendingBlock = null;
+    if (Blocks.BEDROCK.equals(target.getType().toMC())) return;
 
-register('packetReceived', (packet) => {
+    // getLore can trigger font rendering in other mods, so read the tool here on the client thread.
     const heldItem = Player.getHeldItem();
     if (!heldItem) return;
     const match = heldItem
@@ -21,19 +21,26 @@ register('packetReceived', (packet) => {
         .map((line) => ChatLib.removeFormatting(String(line)))
         .join(' ')
         .match(/flowstate\s*(i{1,3})/i);
-    const bonus = match ? { I: 1, II: 2, III: 3 }[match[1].toUpperCase()] || 0 : 0;
-    const position = packet?.getPos?.();
-    const state = String(packet?.getBlockState?.()?.getBlock?.() || '');
-    if (
-        !match ||
-        position?.getX() != block.x ||
-        position?.getY() != block.y ||
-        position?.getZ() != block.z ||
-        (!state.includes('bedrock') && !state.includes('air'))
-    )
-        return;
+    if (match) pendingBlock = { pos: target.getPos().toMC(), bonus: match[1].length };
+});
 
-    blocksBroken += bonus;
+register('worldUnload', () => {
+    pendingBlock = null;
+});
+
+register('packetReceived', (packet) => {
+    const block = pendingBlock;
+    if (!block || !block.pos.equals(packet.getPos())) return;
+    const state = packet.getBlockState();
+    if (!state.isAir() && !Blocks.BEDROCK.equals(state.getBlock())) return;
+    Client.scheduleTask(() => recordBreak(block));
+}).setFilteredClass(ClientboundBlockUpdatePacket);
+
+function recordBreak(block) {
+    if (block.counted) return;
+    block.counted = true;
+    if (pendingBlock === block) pendingBlock = null;
+    blocksBroken += block.bonus;
     countdown = 10;
     if (isMax || blocksBroken <= 100 * multiplier) return;
     if (multiplier === 6) {
@@ -43,12 +50,13 @@ register('packetReceived', (packet) => {
     }
     multiplier++;
     chat(`Current Flowstate: ${Math.floor(blocksBroken / 100) * 100}`);
-}).setFilteredClass(ClientboundBlockUpdatePacket);
+}
 
 register('step', () => {
     if (countdown === 0) {
         if (blocksBroken > 100) chat(`Flowstate lost at ${blocksBroken} blocks`);
         isMax = false;
+        multiplier = 1;
         blocksBroken = 0;
     } else {
         countdown--;
