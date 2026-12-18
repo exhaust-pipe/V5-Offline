@@ -4,7 +4,7 @@
 
 | 模块                 | 可选等级 | 刷怪地点                                                            |
 | -------------------- | -------- | ------------------------------------------------------------------- |
-| Auto Zombie Slayer   | I–V      | Crypts，V 级沿用 Atoned Horror 避险逻辑                             |
+| Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避、核爆撤离和治疗                     |
 | Auto Wolf Slayer     | I–IV     | Ruins                                                               |
 | Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
 
@@ -22,7 +22,7 @@
 - `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
 - `Extra Boss Movement` 位于地区设置下方，默认关闭。开启后，距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 2 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
-- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话、Zombie V 治疗和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 刷怪时，跳跃造成的短暂高度差或视线遮挡不会触发重新选怪。落地后立即重新判断，离地保护最长 1.5 秒。怪物死亡、离开区域或出现优先目标时仍会正常换怪。
 - 误开其他玩家的 `玩家名's Profile` 时，模块会等菜单稳定且鼠标上没有物品后关闭界面并继续任务。呼叫 Maddox 被打断时会重试。
@@ -42,6 +42,26 @@
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
 Zombie 和 Wolf 通过 Hub Selector 换厅，Enderman 经 Hub 返回末地。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+
+## Atoned Horror
+
+在 Auto Zombie Slayer 中将 `Slayer Tier` 调到 V，以下设置在下次启动时生效。
+
+| 选项            | 默认 | 行为                                                                                                     |
+| --------------- | ---- | -------------------------------------------------------------------------------------------------------- |
+| T5 Survival     | 开   | 出 Boss 时立即停止刷小怪。独立处理 TNT 和核爆，关闭后沿用旧版 T5 走位。                                  |
+| T5 Auto Healing | 开   | 仅在开启 T5 Survival 时显示。使用快捷栏中的治疗杖和 Zombie Sword，电话临时换走的物品会在接完任务后放回。 |
+| T5 Diagnostics  | 关   | 为新旧策略记录本地战斗数据，浮窗显示本次启动以来的 T5 死亡场数和总场数。                                 |
+
+进入 Boss 阶段后，连续两次确认归属名牌再攻击。即使关闭 `Extra Boss Movement`，紧急避险仍会执行。遇到危险时先检查八个方向的落脚点和沿途风险，路被挡住时再寻路。短暂丢失目标期间继续避险。浮窗中 `DODGE` 表示闪避，`RETRY_ESCAPE` 表示寻路脱险，`BLOCKED` 表示暂未找到可走的路线。
+
+检测到对应 Boss 的 `Boom!`，或其附近出现多块新基岩且 Boss 停住时，锁定爆心并撤离（`EVACUATE`）。以 9.5 格为初始安全距离，留出额外余量后在圈外等待（`HOLD`）。圈外仍会躲避 TNT。浮窗按 5 秒估算倒计时，实际恢复追击还要检查预警和 Boss 移动。
+
+治疗依赖近期的血量和法力显示。低于 85% 血量时尝试治疗杖，低于 45% 优先 Zombie Sword。10 tick 内下降至少 16 个百分点且低于 59% 时可提前用剑。治疗期间继续避险，切回近战武器后再攻击。缺装备、法力不足、充能耗尽或信息过期时跳过相应治疗。
+
+诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
+
+T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
 
 ## Voidgloom Seraph
 
