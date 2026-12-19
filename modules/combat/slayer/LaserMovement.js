@@ -1,8 +1,7 @@
 import { Movement } from '../../../utils/player/Movement';
-import { MAX_DROP, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
+import { jumpArc, MAX_DROP, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
 import { CombatBot } from '../CombatBot';
 
-const JUMP_STRENGTH = net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH;
 const CLEAR_HEIGHT = 7;
 const WALK_HEIGHT = 1.8;
 const HEADROOM_MARGIN = 0.15;
@@ -10,21 +9,6 @@ const STRAFE_HEIGHT = 4;
 const STEP = 0.4;
 const STILL = { x: 0, z: 0 };
 const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
-
-function jumpArc(player, floor) {
-    const gravity = player.getGravity();
-    let speed = player.onGround() ? player.getAttributeValue(JUMP_STRENGTH) + player.getJumpBoostPower() : Player.getMotionY();
-    let y = Player.getY() - floor;
-    let peak = y;
-    let ticks = 0;
-    do {
-        y += speed;
-        peak = Math.max(peak, y);
-        speed = (speed - gravity) * 0.98;
-        ticks++;
-    } while (y > 0 && ticks < 40);
-    return { ticks, height: peak + 1.85 };
-}
 
 function directions(center, rotation, previous) {
     const dx = Player.getX() - center.x;

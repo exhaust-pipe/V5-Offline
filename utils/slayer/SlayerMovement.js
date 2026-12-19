@@ -5,6 +5,101 @@ export const BLOCKED = -1;
 export const WALK = 0;
 export const JUMP = 1;
 
+const JUMP_STRENGTH = net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH;
+const SIDES = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+];
+
+export function jumpArc(player, floor) {
+    const gravity = player.getGravity();
+    let speed = player.onGround() ? player.getAttributeValue(JUMP_STRENGTH) + player.getJumpBoostPower() : Player.getMotionY();
+    let y = Player.getY() - floor;
+    let peak = y;
+    let ticks = 0;
+    do {
+        y += speed;
+        peak = Math.max(peak, y);
+        speed = (speed - gravity) * 0.98;
+        ticks++;
+    } while (y > 0 && ticks < 40);
+    return { ticks, peak, height: peak + 1.85 };
+}
+
+export function findMobExit(player, target, safeStep, previous, stuck, path) {
+    const world = World.getWorld();
+    const body = player.getBoundingBox();
+    const clear = (box) => world.noBlockCollision(player, box);
+    const centerX = Math.floor(player.getX()) + 0.5;
+    const centerZ = Math.floor(player.getZ()) + 0.5;
+    const floor = player.getY();
+    let peak;
+    const jumpFrom = (startX, startZ, box) => {
+        let best = null;
+        let bestDistance = Infinity;
+        for (const [dx, dz] of SIDES) {
+            const x = Math.floor(startX) + 0.5 + dx;
+            const z = Math.floor(startZ) + 0.5 + dz;
+            const crossing = box.expandTowards(x - startX, 0, z - startZ);
+            if (clear(crossing) || clear(crossing.move(0, player.maxUpStep(), 0))) {
+                if (!stuck) return null;
+                continue;
+            }
+            peak ??= jumpArc(player, floor).peak;
+            for (let rise = 1; rise <= peak; rise += 0.5) {
+                if (!clear(box.expandTowards(0, rise, 0))) break;
+                if (!clear(crossing.move(0, rise, 0))) continue;
+                if (clear(box.move(x - startX, rise - 0.5, z - startZ))) break;
+                const exit = { x, y: floor + rise, z };
+                const retry = previous && previous.x === x && previous.z === z;
+                const distance = retry ? Number.MAX_VALUE : target ? Math.hypot(target.x - x, target.z - z) : rise;
+                if (distance < bestDistance && safeStep(exit)) {
+                    best = exit;
+                    bestDistance = distance;
+                }
+                break;
+            }
+        }
+        return best;
+    };
+
+    const exit = jumpFrom(player.getX(), player.getZ(), body);
+    if (exit || !stuck) return exit;
+
+    // Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
+    if (path && path.length) {
+        const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 1.5);
+        if (index >= 0) {
+            for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
+                const point = path[i];
+                const x = point.x + 0.5;
+                const z = point.z + 0.5;
+                const dx = x - player.getX();
+                const dz = z - player.getZ();
+                const length = Math.hypot(dx, dz);
+                if (point.y + 1 !== floor || length < 1 || length > 5.5 || !clear(body.expandTowards(dx, 0, dz))) continue;
+                if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
+            }
+        }
+    }
+
+    // A trench can have headroom only at the other end. Walk there only if it has a usable exit.
+    for (const [dx, dz] of SIDES) {
+        for (let steps = 1; steps <= 3; steps++) {
+            const x = centerX + dx * steps;
+            const z = centerZ + dz * steps;
+            const offsetX = x - player.getX();
+            const offsetZ = z - player.getZ();
+            const ahead = body.move(offsetX, 0, offsetZ);
+            if (!clear(body.expandTowards(offsetX, 0, offsetZ)) || clear(ahead.move(0, -0.1, 0)) || !safeStep({ x, y: floor, z })) break;
+            if (jumpFrom(x, z, ahead)) return { x, y: floor, z, takeoff: true, walkUntil: Date.now() + 1500 };
+        }
+    }
+    return null;
+}
+
 // Check the player's width along the next stride. A clear eye-level ray can still hide a step or a hole.
 export function stride(player, dx, dz, length, drop, canJump, safeStep = null, start = null) {
     const world = World.getWorld();

@@ -9,6 +9,7 @@ import { getArea, resetAreaCache } from '../TabListUtils';
 import { Mouse } from '../Ungrab';
 import { CombatBot } from '../../modules/combat/CombatBot';
 import { GenericSlayerBoss } from './GenericSlayerBoss';
+import { findMobExit } from './SlayerMovement';
 
 const STATES = {
     IDLE: 'Idle',
@@ -46,6 +47,7 @@ const MAX_NO_TARGET_ATTEMPTS = 3;
 const RESPONSE_TIMEOUT_MS = 15000;
 const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
+const MOB_RECOVERY_DELAY_MS = 1500;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
 const INTENSITY_DECAY_MS = 10000;
 const RESPAWN_SETTLE_MS = 1000;
@@ -178,7 +180,9 @@ export class SlayerMacro extends ModuleBase {
 
         this.on('tick', () => this.tick());
         this.on('entityDamage', (entity) => {
-            if (this.state === STATES.MOBS && !this.pendingBoss && CombatBot.sameTarget(entity, CombatBot.target)) this.lastMobTarget = entity;
+            if (this.state !== STATES.MOBS || this.pendingBoss || !CombatBot.sameTarget(entity, CombatBot.target)) return;
+            this.lastMobTarget = entity;
+            this.mobProgress = null;
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
@@ -361,6 +365,8 @@ export class SlayerMacro extends ModuleBase {
     stopCombat() {
         this.pendingBoss = null;
         this.menuClickDelay = false;
+        this.mobProgress = null;
+        this.warpIfTrapped = false;
         this.lastMobTarget = null;
         this.lastKilledMobPosition = null;
         if (activeSlayer !== this) return;
@@ -584,7 +590,8 @@ export class SlayerMacro extends ModuleBase {
                 if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
                 else {
                     const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
-                    if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(reason);
+                    if (this.pathAttempts >= MAX_ATTEMPTS && this.warpIfTrapped) this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
+                    else if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(reason);
                     else {
                         this.message(`&e${reason} Retrying.`);
                         this.defer(1000);
@@ -976,6 +983,8 @@ export class SlayerMacro extends ModuleBase {
         this.combatOptions = {
             rotation: this.mobRotation,
             roam: true,
+            preferMelee: true,
+            findMobExit,
             keepTargetAirborne: true,
             allowWarpStarts: false,
             boundaryCheck: this.config.boundaryCheck,
@@ -1011,9 +1020,24 @@ export class SlayerMacro extends ModuleBase {
     rememberMobKill(entity) {
         if (this.state !== STATES.MOBS || this.pendingBoss) return;
         if (!CombatBot.sameTarget(entity, this.lastMobTarget) && !CombatBot.sameTarget(entity, CombatBot.target)) return;
+        this.mobProgress = null;
         const position = CombatBot.getTargetPosition(entity);
         if (position) this.lastKilledMobPosition = position;
         if (CombatBot.sameTarget(entity, this.lastMobTarget)) this.lastMobTarget = null;
+    }
+
+    mobStallTime() {
+        const now = Date.now();
+        const last = this.mobProgress;
+        const x = Player.getX();
+        const y = Player.getY();
+        const z = Player.getZ();
+        // Changing targets and jumping in place can both keep the ordinary pursuit timer from expiring.
+        if (!CombatBot.enabled || !last || Math.hypot(x - last.x, z - last.z) >= 1 || (Player.getPlayer().onGround() && Math.abs(y - last.y) >= 0.5)) {
+            this.mobProgress = { x, y, z, at: now };
+            return 0;
+        }
+        return now - last.at;
     }
 
     tickCombat(guiReady) {
@@ -1056,12 +1080,15 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         if (CombatBot.enabled && !CombatBot.isParentManaged) CombatBot.toggle(false);
+        const stalled = this.state === STATES.MOBS && !this.pendingBoss ? this.mobStallTime() : 0;
+        this.combatOptions.recover = stalled >= MOB_RECOVERY_DELAY_MS;
+        if (stalled >= NO_TARGET_TIMEOUT_MS) return this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
         const hasTarget =
             this.state === STATES.BOSS ? this.bossModule.tick() : CombatBot.fightExternalTargets(CombatBot.findMob(this.config), this.combatOptions);
         if (this.pendingBoss) this.noTargetSince = null;
         else if (hasTarget) {
             this.noTargetSince = null;
-            this.noTargetAttempts = 0;
+            if (this.state === STATES.BOSS || (!stalled && CombatBot.target)) this.noTargetAttempts = 0;
         } else if (this.noTargetSince === null) this.noTargetSince = Date.now();
         else {
             const timeout = this.state === STATES.BOSS ? BOSS_NO_TARGET_TIMEOUT_MS : NO_TARGET_TIMEOUT_MS;
@@ -1069,13 +1096,15 @@ export class SlayerMacro extends ModuleBase {
         }
     }
 
-    retryNoTarget(timeout) {
+    retryNoTarget(timeout, stalled = false) {
         this.questVerified = false;
         this.noTargetAttempts = Math.min(this.noTargetAttempts + 1, MAX_NO_TARGET_ATTEMPTS);
-        const reason = `No Slayer target for ${timeout / 1000} seconds (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}). ${this.locationDetails()}`;
+        const problem = stalled ? 'No Slayer movement or attacks' : 'No Slayer target';
+        const reason = `${problem} for ${timeout / 1000} seconds (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}). ${this.locationDetails()}`;
         if (this.noTargetAttempts === 1) {
             this.message(`&e${reason} Returning to ${this.config.area} to retry.`);
             this.pathTo([this.config.destination], STATES.CALL, this.config.area);
+            this.warpIfTrapped = stalled;
         } else if (this.noTargetAttempts === 2) {
             this.message(`&e${reason} Warping to ${this.config.island}, then returning to ${this.config.area} to retry.`);
             this.stopCombat();
@@ -1083,6 +1112,8 @@ export class SlayerMacro extends ModuleBase {
             this.forceWarp = true;
             this.warpAttempts = 0;
             this.transition(STATES.WARP);
+        } else if (stalled) {
+            this.fail(reason);
         } else {
             this.message(`&e${reason} Cancelling the quest and returning to the initial stage.`);
             this.restartQuestPending = true;
