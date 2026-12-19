@@ -198,7 +198,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     tryBow(target, position, distance, now) {
-        if (this.movement.waitingForWarp(now)) {
+        if (this.mechanic === 'HITSHIELD' && this.movement.waitingForWarp(now)) {
             if (this.config.sneak) setSneak(true);
             return true;
         }

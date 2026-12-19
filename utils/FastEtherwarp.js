@@ -4,7 +4,7 @@ import { getEtherwarpBlockShape, isAtEtherwarpLanding, setEtherwarpPathHandler }
 import { finiteNumber } from './Math';
 import { ServerboundUseItemPacket } from './Packets';
 import { findItemInHotbar, setItemSlot } from './player/Inventory';
-import { applyToPlayer } from './player/RotationGCD';
+import { angleDifference, applyToPlayer, calculateGCD } from './player/RotationGCD';
 import { getPing } from './player/ServerInfo';
 import { ScheduleTask } from './ScheduleTask';
 import { getCurrentMana } from './Utils';
@@ -98,6 +98,7 @@ class EtherwarpPathHandler {
     }
 
     resetExecutionRuntime() {
+        this.hopAim = null;
         this.hopHardDeadlineAt = 0;
         this.hopAwaiting = false;
         this.hopIndex = -1;
@@ -170,7 +171,9 @@ class EtherwarpPathHandler {
             autoExecute: options.autoExecute !== false,
             restoreSlot: options.restoreSlot !== false,
             keepSneak: options.keepSneak === true,
+            rotationSpeed: Math.max(0, finiteNumber(options.rotationSpeed)),
             clickDelay: Math.max(0, finiteNumber(options.clickDelay, 0)),
+            deadline: options.deadline ?? Infinity,
             onReady: typeof options.onReady === 'function' ? options.onReady : null,
             onSuccess: typeof options.onSuccess === 'function' ? options.onSuccess : null,
             onFail: typeof options.onFail === 'function' ? options.onFail : null,
@@ -423,7 +426,7 @@ class EtherwarpPathHandler {
 
         this.preparePlayer(slot);
         const token = this.executionToken;
-        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
+        this.resetHopClick();
         ScheduleTask(2, () => this.executePath(token));
 
         this.messagePathfinder('&7Executing etherpath...');
@@ -441,32 +444,70 @@ class EtherwarpPathHandler {
         this.executeHop(token, 0);
     }
 
+    resetHopClick() {
+        this.hopAim = null;
+        const run = this.currentRun;
+        run.clickAt = run.rotationSpeed ? null : Date.now() + run.clickDelay;
+    }
+
+    updateHopAim(angles) {
+        const now = Date.now();
+        const run = this.currentRun;
+        const yaw = Player.getYaw();
+        const pitch = Player.getPitch();
+        const deltaYaw = angleDifference(angles.yaw, yaw);
+        const deltaPitch = angles.pitch - pitch;
+        const distance = Math.hypot(deltaYaw, deltaPitch);
+        const precision = Math.max(0.1, calculateGCD() / Math.SQRT2);
+        if (distance <= precision) {
+            this.hopAim = null;
+            run.clickAt ??= now + run.clickDelay;
+            return;
+        }
+
+        run.clickAt = null;
+        const aim = (this.hopAim ??= { angles, lastAt: now });
+        const elapsed = Math.min(50, now - aim.lastAt) / 1000;
+        const step = run.rotationSpeed * Math.min(1, Math.sqrt(distance / 30)) * elapsed;
+        // Accumulate time until at least one mouse step is possible, even at high frame rates.
+        if (step < precision) return;
+        aim.lastAt = now;
+        const ratio = Math.min(1, step / distance);
+        applyToPlayer(yaw + deltaYaw * ratio, pitch + deltaPitch * ratio);
+    }
+
     executeHop(token, index) {
         if (!this.isExecutionContextValid(token)) return;
         if (!World.isLoaded()) {
             this.finishFailure('World unloaded during etherwarp.', false);
             return;
         }
+        const run = this.currentRun;
+        if (Date.now() >= run.deadline) {
+            this.finishFailure('Etherwarp timed out before clicking.', run.restoreSlot);
+            return;
+        }
 
         const mana = getCurrentMana();
         if (mana !== null && mana < MINIMUM_MANA) {
-            this.finishFailure('Not enough mana to continue etherwarping.', !this.currentRun || this.currentRun.restoreSlot !== false);
+            this.finishFailure('Not enough mana to continue etherwarping.', run.restoreSlot);
             return;
         }
 
         const angles = this.angles[index];
         if (!angles || !Number.isFinite(angles.yaw) || !Number.isFinite(angles.pitch)) {
-            this.finishFailure('Etherpath execution encountered invalid hop angles.', !this.currentRun || this.currentRun.restoreSlot !== false);
+            this.finishFailure('Etherpath execution encountered invalid hop angles.', run.restoreSlot);
             return;
         }
         if (!this.ensureEtherwarpHeld(token, () => this.executeHop(token, index))) return;
-        if (Date.now() < this.currentRun.clickAt) {
+        if (run.rotationSpeed) this.updateHopAim(angles);
+        if (run.clickAt === null || Date.now() < run.clickAt) {
             ScheduleTask(1, () => this.executeHop(token, index));
             return;
         }
 
-        applyToPlayer(angles.yaw, angles.pitch);
-        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
+        if (!run.rotationSpeed) applyToPlayer(angles.yaw, angles.pitch);
+        this.resetHopClick();
         this.sendEtherwarpClick();
         if (index >= this.path.length - 1) {
             this.startAwaitingHop(token, index);
@@ -557,13 +598,14 @@ class EtherwarpPathHandler {
         if (Player.getHeldItemIndex() === slot) return true;
 
         setItemSlot(slot);
-        this.currentRun.clickAt = Date.now() + this.currentRun.clickDelay;
+        this.resetHopClick();
         ScheduleTask(1, continuation);
         return false;
     }
 
     render() {
         if (!World.isLoaded()) return;
+        if (this.hopAim) this.updateHopAim(this.hopAim.angles);
         if (!this.renderGeometry.length) return;
 
         const groups = new Map();

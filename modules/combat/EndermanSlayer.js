@@ -70,8 +70,9 @@ class EndermanSlayer extends SlayerMacro {
         this.option('healing', 'Auto Healing', 'Use a healing wand or Zombie Sword. Wait half a fresh random Click Delay after switching and again after use.');
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
         this.option('sneak', 'Final Destination', 'Stay sneaking during melee and bow hitshields, including abilities and hotbar swaps.');
-        this.option('retreat', 'Etherwarp on Hitshield', 'If the boss is too close to shoot, reposition with an etherwarp-enabled AOTV or AOTE.', false);
-        this.option('etherwarp', 'Etherwarp to Glyph', 'Use an etherwarp-enabled AOTV or AOTE for distant beacons. Walk if unavailable or unsuccessful.');
+        const warpTiming = 'Turn at Boss Rotation Speed, then wait for Slayer Click Delay before using an etherwarp-enabled AOTV or AOTE.';
+        this.option('retreat', 'Etherwarp on Hitshield', `Reposition if the boss is too close to shoot. ${warpTiming}`, false);
+        this.option('etherwarp', 'Etherwarp to Glyph', `Warp to distant beacons or walk if the warp is unavailable or fails. ${warpTiming}`);
         this.on('actionBar', (text) => this.bossModule.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
         this.on('packetReceived', (packet) => {
             const tracker = this.bossModule.tracker;
