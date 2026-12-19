@@ -34,8 +34,8 @@ function directions(center, rotation, previous) {
         option.away = (dx * option.x + dz * option.z) / radius;
         // Bearing increases from +X toward +Z. Its opposite tangent is (dz, -dx).
         option.counter = (rotation * (dz * option.x - dx * option.z)) / radius;
-        const alignment = previous ? option.x * previous.x + option.z * previous.z : 0;
-        option.score = option.counter + 0.15 * alignment + (radius < 4 ? 0.35 : 0.1) * option.away;
+        option.alignment = previous ? option.x * previous.x + option.z * previous.z : 0;
+        option.score = option.counter + 0.15 * option.alignment + (radius < 4 ? 0.35 : 0.1) * option.away;
     }
     return choices.sort((a, b) => b.score - a.score);
 }
@@ -43,7 +43,8 @@ function directions(center, rotation, previous) {
 export class LaserMovement {
     constructor(clickDelay) {
         this.clickDelay = clickDelay;
-        this.moveAt = null;
+        this.takeoff = null;
+        this.blocked = null;
         this.previous = null;
         this.nextSearchAt = 0;
     }
@@ -54,29 +55,45 @@ export class LaserMovement {
         Client.setKey('shift', false);
         const player = Player.getPlayer();
         const grounded = player.onGround();
+        const takeoff = this.takeoff;
+        if (takeoff) {
+            if (grounded && !takeoff.airborne && now - takeoff.at < 150) return;
+            const hitCeiling = player.verticalCollision && !player.verticalCollisionBelow;
+            if ((grounded && !takeoff.airborne) || hitCeiling) {
+                this.blocked = { x: takeoff.x, z: takeoff.z, until: now + 1500 };
+                this.nextSearchAt = 0;
+                this.takeoff = null;
+            } else if (grounded) this.takeoff = null;
+            else takeoff.airborne = true;
+        }
         if (grounded) {
-            this.moveAt = null;
             this.floor = Player.getY();
-        } else if (this.moveAt === null || now < this.moveAt || Player.getY() - this.floor <= STRAFE_HEIGHT) return;
+            if (this.blocked && (now >= this.blocked.until || !this.nearBlocked(0, 0))) this.blocked = null;
+        } else if (!this.takeoff || now < this.takeoff.moveAt || Player.getY() - this.floor <= STRAFE_HEIGHT) return;
 
         this.player = player;
         this.world = World.getWorld();
         // Keep the landing checks at takeoff height while the player is in the air.
-        this.body = player
-            .getBoundingBox()
-            .move(0, this.floor - Player.getY(), 0)
-            .setMaxY(this.floor + WALK_HEIGHT);
+        const body = player.getBoundingBox();
+        this.body = grounded ? body : body.move(0, this.floor - Player.getY(), 0).setMaxY(this.floor + WALK_HEIGHT);
         const arc = jumpArc(player, this.floor);
         const height = Math.max(CLEAR_HEIGHT, arc.height);
         const options = directions(center, lasers.rotation, this.previous);
         if (grounded) {
-            if (!this.clear(0, 0, height)) {
-                const fits = this.clear(0, 0, arc.height);
-                if (!jump || !fits) {
-                    this.seekOpening(options, height, fits ? null : arc.height, now);
-                    return;
-                }
+            if (this.blocked || !this.supported(0, 0) || !this.clear(0, 0, arc.height)) {
+                return this.seekOpening(options, height, arc.height, now);
             }
+            if (jump) {
+                const friction = this.world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
+                arc.drag = friction * 0.91;
+                if (!this.safeFlight(STILL, arc, arc.height)) {
+                    // Give momentum two ticks to decay, then move even if something keeps pushing us.
+                    this.brakeAt ??= now;
+                    if (now - this.brakeAt < 100 && Math.hypot(Player.getMotionX(), Player.getMotionZ()) > 0.05) return;
+                    return this.seekOpening(options, height, arc.height, now);
+                }
+            } else if (height > arc.height && !this.clear(0, 0, height)) return this.seekOpening(options, height, null, now);
+            this.brakeAt = null;
             this.opening = null;
             this.nextSearchAt = 0;
             if (!jump) {
@@ -87,11 +104,8 @@ export class LaserMovement {
                 }
                 return;
             }
-            const friction = this.world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
-            arc.drag = friction * 0.91;
-            if (!this.safeFlight(STILL, arc, arc.height)) return;
             lasers.jump(now);
-            this.moveAt = now + this.clickDelay();
+            this.takeoff = { x: Player.getX(), z: Player.getZ(), at: now, moveAt: now + this.clickDelay(), airborne: false };
             return;
         }
 
@@ -118,7 +132,7 @@ export class LaserMovement {
         // Leave room for drift near overhangs without widening the path used to walk out from under them.
         const overhead = body
             .setMaxY(this.floor + height)
-            .setMinY(this.floor + WALK_HEIGHT)
+            .setMinY(body.maxY)
             .inflate(HEADROOM_MARGIN, 0, HEADROOM_MARGIN);
         return this.world.noBlockCollision(this.player, overhead);
     }
@@ -139,20 +153,37 @@ export class LaserMovement {
         return true;
     }
 
+    nearBlocked(dx, dz) {
+        return this.blocked && Math.hypot(Player.getX() + dx - this.blocked.x, Player.getZ() + dz - this.blocked.z) < 0.65;
+    }
+
+    hasStoppingRoom(option) {
+        return this.supported(option.x * STEP * 2, option.z * STEP * 2);
+    }
+
     seekOpening(options, height, minimum, now) {
         if (now >= this.nextSearchAt) {
             this.nextSearchAt = now + 150;
             this.opening = null;
             let best = Infinity;
+            let escape = null;
+            let bestEscape = -Infinity;
             for (const option of options) {
-                if (!this.walkable(option, WALK_HEIGHT, 0.8)) continue;
+                if (!this.hasStoppingRoom(option)) continue;
                 for (let step = 1; step <= 12; step++) {
                     const distance = step * STEP;
                     const x = option.x * distance;
                     const z = option.z * distance;
                     if (!this.clear(x, z, WALK_HEIGHT) || !this.supported(x, z)) break;
+                    // A long roof or a corner may hide every opening from the current position.
+                    const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score;
+                    if (minimum && score > bestEscape) {
+                        escape = option;
+                        bestEscape = score;
+                    }
+                    if (this.nearBlocked(x, z)) continue;
                     const open = this.clear(x, z, height);
-                    if (!open && (!minimum || !this.clear(x, z, minimum))) continue;
+                    if (!open && (!minimum || minimum === height || !this.clear(x, z, minimum))) continue;
                     const cost = distance - option.score * 0.3 + (open ? 0 : 6);
                     if (cost < best) {
                         this.opening = option;
@@ -161,11 +192,12 @@ export class LaserMovement {
                     if (open) break;
                 }
             }
+            this.opening ??= escape;
         }
         if (!this.opening) return;
         const { x, z } = this.opening;
         const next = options.sort((a, b) => (b.x - a.x) * x + (b.z - a.z) * z)[0];
-        if (this.walkable(next, WALK_HEIGHT, 0.8)) this.press(next);
+        if (this.walkable(next, WALK_HEIGHT, STEP) && this.hasStoppingRoom(next)) this.press(next);
         else this.nextSearchAt = 0;
     }
 

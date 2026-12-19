@@ -52,6 +52,11 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.gear.readVitals(text);
     }
 
+    isMeleeStepSafe(point) {
+        if (!super.isMeleeStepSafe(point)) return false;
+        return !this.config.sneak || !this.target || this.movement.canSeeWhileSneaking(this.target.toMC(), point);
+    }
+
     pause() {
         this.gear.pending = null;
         this.setMechanic(null);
@@ -74,7 +79,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowMovement.reset();
         }
         this.movement?.stop();
-        if (name) setSneak(false);
+        if (name && name !== 'HITSHIELD') setSneak(false);
         this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
         this.mechanic = name;
         CombatBot.setState(name || 'IDLE');
@@ -152,18 +157,39 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
         this.setMechanic(null);
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
-        const pathing = Pathfinder.isPathing();
-        setSneak(this.config.sneak && !pathing && !this.movement.shouldStepDown(boss, distance.distanceFlat));
-        if (pathing) {
+        if (Pathfinder.isPathing()) {
+            setSneak(false);
             this.gear.pending = null;
-            if (Aote.originalSlot !== -1) return false;
-        } else if (this.gear.support(now, distance.distance, this.tracker)) {
+            return Aote.originalSlot === -1 && !ensureHeldSlot(this.config.combatSlot);
+        }
+        if (this.gear.support(now, distance.distance, this.tracker)) {
+            setSneak(this.config.sneak);
             Client.stopMovement();
             CombatBot.trackTarget();
             return true;
         }
-        // Once the melee slot is ready Combat Bot can resume its ordinary pathing and attacks.
-        return !ensureHeldSlot(this.config.combatSlot);
+        const ready = ensureHeldSlot(this.config.combatSlot);
+        if (!ready || !this.config.sneak) {
+            setSneak(this.config.sneak);
+            return !ready;
+        }
+
+        // Starting a path stands us up, which can restore eye contact and immediately cancel the path.
+        const close = distance.distance <= CombatBot.attackRange + 0.35;
+        if (close && (this.meleeMovement || (hits && this.bowMovement)) && !this.movement.canSeeWhileSneaking(boss)) {
+            if (Player.isSneaking() && Raytrace.isLookingAtEntity(target, CombatBot.attackRange + 0.5, true)) {
+                setSneak(true);
+                CombatBot.engage(position, distance);
+                return true;
+            }
+            const moving = this.movement.stepIntoView(boss);
+            setSneak(moving);
+            CombatBot.trackTarget();
+            return moving || Player.isSneaking();
+        }
+        const spacing = this.meleeMovement && this.meleeMovement.observe(target, distance.distance);
+        setSneak(spacing || !this.movement.shouldStepDown(boss, distance.distanceFlat));
+        return false;
     }
 
     defend(now, distance) {
@@ -172,12 +198,18 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     tryBow(target, position, distance, now) {
-        if (this.movement.waitingForWarp(now)) return true;
+        if (this.movement.waitingForWarp(now)) {
+            if (this.config.sneak) setSneak(true);
+            return true;
+        }
         const { hits, shieldRound } = this.tracker;
-        if (this.bowStalledRound === shieldRound || distance.distance > 16 || !CombatBot.canSeeTarget(target)) return false;
+        if (this.bowStalledRound === shieldRound || distance.distance > 16) return false;
+        const visible = this.config.sneak ? this.movement.canSeeWhileSneaking(target.toMC()) : CombatBot.canSeeTarget(target);
+        if (!visible) return false;
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
         this.setMechanic('HITSHIELD');
+        setSneak(this.config.sneak);
         this.status = 'Hitshield ' + hits + ' (bow)';
         const { distanceFlat } = distance;
         const close = distanceFlat < this.bowMovement.startDistance;

@@ -1,15 +1,17 @@
+import { ClipContext, Vec3d } from '../../../utils/Constants';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Raytrace } from '../../../utils/Raytrace';
-import { stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { movementDirections, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';
 import { GlyphApproach } from './GlyphApproach';
 
 const ESCAPE_ANGLES = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
+const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
 
 function visibleBlock(x, y, z) {
     const eye = Player.getPlayer().getEyePosition();
@@ -30,19 +32,42 @@ export class VoidgloomMovement {
         this.warping = false;
         CombatBot.cancelPath();
         this.approach = null;
-        stopMovement();
+        stopMovement(this.config.sneak);
+    }
+
+    canSeeWhileSneaking(boss, point = { x: Player.getX(), y: Player.getY(), z: Player.getZ() }) {
+        const player = Player.getPlayer();
+        const eye = new Vec3d(point.x, point.y + player.getEyeHeight(CROUCHING), point.z);
+        const hit = World.getWorld().clip(new ClipContext(eye, boss.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return String(hit.getType()) === 'MISS';
+    }
+
+    stepIntoView(boss) {
+        Client.stopMovement();
+        Client.setKey('sprint', false);
+        const player = Player.getPlayer();
+        if (!player.onGround()) return false;
+        const options = movementDirections();
+        for (const distance of [0.15, 0.35, 0.65, 1.2]) {
+            for (const { x, z, turn } of options) {
+                const point = { x: player.getX() + x * distance, y: player.getY(), z: player.getZ() + z * distance };
+                if (!this.canSeeWhileSneaking(boss, point)) continue;
+                if (stride(player, x, z, distance, 0.65, false, (step) => CombatBot.isRoamPositionSafe(step)) !== WALK) continue;
+                Movement.setKeysForStraightLine(turn, false, false);
+                return true;
+            }
+        }
+        return false;
     }
 
     shouldStepDown(boss, distanceFlat) {
         const player = Player.getPlayer();
         if (!player.onGround() || distanceFlat <= 2.8 || player.isWithinEntityInteractionRange(boss, 0)) return false;
-        const forward = Number(Client.isKeyDown('w')) - Number(Client.isKeyDown('s'));
-        const side = Number(Client.isKeyDown('d')) - Number(Client.isKeyDown('a'));
-        if (!forward && !side) return false;
-        const angle = (Player.getYaw() * Math.PI) / 180 + Math.atan2(side, forward);
+        const yaw = (Player.getYaw() * Math.PI) / 180;
+        const toward = Math.atan2(Player.getX() - boss.getX(), boss.getZ() - Player.getZ());
+        const angle = yaw + Math.round((toward - yaw) / (Math.PI / 4)) * (Math.PI / 4);
         const dx = -Math.sin(angle);
         const dz = Math.cos(angle);
-        if (dx * (boss.getX() - Player.getX()) + dz * (boss.getZ() - Player.getZ()) < distanceFlat * 0.7) return false;
 
         const ahead = player
             .getBoundingBox()
@@ -62,14 +87,14 @@ export class VoidgloomMovement {
         return (item.getLore() || []).some((line) => /ether transmission|etherwarp/i.test(ChatLib.removeFormatting(String(line))));
     }
 
-    warp(point, now, timeout = 1250) {
+    warp(point, now, timeout, keepSneak = false) {
         const clickDelay = this.config.clickDelay();
         if (clickDelay + 250 >= timeout) return false;
         this.stop();
         this.gear.pending = null;
         pauseMelee();
         this.warpDeadline = now + timeout;
-        this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1, clickDelay });
+        this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1, clickDelay, keepSneak });
         return this.warping;
     }
 
@@ -93,7 +118,7 @@ export class VoidgloomMovement {
             if (!PathManager.isValidEtherwarpLanding(x, y, z) || !visibleBlock(x, y, z)) continue;
             if (!Raytrace.isLineClear(x + 0.5, y + 2.5, z + 0.5, boss.x, boss.y + 1.5, boss.z)) continue;
             this.nextRetreatAt = now + 3000;
-            return this.warp({ x, y, z }, now);
+            return this.warp({ x, y, z }, now, 1250, this.config.sneak);
         }
         return false;
     }
