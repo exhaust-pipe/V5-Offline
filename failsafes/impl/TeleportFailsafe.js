@@ -1,12 +1,13 @@
 import { Chat } from '../../utils/Chat';
+import { IS_MC_26_3, System } from '../../utils/Constants';
 import { ServerboundUseItemPacket, ServerboundChatCommandPacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
 import { reportCorrection } from '../PlayerCorrection';
 
-let lastRightClickTime = 0;
-let lastCommandTime = 0;
+let lastTeleportItemUseTime = -Infinity;
+let lastCommandTime = -Infinity;
 let pendingWarpIgnore = false;
 let pendingWarpIgnoreTimer = null;
 
@@ -27,16 +28,17 @@ class TeleportFailsafe extends Failsafe {
     }
 
     registerRightClickListener() {
-        register('packetSent', () => {
-            if (!this.isActive()) return;
-            lastRightClickTime = Date.now();
+        register('packetSent', (packet, event) => {
+            if (!this.isActive() || event.isCancelled()) return;
+            const hand = IS_MC_26_3 ? packet.hand() : packet.getHand();
+            if (this._isTeleportItemHeld(hand)) lastTeleportItemUseTime = System.nanoTime() / 1_000_000;
         }).setFilteredClass(ServerboundUseItemPacket);
 
         register('packetSent', (packet) => {
             if (!this.isActive()) return;
             const command = packet.command().toLowerCase();
             if (command.includes('warp')) {
-                lastCommandTime = Date.now();
+                lastCommandTime = System.nanoTime() / 1_000_000;
                 Chat.messageDebug(`warp command used, awaiting warp-point teleport ignore`, false);
                 pendingWarpIgnore = true;
                 if (pendingWarpIgnoreTimer) clearTimeout(pendingWarpIgnoreTimer);
@@ -68,8 +70,8 @@ class TeleportFailsafe extends Failsafe {
         return true;
     }
 
-    _isTeleportItemHeld() {
-        const heldItem = Player.getHeldItem()?.getName()?.removeFormatting()?.toLowerCase();
+    _isTeleportItemHeld(hand) {
+        const heldItem = Player.getHeldItem(hand)?.getName()?.removeFormatting()?.toLowerCase();
         return !!(heldItem?.includes('aspect of the void') || heldItem?.includes('aspect of the end') || heldItem?.includes('aspect of the leech'));
     }
 
@@ -81,22 +83,16 @@ class TeleportFailsafe extends Failsafe {
         return (horizontal * Math.cos(pitch) - (to.y - from.y) * Math.sin(pitch)) / distance > 0.85;
     }
 
-    _shouldDisableTeleport(data) {
-        if (this.disabled) return true;
-
-        const now = Date.now();
-        const recentClick = data.lastRightClickTime && now - data.lastRightClickTime < 1000;
-        const usedItem = recentClick && this._isTeleportItemHeld();
-        const recentCommand = data.lastCommandTime && now - data.lastCommandTime < 1000;
-
-        if (!usedItem && !recentCommand) return false;
-
-        if (recentCommand) {
+    _shouldDisableTeleport(correction) {
+        const commandAge = correction.receivedAt - lastCommandTime;
+        if (commandAge >= 0 && commandAge < 1000) {
             this._setDisabled(750);
             return true;
         }
 
-        if (usedItem && ((data.yawDiff < 30 && data.pitchDiff < 30) || this._isAlongLookVector(data))) {
+        const itemUseAge = correction.receivedAt - lastTeleportItemUseTime;
+        const recentItemUse = itemUseAge >= 0 && itemUseAge < 1000;
+        if (recentItemUse && ((correction.yawDiff < 30 && correction.pitchDiff < 30) || this._isAlongLookVector(correction))) {
             this._setDisabled(500);
             return true;
         }
@@ -107,13 +103,12 @@ class TeleportFailsafe extends Failsafe {
     handleCorrection(correction) {
         if (this.disabled) return;
         const { to, settings } = correction;
-        const data = { ...correction, lastRightClickTime, lastCommandTime };
-        if (this._shouldDisableTeleport(data) || this.shouldIgnoreWarpTeleport(to.x, to.y, to.z)) return;
+        if (this._shouldDisableTeleport(correction) || this.shouldIgnoreWarpTeleport(to.x, to.y, to.z)) return;
         if (to.x === 0 && to.y === 0 && to.z === 0) return this.handleNullPacket(to.x, to.y, to.z);
 
         const scheduledAt = Date.now();
         setTimeout(() => {
-            if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil || this._shouldDisableTeleport(data)) return;
+            if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil) return;
             this.onTrigger(correction);
         }, this._getReactionDelay(settings));
     }
