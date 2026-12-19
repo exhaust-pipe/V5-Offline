@@ -1,3 +1,4 @@
+import { Direction, VoxelShapes } from '../Constants';
 import { Movement } from '../player/Movement';
 
 export const BLOCKED = -1;
@@ -33,6 +34,44 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
     return WALK;
 }
 
+export const MAX_DROP = 5;
+const VERTICAL = Direction.UP.getAxis();
+const STEP = 0.4;
+
+export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null) {
+    const player = Player.getPlayer();
+    const world = World.getWorld();
+    const origin = player.getBoundingBox().setMaxY(player.getY() + 1.8);
+    let dy = 0;
+    let stop = Math.ceil(minDistance / STEP);
+    // Look farther only to finish checking the braking distance after a drop.
+    for (let step = 1; step <= Math.max(12, stop) && step <= 24; step++) {
+        const distance = step * STEP;
+        const x = option.x * distance;
+        const z = option.z * distance;
+        const body = origin.move(x, dy, z);
+        if (!world.noBlockCollision(player, body)) break;
+        const probe = -maxDrop - 0.1 - dy;
+        const blocks = world.getBlockCollisions(player, body.expandTowards(0, probe, 0));
+        const descent = VoxelShapes.collide(VERTICAL, body, blocks, probe);
+        // The player can still straddle the edge after the centre of the feet has cleared it.
+        const support = VoxelShapes.collide(VERTICAL, body.deflate(0.18, 0, 0.18), blocks, probe);
+        if (dy + support < -maxDrop) break;
+        dy += descent;
+        if (!safeStep({ x: player.getX() + x, y: player.getY() + dy, z: player.getZ() + z })) break;
+        if (descent < 0) {
+            // Releasing movement at the edge still leaves several ticks of horizontal drift.
+            const ticks = Math.ceil(Math.sqrt((-2 * dy) / player.getGravity())) + 1;
+            const speed = Math.max(player.getSpeed() * 1.2, Math.hypot(Player.getMotionX(), Player.getMotionZ()));
+            const drift = (speed * (1 - 0.91 ** ticks)) / 0.09;
+            stop = Math.max(stop, step + Math.ceil(drift / STEP));
+        }
+        if (step < stop || descent !== support) continue;
+        if (!visit || visit({ dy, body: body.move(0, descent, 0) }, x, z, distance)) return true;
+    }
+    return false;
+}
+
 export function movementDirections() {
     const yaw = Player.getYaw();
     const directions = [];
@@ -53,6 +92,7 @@ export class MeleeMovement {
         this.stopDistance = config.movementRange.high;
         this.safeStep = safeStep;
         this.retryBlocked = config.type === 'Enderman';
+        this.canDescend = this.retryBlocked && !config.sneak;
         this.reset();
     }
 
@@ -176,11 +216,17 @@ export class MeleeMovement {
             dir.score = counter + (this.retryBlocked ? 1.4 : 0.6) * dir.away + 0.2 * alignment;
         }
         options.sort((a, b) => b.score - a.score);
-        const findStep = (length) => options.find((dir) => dir.away >= -0.25 && this.canWalk(player, dir, length));
+        // Short sideways steps on a ledge can alternate forever without increasing the gap.
+        const findStep = (length) => options.find((dir) => dir.away >= (length < 1.2 ? 0.15 : -0.25) && this.canWalk(player, dir, length));
         let step = this.detour && this.followDetour(player, options, gap, tick);
         if (!step) {
             this.detour = null;
-            step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) : null);
+            step = findStep(1.2);
+            if (!step && this.canDescend && player.getY() - position.y > 0.65) {
+                const drop = Math.min(MAX_DROP, player.getY() - position.y);
+                step = options.find((dir) => dir.away > 0.1 && scanGround(dir, 1.2, this.safeStep, drop));
+            }
+            if (!step && this.retryBlocked) step = findStep(0.65);
             if (!step && this.retryBlocked) {
                 this.detour = this.findDetour(player, position, options, tick);
                 step = this.detour?.entry || findStep(0.35);

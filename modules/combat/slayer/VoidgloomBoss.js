@@ -212,10 +212,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         setSneak(this.config.sneak);
         this.status = 'Hitshield ' + hits + ' (bow)';
         const { distanceFlat } = distance;
-        const close = distanceFlat < this.bowMovement.startDistance;
-        if (close) {
+        if (distanceFlat < this.bowMovement.startDistance && this.movement.retreat(position, now)) {
             this.bowProgressAt = 0;
-            if (this.movement.retreat(position, now)) return true;
+            return true;
         }
         const aim = target.toMC().getBoundingBox().getBottomCenter();
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 1 });
@@ -231,8 +230,12 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
         if (now < CombatBot.nextAttackAt) return true;
-        if (!close && !this.bowProgressAt) this.bowProgressAt = now;
-        if (this.bowProgressAt && now - this.bowProgressAt > 2000) {
+        // A ledge can keep a sneaking player in close range for the entire shield.
+        if (!this.bowProgressAt || (this.bowProgressDistance < this.bowMovement.startDistance && distanceFlat >= this.bowProgressDistance + 0.5)) {
+            this.bowProgressAt = now;
+            this.bowProgressDistance = distanceFlat;
+        }
+        if (now - this.bowProgressAt > 2000) {
             this.bowStalledRound = shieldRound;
             return false;
         }

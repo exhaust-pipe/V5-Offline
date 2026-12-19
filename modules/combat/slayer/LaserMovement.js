@@ -1,6 +1,5 @@
-import { Direction, VoxelShapes } from '../../../utils/Constants';
 import { Movement } from '../../../utils/player/Movement';
-import { movementDirections } from '../../../utils/slayer/SlayerMovement';
+import { MAX_DROP, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
 import { CombatBot } from '../CombatBot';
 
 const JUMP_STRENGTH = net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH;
@@ -9,9 +8,8 @@ const WALK_HEIGHT = 1.8;
 const HEADROOM_MARGIN = 0.15;
 const STRAFE_HEIGHT = 4;
 const STEP = 0.4;
-const MAX_DROP = 3;
-const VERTICAL = Direction.UP.getAxis();
 const STILL = { x: 0, z: 0 };
+const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
 
 function jumpArc(player, floor) {
     const gravity = player.getGravity();
@@ -151,7 +149,7 @@ export class LaserMovement {
 
     supported(dx, dz) {
         const point = { x: Player.getX() + dx, y: this.floor, z: Player.getZ() + dz };
-        if (!CombatBot.isRoamPositionSafe(point)) return false;
+        if (!safeStep(point)) return false;
         const feet = this.body.move(dx, -0.65, dz).deflate(0.18, 0, 0.18).setMaxY(this.floor);
         return !this.world.noBlockCollision(this.player, feet);
     }
@@ -169,43 +167,6 @@ export class LaserMovement {
         return this.blocked && Math.hypot(Player.getX() + dx - this.blocked.x, Player.getZ() + dz - this.blocked.z) < 0.65;
     }
 
-    openingStep(dx, dz, dy) {
-        const body = this.body.move(dx, dy, dz);
-        if (!this.world.noBlockCollision(this.player, body)) return null;
-        const probe = -MAX_DROP - 0.1 - dy;
-        const blocks = this.world.getBlockCollisions(this.player, body.expandTowards(0, probe, 0));
-        const descent = VoxelShapes.collide(VERTICAL, body, blocks, probe);
-        // The player can still straddle the edge after the centre of the feet has cleared it.
-        const support = VoxelShapes.collide(VERTICAL, body.deflate(0.18, 0, 0.18), blocks, probe);
-        if (dy + support < -MAX_DROP) return null;
-        const floor = dy + descent;
-        if (!CombatBot.isRoamPositionSafe({ x: Player.getX() + dx, y: this.floor + floor, z: Player.getZ() + dz })) return null;
-        return { dy: floor, body: body.move(0, descent, 0), stable: descent === support };
-    }
-
-    scanOpening(option, visit) {
-        let dy = 0;
-        let stop = 2;
-        for (let step = 1; step <= 12; step++) {
-            const distance = step * STEP;
-            const x = option.x * distance;
-            const z = option.z * distance;
-            const point = this.openingStep(x, z, dy);
-            if (!point) break;
-            if (point.dy < dy) {
-                // Releasing movement at the edge still leaves several ticks of horizontal drift.
-                const ticks = Math.ceil(Math.sqrt((-2 * point.dy) / this.player.getGravity())) + 1;
-                const speed = Math.max(this.player.getSpeed() * 1.2, Math.hypot(Player.getMotionX(), Player.getMotionZ()));
-                const drift = (speed * (1 - 0.91 ** ticks)) / 0.09;
-                stop = step + Math.ceil(drift / STEP);
-            }
-            dy = point.dy;
-            if (step < stop || !point.stable) continue;
-            if (!visit || visit(point, x, z, distance)) return true;
-        }
-        return false;
-    }
-
     seekOpening(options, height, minimum, now) {
         if (now >= this.nextSearchAt) {
             this.nextSearchAt = now + 150;
@@ -218,7 +179,7 @@ export class LaserMovement {
             let escape = null;
             let bestEscape = -Infinity;
             for (const option of options) {
-                this.scanOpening(option, (point, x, z, distance) => {
+                scanGround(option, 0.8, safeStep, MAX_DROP, (point, x, z, distance) => {
                     // Avoid circling under a roof, but always reconsider a real opening or a way down.
                     const lower = point.dy < -0.65;
                     const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score + (lower ? 3 : 0);
@@ -242,7 +203,7 @@ export class LaserMovement {
         if (!this.opening) return;
         const { x, z } = this.opening;
         const next = options.sort((a, b) => (b.x - a.x) * x + (b.z - a.z) * z)[0];
-        if (this.scanOpening(next)) this.press(next);
+        if (scanGround(next, 0.8, safeStep)) this.press(next);
         else this.nextSearchAt = 0;
     }
 
