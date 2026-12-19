@@ -1,12 +1,11 @@
 import { ClipContext, Vec3d } from '../../../utils/Constants';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
 import { angleToPlayer } from '../../../utils/Math';
-import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
-import { movementDirections, stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';
@@ -16,6 +15,7 @@ const ESCAPE_ANGLES = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
 const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
 const WARP_TIMEOUT_MS = 1500;
 const GLYPH_WALK_RESERVE_MS = 800;
+const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
 
 function visibleBlock(x, y, z) {
     const eye = Player.getPlayer().getEyePosition();
@@ -56,7 +56,7 @@ export class VoidgloomMovement {
             for (const dir of options) {
                 const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
                 if (!this.canSeeWhileSneaking(boss, point)) continue;
-                if (stride(player, dir.x, dir.z, distance, 0.65, false, (step) => CombatBot.isRoamPositionSafe(step)) !== WALK) continue;
+                if (stride(player, dir.x, dir.z, distance, 0.65, false, safeStep) !== WALK) continue;
                 Movement.setKeysForStraightLine(dir.turn, false, false);
                 return true;
             }
@@ -79,7 +79,7 @@ export class VoidgloomMovement {
             .setMaxY(Player.getY() + 1.8);
         // Only release sneak when it would stop this stride and there is a safe lower landing.
         if (!World.getWorld().noBlockCollision(player, ahead.expandTowards(0, -player.maxUpStep(), 0))) return false;
-        return stride(player, dx, dz, 1.2, 3.1, false, (point) => CombatBot.isRoamPositionSafe(point)) === WALK;
+        return scanGround({ x: dx, z: dz }, 1.2, safeStep);
     }
 
     canWarp(now) {
@@ -141,20 +141,15 @@ export class VoidgloomMovement {
 
     keepDistance(target, distance, minimum) {
         Client.stopMovement();
-        if (distance >= minimum || distance < 0.1) return;
-        const away = Math.atan2(Player.getZ() - target.z, Player.getX() - target.x);
-        const y = Math.floor(Player.getY());
-        for (const turn of ESCAPE_ANGLES) {
-            const dx = Math.cos(away + turn);
-            const dz = Math.sin(away + turn);
-            const x = Player.getX() + dx * 1.6;
-            const z = Player.getZ() + dz * 1.6;
-            if (!this.config.boundaryCheck(x, y, z) || !CombatBot.isPositionSafe(x, y, z)) continue;
-            if (!Pathfinder.isWalkColumnValid(Math.floor(x), y - 1, Math.floor(z))) continue;
-            if (!Pathfinder.isWalkColumnValid(Math.floor(Player.getX() + dx * 0.8), y - 1, Math.floor(Player.getZ() + dz * 0.8))) continue;
-            Movement.setKeysForStraightLineCoords(x, y, z, false, false);
-            return;
-        }
+        if (distance >= minimum || !Player.getPlayer().onGround()) return;
+        const dx = Player.getX() - target.x;
+        const dz = Player.getZ() - target.z;
+        const away = (dir) => dir.x * dx + dir.z * dz;
+        const options = movementDirections()
+            .filter((dir) => away(dir) >= -0.01)
+            .sort((a, b) => away(b) - away(a));
+        const step = options.find((dir) => scanGround(dir, 1.6, safeStep, 0.65)) || options.find((dir) => scanGround(dir, 1.6, safeStep));
+        if (step) Movement.setKeysForStraightLine(step.turn, false, false);
     }
 
     touchGlyph(glyph, now, radiation) {
