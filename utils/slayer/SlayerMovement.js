@@ -46,6 +46,7 @@ export class MeleeMovement {
         this.startDistance = config.movementRange.low;
         this.stopDistance = config.movementRange.high;
         this.safeStep = safeStep;
+        this.retryBlocked = config.type === 'Enderman';
         this.reset();
     }
 
@@ -53,10 +54,26 @@ export class MeleeMovement {
         this.target = null;
         this.direction = null;
         this.previous = null;
+        this.progress = null;
+        this.blocked = [];
     }
 
     observe(target, distance) {
         if (!target || this.target !== String(target.getUUID()) || distance > this.stopDistance) this.reset();
+    }
+
+    checkProgress(player, tick) {
+        this.blocked = this.blocked.filter((dir) => tick < dir.until);
+        const last = this.progress;
+        if (!last) return;
+        const advance = (player.getX() - last.x) * last.dir.x + (player.getZ() - last.z) * last.dir.z;
+        if (advance >= 0.1) this.progress = null;
+        else if (tick - last.tick >= (player.horizontalCollision ? 2 : 5)) {
+            // Sneaking and entity collisions can stop a stride that passed the block checks.
+            this.blocked.push({ x: last.dir.x, z: last.dir.z, until: tick + 10 });
+            this.previous = null;
+            this.progress = null;
+        }
     }
 
     move(target, position, distance) {
@@ -84,27 +101,36 @@ export class MeleeMovement {
             this.reactAt = now + this.clickDelay();
         }
         const player = Player.getPlayer();
-        if (!this.direction || !player.onGround()) return true;
+        if (!this.direction || !player.onGround()) {
+            this.progress = null;
+            return true;
+        }
+        if (this.retryBlocked) this.checkProgress(player, tick);
         const gap = Math.max(0.01, distance.distanceFlat);
         const awayX = (Player.getX() - position.x) / gap;
         const awayZ = (Player.getZ() - position.z) / gap;
         const options = [];
         for (const { turn, x, z } of movementDirections()) {
             const away = x * awayX + z * awayZ;
-            // A head-on charge calls for a sidestep instead of walking straight into the boss.
-            if (away < -0.25) continue;
+            if (away < -0.25 || this.blocked.some((dir) => x * dir.x + z * dir.z > 0.85)) continue;
             const counter = x * this.direction.x + z * this.direction.z;
             const alignment = this.previous ? x * this.previous.x + z * this.previous.z : 0;
-            options.push({ turn, x, z, score: counter + 0.6 * away + 0.2 * alignment });
+            const score = counter + (this.retryBlocked ? 1.4 : 0.6) * away + 0.2 * alignment;
+            options.push({ turn, x, z, score });
         }
         options.sort((a, b) => b.score - a.score);
-        this.previous = null;
-        for (const option of options) {
-            if (stride(player, option.x, option.z, 1.2, 0.65, false, this.safeStep) === BLOCKED) continue;
-            this.previous = option;
-            Movement.setKeysForStraightLine(option.turn, false, false);
-            break;
+        const findStep = (length) => options.find(({ x, z }) => stride(player, x, z, length, 0.65, false, this.safeStep) === WALK);
+        const step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) : null);
+        this.previous = step;
+        if (!step) {
+            this.progress = null;
+            return true;
         }
+        const dir = this.progress?.dir;
+        if (this.retryBlocked && (!dir || dir.x * step.x + dir.z * step.z < 0.85)) {
+            this.progress = { x: player.getX(), z: player.getZ(), tick, dir: step };
+        }
+        Movement.setKeysForStraightLine(step.turn, false, false);
         return true;
     }
 }

@@ -63,11 +63,11 @@ class EndermanSlayer extends SlayerMacro {
         );
 
         this.addBossMovementSettings();
-        this.option('shortbow', 'Bow Hitshield', 'Use Terminator or Juju Shortbow to break hitshields. Fall back to melee at close range.', false);
+        this.option('shortbow', 'Bow Hitshield', 'Aim at the feet with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
         this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
         this.option('soulcry', 'Auto Soulcry', 'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry.');
         this.option('deploy', 'Auto Deployable', 'Place a Power Orb or Flare during the fight.');
-        this.option('healing', 'Auto Healing', 'Use a healing wand and, at low health, a Zombie Sword.');
+        this.option('healing', 'Auto Healing', 'Use a healing wand or Zombie Sword. Wait half a fresh random Click Delay after switching and again after use.');
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
         this.option('sneak', 'Final Destination', 'Stay sneaking throughout melee, including abilities and hotbar swaps.');
         this.option('retreat', 'Etherwarp on Hitshield', 'If the boss is too close to shoot, reposition with an etherwarp-enabled AOTV or AOTE.', false);
