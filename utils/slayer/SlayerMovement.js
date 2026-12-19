@@ -60,6 +60,7 @@ export class MeleeMovement {
 
     observe(target, distance) {
         if (!target || this.target !== String(target.getUUID()) || distance > this.stopDistance) this.reset();
+        return !!target && (this.target !== null || distance < this.startDistance);
     }
 
     checkProgress(player, tick) {
@@ -77,8 +78,7 @@ export class MeleeMovement {
     }
 
     move(target, position, distance) {
-        this.observe(target, distance.distance);
-        if (!this.target && distance.distance >= this.startDistance) return false;
+        if (!this.observe(target, distance.distance)) return false;
         const tick = Number(World.getTime());
         const now = Date.now();
         if (!this.target || tick > this.lastTick + 1 || tick < this.lastTick) {
@@ -120,7 +120,7 @@ export class MeleeMovement {
         }
         options.sort((a, b) => b.score - a.score);
         const findStep = (length) => options.find(({ x, z }) => stride(player, x, z, length, 0.65, false, this.safeStep) === WALK);
-        const step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) : null);
+        const step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) || findStep(0.35) : null);
         this.previous = step;
         if (!step) {
             this.progress = null;

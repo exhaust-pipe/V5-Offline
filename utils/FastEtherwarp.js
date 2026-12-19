@@ -169,6 +169,7 @@ class EtherwarpPathHandler {
             silent: options.silent === true,
             autoExecute: options.autoExecute !== false,
             restoreSlot: options.restoreSlot !== false,
+            keepSneak: options.keepSneak === true,
             clickDelay: Math.max(0, finiteNumber(options.clickDelay, 0)),
             onReady: typeof options.onReady === 'function' ? options.onReady : null,
             onSuccess: typeof options.onSuccess === 'function' ? options.onSuccess : null,
@@ -356,7 +357,7 @@ class EtherwarpPathHandler {
     preparePlayer(slot) {
         this.stateVersion++;
         Client.stopMovement();
-        Client.setKey('shift', true);
+        if (!this.currentRun.keepSneak || !Client.isKeyDown('shift')) Client.setKey('shift', true);
         setItemSlot(slot);
     }
 
@@ -515,6 +516,7 @@ class EtherwarpPathHandler {
     }
 
     stopExecution(restoreSlot = true, preserveOriginalSlot = false) {
+        const keepSneak = this.currentRun?.keepSneak;
         const hasPreparedState = this.executionActive || this.originalSlot !== -1;
         const currentOriginalSlot = this.originalSlot;
         const slotToRestore = restoreSlot && currentOriginalSlot >= 0 && currentOriginalSlot <= 8 ? currentOriginalSlot : -1;
@@ -531,7 +533,7 @@ class EtherwarpPathHandler {
         ScheduleTask(0, () => {
             if (this.stateVersion !== cleanupVersion) return;
 
-            Client.setKey('shift', false);
+            if (!keepSneak) Client.setKey('shift', false);
             Client.stopMovement();
 
             if (slotToRestore !== -1) setItemSlot(slotToRestore);
@@ -602,8 +604,8 @@ class EtherwarpPathHandler {
         this.setPath([]);
         this.angles = [];
         this.currentGoal = null;
-        this.currentRun = null;
         this.stopExecution(restoreSlot);
+        this.currentRun = null;
 
         if (typeof onSuccess !== 'function') return;
         ScheduleTask(() => onSuccess(currentGoal));
@@ -621,8 +623,8 @@ class EtherwarpPathHandler {
         this.setPath([]);
         this.angles = [];
         this.currentGoal = null;
-        this.currentRun = null;
         this.stopExecution(restoreSlot);
+        this.currentRun = null;
         if (!silent) {
             chatPathfinder('&c' + failureReason);
         }

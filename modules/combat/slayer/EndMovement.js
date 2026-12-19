@@ -2,10 +2,10 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
 
-export function stopMovement() {
+export function stopMovement(keepSneak = false) {
     Client.stopMovement();
     Client.setKey('sprint', false);
-    Client.setKey('shift', false);
+    if (!keepSneak) Client.setKey('shift', false);
     Rotations.stop();
 }
 

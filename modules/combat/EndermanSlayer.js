@@ -69,7 +69,7 @@ class EndermanSlayer extends SlayerMacro {
         this.option('deploy', 'Auto Deployable', 'Place a Power Orb or Flare during the fight.');
         this.option('healing', 'Auto Healing', 'Use a healing wand or Zombie Sword. Wait half a fresh random Click Delay after switching and again after use.');
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
-        this.option('sneak', 'Final Destination', 'Stay sneaking throughout melee, including abilities and hotbar swaps.');
+        this.option('sneak', 'Final Destination', 'Stay sneaking during melee and bow hitshields, including abilities and hotbar swaps.');
         this.option('retreat', 'Etherwarp on Hitshield', 'If the boss is too close to shoot, reposition with an etherwarp-enabled AOTV or AOTE.', false);
         this.option('etherwarp', 'Etherwarp to Glyph', 'Use an etherwarp-enabled AOTV or AOTE for distant beacons. Walk if unavailable or unsuccessful.');
         this.on('actionBar', (text) => this.bossModule.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
