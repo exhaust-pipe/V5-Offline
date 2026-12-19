@@ -114,6 +114,12 @@ class EndermanSlayer extends SlayerMacro {
     }
 
     switchLobby(reason) {
+        if (this.failsafeHopAt === null) {
+            this.stopCombat();
+            this.pathPending = false;
+            this.failsafeHopAt = Date.now() + this.randomDelay();
+        }
+        if (Date.now() < this.failsafeHopAt) return;
         this.gateHops = 0;
         this.switchEndLobby(reason);
     }
@@ -173,6 +179,7 @@ class EndermanSlayer extends SlayerMacro {
     }
 
     stopCombat() {
+        this.failsafeHopAt = null;
         this.route = null;
         super.stopCombat();
     }

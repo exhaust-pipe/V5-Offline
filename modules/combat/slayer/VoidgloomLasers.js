@@ -5,6 +5,8 @@ import { clamp, distance2D } from '../../../utils/Utils';
 
 const Guardian = net.minecraft.world.entity.monster.Guardian;
 const JUMP_BOOST = net.minecraft.world.effect.MobEffects.JUMP_BOOST;
+const SIGNAL_GRACE_MS = 250;
+const BEAM_RECHARGE_MS = 2000;
 const bearing = (center, point) => (Math.atan2(point.z - center.z, point.x - center.x) * 180) / Math.PI;
 const radius = (center, point) => distance2D(center.x, center.z, point.x, point.z);
 const eye = (entity) => ({ x: entity.getX(), y: entity.getEyeY(), z: entity.getZ() });
@@ -26,7 +28,9 @@ function nearestPoint(a, b, point) {
 export class VoidgloomLasers {
     constructor() {
         this.samples = new Map();
-        this.mountedAt = null;
+        this.startedAt = null;
+        this.lastSeenAt = 0;
+        this.guardianId = null;
         this.rotation = 0;
         this.jumpAt = 0;
     }
@@ -46,14 +50,10 @@ export class VoidgloomLasers {
     }
 
     update(boss, center, foreign, now) {
-        if (!(boss.getVehicle() instanceof ArmorStandEntity)) {
-            this.mountedAt = null;
-            this.rotation = 0;
-            this.jumpAt = 0;
-            this.samples.clear();
-            return false;
-        }
-        this.mountedAt ??= now;
+        const mounted = boss.getVehicle() instanceof ArmorStandEntity;
+        const area = boss.getBoundingBox().inflate(26, 7, 26);
+        const guardians = World.getWorld().getEntitiesOfClass(Guardian, area);
+        if (!mounted && this.startedAt === null && guardians.isEmpty()) return false;
         const player = Player.getPlayer();
         const feet = { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
         const distance = radius(center, feet);
@@ -69,27 +69,44 @@ export class VoidgloomLasers {
             impact = Math.min(impact, ticks);
         };
         let live = false;
-        const area = boss.getBoundingBox().inflate(26, 7, 26);
-        for (const guardian of World.getWorld().getEntitiesOfClass(Guardian, area)) {
-            if (!guardian.hasActiveAttackTarget()) continue;
+        let recharging = false;
+        for (const guardian of guardians) {
+            const guardianId = guardian.getId();
             const target = guardian.getActiveAttackTarget();
-            if (!target) continue;
+            if (!target) {
+                if (guardianId === this.guardianId) recharging = true;
+                continue;
+            }
             const a = eye(guardian);
             const b = { x: target.getX(), y: target.getY() + target.getBbHeight() * 0.5, z: target.getZ() };
             const offset = radius(center, nearestPoint(a, b, center));
             if (offset > 4 || foreign.some((other) => radius(other, nearestPoint(a, b, other)) < offset)) continue;
             live = true;
+            this.guardianId = guardianId;
             const height = nearestPoint(a, b, feet).y - feet.y;
             for (const end of [a, b]) {
                 const reach = radius(center, end);
                 if (reach < 1.2) continue;
-                const id = guardian.getId() * 2 + (end === a ? 0 : 1);
+                const id = guardianId * 2 + (end === a ? 0 : 1);
                 const beamAngle = bearing(center, end);
                 const rate = this.angularRate(id, beamAngle, now);
                 consider(beamAngle, rate, height >= -0.55 && height <= 2.25 && reach + 0.8 >= distance);
             }
         }
-        if (!live && now - this.mountedAt >= 1900) {
+        // The mount can disappear during a hitshield while the same beams are still active.
+        if (!mounted && !live) {
+            if (now - this.lastSeenAt >= (recharging ? BEAM_RECHARGE_MS : SIGNAL_GRACE_MS)) {
+                this.startedAt = null;
+                this.guardianId = null;
+                this.rotation = 0;
+                this.jumpAt = 0;
+                this.samples.clear();
+            }
+            return false;
+        }
+        this.startedAt ??= now;
+        this.lastSeenAt = now;
+        if (!live && now - this.startedAt >= 1900) {
             for (let i = 0; i < 4; i++) {
                 consider(boss.getYRot() + 90 * i, bossRate, true);
             }

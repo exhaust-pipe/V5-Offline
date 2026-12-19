@@ -74,6 +74,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
     setMechanic(name) {
         if (this.mechanic === name) return;
+        if (name === 'RADIATION') pauseMelee();
         if (this.mechanic === 'HITSHIELD') {
             this.bowProgressAt = 0;
             this.bowMovement.reset();
@@ -106,17 +107,17 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
         const jump = position && this.lasers.update(boss, position, this.tracker.foreign, now);
-        const { mountedAt } = this.lasers;
+        const { startedAt } = this.lasers;
         const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
             this.gear.pending = null;
             this.setMechanic('YANG_GLYPH');
             this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
-            this.movement.touchGlyph(glyph, now, mountedAt !== null);
+            this.movement.touchGlyph(glyph, now, startedAt !== null);
             return true;
         }
-        const radiation = mountedAt !== null && now - mountedAt >= LASER_ATTACK_WINDOW_MS;
+        const radiation = startedAt !== null && now - startedAt >= LASER_ATTACK_WINDOW_MS;
         const distance = CombatBot.getDistanceToPlayer(position);
         const head = this.tracker.gazeTarget(now);
         if (radiation || head) {
