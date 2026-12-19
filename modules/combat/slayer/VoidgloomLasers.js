@@ -5,8 +5,8 @@ import { clamp, distance2D } from '../../../utils/Utils';
 
 const Guardian = net.minecraft.world.entity.monster.Guardian;
 const JUMP_BOOST = net.minecraft.world.effect.MobEffects.JUMP_BOOST;
-const SIGNAL_GRACE_MS = 250;
-const BEAM_RECHARGE_MS = 2000;
+const RADIATION_TICKS = 160;
+const PHASE_COOLDOWN_MS = 10000;
 const bearing = (center, point) => (Math.atan2(point.z - center.z, point.x - center.x) * 180) / Math.PI;
 const radius = (center, point) => distance2D(center.x, center.z, point.x, point.z);
 const eye = (entity) => ({ x: entity.getX(), y: entity.getEyeY(), z: entity.getZ() });
@@ -26,13 +26,34 @@ function nearestPoint(a, b, point) {
 }
 
 export class VoidgloomLasers {
-    constructor() {
+    constructor(boss) {
+        this.boss = boss;
+        this.mountId = null;
+        this.nextPhaseAt = 0;
         this.samples = new Map();
         this.startedAt = null;
-        this.lastSeenAt = 0;
-        this.guardianId = null;
         this.rotation = 0;
         this.jumpAt = 0;
+    }
+
+    updatePhase(now) {
+        const vehicle = this.boss.getVehicle();
+        const mountId = vehicle instanceof ArmorStandEntity ? vehicle.getId() : null;
+        const justMounted = mountId !== null && mountId !== this.mountId;
+        this.mountId = mountId;
+
+        // Skyblocker's LazerTimer follows the selected boss's mount event, even if it dismounts mid-phase.
+        if (this.startedAt !== null && this.boss.tickCount >= this.endTick) {
+            this.startedAt = null;
+            this.rotation = 0;
+            this.jumpAt = 0;
+            this.samples.clear();
+        }
+        if (justMounted && this.startedAt === null && now >= this.nextPhaseAt) {
+            this.startedAt = now;
+            this.endTick = this.boss.tickCount + RADIATION_TICKS;
+            this.nextPhaseAt = now + PHASE_COOLDOWN_MS;
+        }
     }
 
     angularRate(id, angle, now, timeout = 400) {
@@ -49,11 +70,10 @@ export class VoidgloomLasers {
         return rate;
     }
 
-    update(boss, center, foreign, now) {
-        const mounted = boss.getVehicle() instanceof ArmorStandEntity;
-        const area = boss.getBoundingBox().inflate(26, 7, 26);
-        const guardians = World.getWorld().getEntitiesOfClass(Guardian, area);
-        if (!mounted && this.startedAt === null && guardians.isEmpty()) return false;
+    update(center, foreign, now) {
+        this.updatePhase(now);
+        if (this.startedAt === null) return false;
+        const boss = this.boss;
         const player = Player.getPlayer();
         const feet = { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
         const distance = radius(center, feet);
@@ -69,20 +89,16 @@ export class VoidgloomLasers {
             impact = Math.min(impact, ticks);
         };
         let live = false;
-        let recharging = false;
-        for (const guardian of guardians) {
-            const guardianId = guardian.getId();
+        const area = boss.getBoundingBox().inflate(26, 7, 26);
+        for (const guardian of World.getWorld().getEntitiesOfClass(Guardian, area)) {
             const target = guardian.getActiveAttackTarget();
-            if (!target) {
-                if (guardianId === this.guardianId) recharging = true;
-                continue;
-            }
+            if (!target) continue;
             const a = eye(guardian);
             const b = { x: target.getX(), y: target.getY() + target.getBbHeight() * 0.5, z: target.getZ() };
             const offset = radius(center, nearestPoint(a, b, center));
             if (offset > 4 || foreign.some((other) => radius(other, nearestPoint(a, b, other)) < offset)) continue;
             live = true;
-            this.guardianId = guardianId;
+            const guardianId = guardian.getId();
             const height = nearestPoint(a, b, feet).y - feet.y;
             for (const end of [a, b]) {
                 const reach = radius(center, end);
@@ -93,19 +109,6 @@ export class VoidgloomLasers {
                 consider(beamAngle, rate, height >= -0.55 && height <= 2.25 && reach + 0.8 >= distance);
             }
         }
-        // The mount can disappear during a hitshield while the same beams are still active.
-        if (!mounted && !live) {
-            if (now - this.lastSeenAt >= (recharging ? BEAM_RECHARGE_MS : SIGNAL_GRACE_MS)) {
-                this.startedAt = null;
-                this.guardianId = null;
-                this.rotation = 0;
-                this.jumpAt = 0;
-                this.samples.clear();
-            }
-            return false;
-        }
-        this.startedAt ??= now;
-        this.lastSeenAt = now;
         if (!live && now - this.startedAt >= 1900) {
             for (let i = 0; i < 4; i++) {
                 consider(boss.getYRot() + 90 * i, bossRate, true);

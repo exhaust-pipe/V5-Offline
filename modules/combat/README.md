@@ -111,7 +111,9 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 
 确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时直接朝信标中心移动，不启动通用寻路。每步检查身前的通行空间和落脚点，能踏上的台阶直接走，确实需要起跳时才按跳跃，遇到高墙或深坑则短距离侧移。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
 
-每轮辐射开始后，前 2 秒继续攻击并跟踪光束。进入破盾不会重置计时。2 秒后若辐射仍在持续，暂停召唤、短弓和近战破盾，优先躲避激光。辐射结束后若护盾仍在，继续破盾。期间信标仍然优先。
+辐射识别参考 Skyblocker 的 [骑乘判定](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/mixins/EntityMixin.java#L57-L71) 和 [激光计时器](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/skyblock/slayers/boss/voidgloom/LazerTimer.java#L21-L32)。检测到自己的 Boss 骑上盔甲架时开始计时，每轮持续 160 个游戏刻（通常为 8 秒），从开始算起 10 秒内不重复触发。下坐骑、光束消失或进入破盾都不会重置计时。附近的守卫者光束只用于判断起跳和走位。
+
+前 2 秒继续攻击并跟踪光束，随后暂停近战、召唤和短弓射击，优先躲避激光。辐射结束后恢复攻击，若护盾仍在则继续破盾。期间信标仍然优先。
 
 躲避时会根据光束与玩家的相对转速、延迟和跳跃提升判断起跳时机。起跳前优先寻找从脚下起至少有 7 格净空的位置。检查头顶空间时，会在玩家碰撞箱四周各留出 0.15 格余量，并沿预计移动路径检查方块边角。激光临近时，如果当前位置能完成本次跳跃，就按时起跳。
 

@@ -39,7 +39,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         super.start(origin);
         this.status = 'Finding your Seraph';
         this.tracker = new VoidgloomTracker(this.config.tierName);
-        this.lasers = new VoidgloomLasers();
+        this.lasers = null;
         this.movement = new VoidgloomMovement(this.config, this.gear);
         this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
@@ -106,8 +106,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             ensureHeldSlot(this.config.combatSlot);
             return true;
         }
-        const jump = position && this.lasers.update(boss, position, this.tracker.foreign, now);
-        const { startedAt } = this.lasers;
+        if (position && (!this.lasers || !this.lasers.boss.is(boss))) this.lasers = new VoidgloomLasers(boss);
+        const jump = position && this.lasers.update(position, this.tracker.foreign, now);
+        const startedAt = this.lasers?.startedAt ?? null;
         const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
