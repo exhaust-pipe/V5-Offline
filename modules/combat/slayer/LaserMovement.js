@@ -1,3 +1,4 @@
+import { Direction, VoxelShapes } from '../../../utils/Constants';
 import { Movement } from '../../../utils/player/Movement';
 import { movementDirections } from '../../../utils/slayer/SlayerMovement';
 import { CombatBot } from '../CombatBot';
@@ -8,6 +9,8 @@ const WALK_HEIGHT = 1.8;
 const HEADROOM_MARGIN = 0.15;
 const STRAFE_HEIGHT = 4;
 const STEP = 0.4;
+const MAX_DROP = 3;
+const VERTICAL = Direction.UP.getAxis();
 const STILL = { x: 0, z: 0 };
 
 function jumpArc(player, floor) {
@@ -46,6 +49,7 @@ export class LaserMovement {
         this.takeoff = null;
         this.blocked = null;
         this.previous = null;
+        this.explored = [];
         this.nextSearchAt = 0;
     }
 
@@ -67,6 +71,10 @@ export class LaserMovement {
             else takeoff.airborne = true;
         }
         if (grounded) {
+            if (this.floor !== Player.getY()) {
+                this.explored.length = 0;
+                this.nextSearchAt = 0;
+            }
             this.floor = Player.getY();
             if (this.blocked && (now >= this.blocked.until || !this.nearBlocked(0, 0))) this.blocked = null;
         } else if (!this.takeoff || now < this.takeoff.moveAt || Player.getY() - this.floor <= STRAFE_HEIGHT) return;
@@ -95,6 +103,7 @@ export class LaserMovement {
             } else if (height > arc.height && !this.clear(0, 0, height)) return this.seekOpening(options, height, null, now);
             this.brakeAt = null;
             this.opening = null;
+            this.explored.length = 0;
             this.nextSearchAt = 0;
             if (!jump) {
                 this.previous = null;
@@ -127,11 +136,14 @@ export class LaserMovement {
 
     clear(dx, dz, height, fromX = dx, fromZ = dz) {
         const body = this.body.move(dx, 0, dz).expandTowards(fromX - dx, 0, fromZ - dz);
-        if (!this.world.noBlockCollision(this.player, body)) return false;
+        return this.world.noBlockCollision(this.player, body) && this.headroom(body, height);
+    }
+
+    headroom(body, height) {
         if (height <= WALK_HEIGHT) return true;
         // Leave room for drift near overhangs without widening the path used to walk out from under them.
         const overhead = body
-            .setMaxY(this.floor + height)
+            .setMaxY(body.minY + height)
             .setMinY(body.maxY)
             .inflate(HEADROOM_MARGIN, 0, HEADROOM_MARGIN);
         return this.world.noBlockCollision(this.player, overhead);
@@ -157,47 +169,80 @@ export class LaserMovement {
         return this.blocked && Math.hypot(Player.getX() + dx - this.blocked.x, Player.getZ() + dz - this.blocked.z) < 0.65;
     }
 
-    hasStoppingRoom(option) {
-        return this.supported(option.x * STEP * 2, option.z * STEP * 2);
+    openingStep(dx, dz, dy) {
+        const body = this.body.move(dx, dy, dz);
+        if (!this.world.noBlockCollision(this.player, body)) return null;
+        const probe = -MAX_DROP - 0.1 - dy;
+        const blocks = this.world.getBlockCollisions(this.player, body.expandTowards(0, probe, 0));
+        const descent = VoxelShapes.collide(VERTICAL, body, blocks, probe);
+        // The player can still straddle the edge after the centre of the feet has cleared it.
+        const support = VoxelShapes.collide(VERTICAL, body.deflate(0.18, 0, 0.18), blocks, probe);
+        if (dy + support < -MAX_DROP) return null;
+        const floor = dy + descent;
+        if (!CombatBot.isRoamPositionSafe({ x: Player.getX() + dx, y: this.floor + floor, z: Player.getZ() + dz })) return null;
+        return { dy: floor, body: body.move(0, descent, 0), stable: descent === support };
+    }
+
+    scanOpening(option, visit) {
+        let dy = 0;
+        let stop = 2;
+        for (let step = 1; step <= 12; step++) {
+            const distance = step * STEP;
+            const x = option.x * distance;
+            const z = option.z * distance;
+            const point = this.openingStep(x, z, dy);
+            if (!point) break;
+            if (point.dy < dy) {
+                // Releasing movement at the edge still leaves several ticks of horizontal drift.
+                const ticks = Math.ceil(Math.sqrt((-2 * point.dy) / this.player.getGravity())) + 1;
+                const speed = Math.max(this.player.getSpeed() * 1.2, Math.hypot(Player.getMotionX(), Player.getMotionZ()));
+                const drift = (speed * (1 - 0.91 ** ticks)) / 0.09;
+                stop = step + Math.ceil(drift / STEP);
+            }
+            dy = point.dy;
+            if (step < stop || !point.stable) continue;
+            if (!visit || visit(point, x, z, distance)) return true;
+        }
+        return false;
     }
 
     seekOpening(options, height, minimum, now) {
         if (now >= this.nextSearchAt) {
             this.nextSearchAt = now + 150;
             this.opening = null;
+            const px = Player.getX();
+            const pz = Player.getZ();
+            const visited = (dx, dz, radius) => this.explored.some((p) => Math.hypot(px + dx - p.x, pz + dz - p.z) < radius);
+            if (minimum && !visited(0, 0, 0.6)) this.explored.push({ x: px, z: pz });
             let best = Infinity;
             let escape = null;
             let bestEscape = -Infinity;
             for (const option of options) {
-                if (!this.hasStoppingRoom(option)) continue;
-                for (let step = 1; step <= 12; step++) {
-                    const distance = step * STEP;
-                    const x = option.x * distance;
-                    const z = option.z * distance;
-                    if (!this.clear(x, z, WALK_HEIGHT) || !this.supported(x, z)) break;
-                    // A long roof or a corner may hide every opening from the current position.
-                    const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score;
-                    if (minimum && score > bestEscape) {
+                this.scanOpening(option, (point, x, z, distance) => {
+                    // Avoid circling under a roof, but always reconsider a real opening or a way down.
+                    const lower = point.dy < -0.65;
+                    const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score + (lower ? 3 : 0);
+                    if (minimum && score > bestEscape && (lower || !visited(x, z, 1.1))) {
                         escape = option;
                         bestEscape = score;
                     }
-                    if (this.nearBlocked(x, z)) continue;
-                    const open = this.clear(x, z, height);
-                    if (!open && (!minimum || minimum === height || !this.clear(x, z, minimum))) continue;
+                    if (this.nearBlocked(x, z)) return false;
+                    const open = this.headroom(point.body, height);
+                    if (!open && (!minimum || minimum === height || !this.headroom(point.body, minimum))) return false;
                     const cost = distance - option.score * 0.3 + (open ? 0 : 6);
                     if (cost < best) {
                         this.opening = option;
                         best = cost;
                     }
-                    if (open) break;
-                }
+                    return open;
+                });
             }
             this.opening ??= escape;
         }
         if (!this.opening) return;
         const { x, z } = this.opening;
         const next = options.sort((a, b) => (b.x - a.x) * x + (b.z - a.z) * z)[0];
-        if (this.walkable(next, WALK_HEIGHT, STEP) && this.hasStoppingRoom(next)) this.press(next);
+        if (this.scanOpening(next)) this.press(next);
         else this.nextSearchAt = 0;
     }
 
