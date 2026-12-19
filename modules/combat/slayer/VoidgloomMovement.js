@@ -1,12 +1,13 @@
-import { ClipContext, Vec3d } from '../../../utils/Constants';
+import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../../../utils/Constants';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
 import { angleToPlayer } from '../../../utils/Math';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
-import { Raytrace } from '../../../utils/Raytrace';
-import { movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { Raytrace, testPointNative } from '../../../utils/Raytrace';
+import { jumpArc, MAX_DROP, movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
+import { clamp } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';
 import { GlyphApproach } from './GlyphApproach';
@@ -22,6 +23,13 @@ function visibleBlock(x, y, z) {
     return Raytrace.isLineClear(eye.x(), eye.y(), eye.z(), x + 0.5, y + 0.95, z + 0.5, x, y, z);
 }
 
+function visibleGlyph(x, y, z) {
+    const eye = { x: Player.getX(), y: Player.getY() + PathManager.getCurrentEtherwarpEyeHeight(), z: Player.getZ() };
+    // At the foot of a pillar the near face can be visible even when the centre ray hits the pillar.
+    const near = [clamp(eye.x, x + 0.05, x + 0.95), y + 0.95, clamp(eye.z, z + 0.05, z + 0.95)];
+    return testPointNative(x, y, z, [x + 0.5, y + 0.95, z + 0.5], eye) || testPointNative(x, y, z, near, eye);
+}
+
 export class VoidgloomMovement {
     constructor(config, gear) {
         this.config = config;
@@ -29,6 +37,7 @@ export class VoidgloomMovement {
         this.warping = false;
         this.nextRetreatAt = 0;
         this.warpAttempt = null;
+        this.paneExit = null;
     }
 
     stop() {
@@ -36,6 +45,7 @@ export class VoidgloomMovement {
         this.warping = false;
         CombatBot.cancelPath();
         this.approach = null;
+        this.paneExit = null;
         stopMovement(this.config.sneak);
     }
 
@@ -62,6 +72,45 @@ export class VoidgloomMovement {
             }
         }
         return false;
+    }
+
+    stepOffPane(position, bowTarget = null) {
+        const player = Player.getPlayer();
+        const y = player.getY();
+        const height = y - position.y;
+        if (!player.onGround()) return false;
+        const previous = this.paneExit;
+        this.paneExit = null;
+        if (height < 0.65) return false;
+        // A toe can catch the pedestal for a tick before reaching the checked landing.
+        const continuing = previous && player.tickCount < previous.until && y > previous.y && y <= previous.y + MAX_DROP;
+        if (!continuing) {
+            const block = World.getWorld().getBlockState(player.getOnPos()).getBlock();
+            if (!Blocks.GLASS_PANE.equals(block) && !(block instanceof StainedGlassPaneBlock)) return false;
+        }
+
+        const dx = player.getX() - position.x;
+        const dz = player.getZ() - position.z;
+        const cost = (dir) => {
+            if (continuing) return -(dir.x * previous.x + dir.z * previous.z);
+            const gap = Math.hypot(dx + dir.x * 1.2, dz + dir.z * 1.2);
+            return bowTarget ? -gap : Math.abs(gap - 2);
+        };
+        const drop = continuing ? y - previous.y : Math.min(MAX_DROP, Math.ceil(height));
+        let landing;
+        const lower = (point, x, z) => {
+            if (point.dy > -0.65) return false;
+            landing = y + point.dy;
+            return !bowTarget || this.canSeeWhileSneaking(bowTarget, { x: player.getX() + x, y: landing, z: player.getZ() + z });
+        };
+        const step = movementDirections()
+            .sort((a, b) => cost(a) - cost(b))
+            .find((dir) => scanGround(dir, 1.2, safeStep, drop, lower));
+        if (!step) return false;
+        this.paneExit = { x: step.x, z: step.z, y: landing, until: continuing ? previous.until : player.tickCount + 12 };
+        Client.setKey('sprint', false);
+        Movement.setKeysForStraightLine(step.turn, false, false);
+        return true;
     }
 
     shouldStepDown(boss, distanceFlat) {
@@ -157,12 +206,18 @@ export class VoidgloomMovement {
         if (this.waitingForWarp(now)) return;
         const { x, y, z } = glyph;
         const remaining = glyph.deadline - now;
-        if (this.config.etherwarp && !radiation && this.warpAttempt !== glyph && remaining > 1500) {
+        const player = Player.getPlayer();
+        if (this.config.etherwarp && !radiation && this.warpAttempt !== glyph && remaining > WARP_TIMEOUT_MS && player.onGround()) {
             const gap = Math.hypot(x + 0.5 - Player.getX(), z + 0.5 - Player.getZ());
-            if (gap > 4 && visibleBlock(x, y, z)) {
-                this.warpAttempt = glyph;
+            const rise = y + 1 - player.getY();
+            const blocked = this.approach && this.approach.glyph === glyph && this.approach.blocked;
+            const tooHigh = rise > player.maxUpStep() && (blocked || rise > jumpArc(player, player.getY()).peak);
+            if ((gap > 4 || tooHigh) && this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && visibleGlyph(x, y, z)) {
                 const timeout = Math.min(WARP_TIMEOUT_MS, remaining - GLYPH_WALK_RESERVE_MS);
-                if (this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && this.warp(glyph, now, timeout)) return;
+                if (this.warp(glyph, now, timeout)) {
+                    this.warpAttempt = glyph;
+                    return;
+                }
             }
         }
         if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);

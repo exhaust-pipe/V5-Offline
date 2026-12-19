@@ -171,6 +171,12 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
         const ready = ensureHeldSlot(this.config.combatSlot);
+        if (ready && this.movement.stepOffPane(position)) {
+            setSneak(false);
+            CombatBot.trackTarget();
+            CombatBot.tryAttack(distance.distance);
+            return true;
+        }
         if (!ready || !this.config.sneak) {
             setSneak(this.config.sneak);
             return !ready;
@@ -211,16 +217,19 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
         this.setMechanic('HITSHIELD');
-        setSneak(this.config.sneak);
         this.status = 'Hitshield ' + hits + ' (bow)';
         const { distanceFlat } = distance;
         if (distanceFlat < this.bowMovement.startDistance && this.movement.retreat(position, now)) {
+            setSneak(this.config.sneak);
             this.bowProgressAt = 0;
             return true;
         }
         const aim = target.toMC().getBoundingBox().getBottomCenter();
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 1 });
-        if (!this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
+        const backingUp = this.bowMovement.observe(target, distanceFlat) || this.movement.paneExit;
+        const steppingDown = backingUp && this.movement.stepOffPane(position, target.toMC());
+        setSneak(this.config.sneak && !steppingDown);
+        if (!steppingDown && !this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
         if (this.gear.support(now, distance.distance, this.tracker)) {
             this.bowProgressAt = 0;
             return true;

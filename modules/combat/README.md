@@ -94,7 +94,7 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 | Damage Buffs           | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
 | Final Destination      | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
 | Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
-| Etherwarp to Glyph     | 开   | 对远处的信标优先尝试瞬移，失败或超时后走路                                                |
+| Etherwarp to Glyph     | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
 
@@ -106,13 +106,15 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 追击超出近战范围的 Boss 时，若潜行会卡在边缘，模块会检查前方落脚点。确认落差不超过 5 格且有足够的停步空间时，会临时松开潜行，离开边缘后恢复。回血或单独注视头颅时，优先在同一高度后撤，无路时再检查低处的落脚点。
 
+近战或短弓后撤时，若脚下是普通或染色玻璃板且 Boss 在低处，模块会检查周围 8 个方向。找到落差不超过 5 格且能安全停步的路线后，会短暂松开潜行走下玻璃板。中途踩到下方凸块的边缘时，会沿原方向重新检查落脚点。此处理无需开启 `Extra Boss Movement`。
+
 Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
 
 两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。每次瞬移先按 `Boss Rotation Speed` 平滑转向，对准落点后再按 `Slayer Click Delay (ms)` 等待一段时间，然后右键。等待期间准星偏离落点时，重新对准后再计时。关闭 Boss 转速覆盖后，优先使用 Combat Bot 的自定义转速。两处覆盖都关闭时，使用全局转速。
 
-开启 `Etherwarp to Glyph` 后，距离超过 4 格、剩余时间超过 1.5 秒且信标可见时，每个信标最多尝试一次瞬移。从寻路到落地最多等待 1.5 秒，并为步行预留至少 0.8 秒。辐射期间或剩余时间不足以完成转向和点击时，模块会直接步行。
+开启 `Etherwarp to Glyph` 后，水平距离超过 4 格时优先尝试瞬移。4 格内的高处信标若超出当前跳跃能力，或直接攀登受阻，也会尝试瞬移。角色必须站稳，潜行视角能看到信标，落点有效且剩余时间超过 1.5 秒。每个信标最多启动一次瞬移，装备或法力暂时不可用时会继续接近。从寻路到落地最多等待 1.5 秒，并为步行预留至少 0.8 秒。辐射期间或剩余时间不足以完成转向和点击时，模块会直接步行。
 
-确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时直接朝信标中心移动，不启动通用寻路。每步检查身前的通行空间和落脚点，能踏上的台阶直接走，确实需要起跳时才按跳跃，遇到高墙或深坑则短距离侧移。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
+确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时朝信标中心移动，不启动通用寻路。遇到凸起时，会把信标本身的高度算入落脚高度，根据实际跳跃提升和头顶净空判断能否跳上去。无法直接跳上时优先找相邻台阶分段上跳。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
 
 辐射识别参考 Skyblocker 的 [骑乘判定](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/mixins/EntityMixin.java#L57-L71) 和 [激光计时器](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/skyblock/slayers/boss/voidgloom/LazerTimer.java#L21-L32)。检测到自己的 Boss 骑上盔甲架时开始计时，每轮持续 160 个游戏刻（通常为 8 秒），从开始算起 10 秒内不重复触发。下坐骑、光束消失或进入破盾都不会重置计时。附近的守卫者光束只用于判断起跳和走位。
 

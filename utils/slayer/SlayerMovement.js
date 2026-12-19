@@ -120,9 +120,10 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
         }
         if (clear(ahead.move(0, step, 0))) continue;
         if (!canJump) return BLOCKED;
-        const rise = clear(ahead.move(0, 1.01, 0)) ? 1.01 : 2.01;
-        if (rise > 2 && (player.getJumpBoostPower() < 0.2 || !clear(ahead.move(0, rise, 0)))) return BLOCKED;
-        if (!clear(body.expandTowards(0, rise, 0))) return BLOCKED;
+        const peak = jumpArc(player, player.getY()).peak;
+        const overhead = world.getBlockCollisions(player, body.expandTowards(0, peak, 0));
+        const rise = VoxelShapes.collide(VERTICAL, body, overhead, peak);
+        if (rise <= step || !clear(ahead.move(0, rise, 0))) return BLOCKED;
         // Re-evaluate the next stair from the new floor after landing.
         return offset <= 1.2 ? JUMP : WALK;
     }
