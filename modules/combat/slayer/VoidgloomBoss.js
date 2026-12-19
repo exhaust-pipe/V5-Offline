@@ -5,6 +5,7 @@ import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
+import { MeleeMovement } from '../../../utils/slayer/SlayerMovement';
 import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { CombatBot } from '../CombatBot';
 import { LaserMovement } from './LaserMovement';
@@ -29,6 +30,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.mechanic = null;
         this.combatOptions.tickTarget = (target) => this.fightTarget(target);
         this.gear = new VoidgloomGear(config);
+        if (config.shortbow) {
+            this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isMeleeStepSafe(point));
+        }
     }
 
     start(origin) {
@@ -65,7 +69,10 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
     setMechanic(name) {
         if (this.mechanic === name) return;
-        if (this.mechanic === 'HITSHIELD') this.bowProgressAt = 0;
+        if (this.mechanic === 'HITSHIELD') {
+            this.bowProgressAt = 0;
+            this.bowMovement.reset();
+        }
         this.movement?.stop();
         if (name) setSneak(false);
         this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
@@ -170,17 +177,17 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         if (this.bowStalledRound === shieldRound || distance.distance > 16 || !CombatBot.canSeeTarget(target)) return false;
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
-        if (distance.distanceFlat <= 2.8) {
-            if (!this.config.retreat || now < this.movement.nextRetreatAt) return false;
-            this.setMechanic('HITSHIELD');
-            return this.movement.retreat(position, now);
-        }
         this.setMechanic('HITSHIELD');
         this.status = 'Hitshield ' + hits + ' (bow)';
-        const aim = Rotations.getAimPoint(target);
-        if (!aim) return false;
+        const { distanceFlat } = distance;
+        const close = distanceFlat < this.bowMovement.startDistance;
+        if (close) {
+            this.bowProgressAt = 0;
+            if (this.movement.retreat(position, now)) return true;
+        }
+        const aim = target.toMC().getBoundingBox().getBottomCenter();
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 1 });
-        this.movement.keepDistance(position, distance.distanceFlat, 5);
+        if (!this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
         if (this.gear.support(now, distance.distance, this.tracker)) {
             this.bowProgressAt = 0;
             return true;
@@ -192,8 +199,8 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
         if (now < CombatBot.nextAttackAt) return true;
-        if (!this.bowProgressAt) this.bowProgressAt = now;
-        if (now - this.bowProgressAt > 2000) {
+        if (!close && !this.bowProgressAt) this.bowProgressAt = now;
+        if (this.bowProgressAt && now - this.bowProgressAt > 2000) {
             this.bowStalledRound = shieldRound;
             return false;
         }

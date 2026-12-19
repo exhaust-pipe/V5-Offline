@@ -45,6 +45,11 @@ export class VoidgloomGear {
         return now >= this.blockedUntil && (mana === null || mana >= cost);
     }
 
+    itemDelay(key, alreadyHeld = false) {
+        if (this.config.type === 'Enderman' && (key === 'sword' || key === 'wand')) return alreadyHeld ? 0 : this.config.clickDelay() / 2;
+        return this.config.clickDelay();
+    }
+
     prepareClick(now, key, slot) {
         const scheduled = this.pending?.key === key && this.pending.slot === slot;
         if (key === 'soulcry') {
@@ -58,11 +63,9 @@ export class VoidgloomGear {
             }
         } else {
             pauseMelee();
-            if (!ensureHeldSlot(slot) || !scheduled) {
-                this.pending = { key, slot, readyAt: now + this.config.clickDelay() };
-                return false;
-            }
-            if (now < this.pending.readyAt) return false;
+            const held = ensureHeldSlot(slot);
+            if (!held || !scheduled) this.pending = { key, slot, readyAt: now + this.itemDelay(key, held) };
+            if (!held || now < this.pending.readyAt) return false;
         }
         if (key === 'summon' && Player.isSneaking()) return false;
         return !Player.getPlayer().isUsingItem() && !Client.getMinecraft().gameMode.isDestroying();
@@ -88,7 +91,7 @@ export class VoidgloomGear {
             Client.rightClick();
             this.pending = null;
             this.lastUsedKey = key;
-            this.nextUseAt = now + this.config.clickDelay();
+            this.nextUseAt = now + this.itemDelay(key);
             this.cooldowns[key] = now + cooldown;
         }
         return true;

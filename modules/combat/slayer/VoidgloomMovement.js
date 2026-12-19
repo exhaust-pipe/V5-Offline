@@ -77,7 +77,6 @@ export class VoidgloomMovement {
         if (!this.warping) return false;
         if (FastEtherwarp.isPathing() && now < this.warpDeadline) return true;
         this.stop();
-        ensureHeldSlot(this.config.combatSlot);
         return false;
     }
 
