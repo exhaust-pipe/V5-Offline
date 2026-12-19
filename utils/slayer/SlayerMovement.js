@@ -5,15 +5,18 @@ export const WALK = 0;
 export const JUMP = 1;
 
 // Check the player's width along the next stride. A clear eye-level ray can still hide a step or a hole.
-export function stride(player, dx, dz, length, drop, canJump, safeStep = null) {
+export function stride(player, dx, dz, length, drop, canJump, safeStep = null, start = null) {
     const world = World.getWorld();
-    const body = player.getBoundingBox();
+    const x = start ? start.x : player.getX();
+    const z = start ? start.z : player.getZ();
+    let body = player.getBoundingBox();
+    if (start) body = body.move(x - player.getX(), 0, z - player.getZ());
     const clear = (box) => world.noBlockCollision(player, box);
     const step = player.maxUpStep();
     const samples = Math.ceil(length / 0.4);
     for (let i = 1; i <= samples; i++) {
         const offset = (length * i) / samples;
-        if (safeStep && !safeStep({ x: player.getX() + dx * offset, y: player.getY(), z: player.getZ() + dz * offset })) return BLOCKED;
+        if (safeStep && !safeStep({ x: x + dx * offset, y: player.getY(), z: z + dz * offset })) return BLOCKED;
         const ahead = body.move(dx * offset, 0, dz * offset);
         if (clear(ahead)) {
             if (clear(ahead.expandTowards(0, -drop, 0))) return BLOCKED;
@@ -40,6 +43,9 @@ export function movementDirections() {
     return directions;
 }
 
+const MIN_TURN_GAP = 0.55;
+const EXIT_LENGTH = 1.6;
+
 export class MeleeMovement {
     constructor(config, safeStep) {
         this.clickDelay = config.clickDelay;
@@ -56,6 +62,8 @@ export class MeleeMovement {
         this.previous = null;
         this.progress = null;
         this.blocked = [];
+        this.detour = null;
+        this.nextSearch = 0;
     }
 
     observe(target, distance) {
@@ -72,9 +80,59 @@ export class MeleeMovement {
         else if (tick - last.tick >= (player.horizontalCollision ? 2 : 5)) {
             // Sneaking and entity collisions can stop a stride that passed the block checks.
             this.blocked.push({ x: last.dir.x, z: last.dir.z, until: tick + 10 });
+            this.detour = null;
             this.previous = null;
             this.progress = null;
         }
+    }
+
+    canWalk(player, dir, length, start = null) {
+        return stride(player, dir.x, dir.z, length, 0.65, false, this.safeStep, start) === WALK;
+    }
+
+    findDetour(player, position, options, tick) {
+        if (tick < this.nextSearch) return null;
+        this.nextSearch = tick + 4;
+        let best = null;
+        for (const entry of options) {
+            if (entry.away >= -0.25) continue;
+            for (const length of [0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4]) {
+                const x = player.getX() + entry.x * length;
+                const z = player.getZ() + entry.z * length;
+                const dx = x - position.x;
+                const dz = z - position.z;
+                const gap = Math.hypot(dx, dz);
+                // A turn inside the boss's hitbox leaves us pushing against it.
+                if (gap < MIN_TURN_GAP || !this.canWalk(player, entry, length)) break;
+                // Check the way out from the turning point before giving up any distance.
+                for (const exit of options) {
+                    if (entry.x * exit.x + entry.z * exit.z < -0.01 || dx * exit.x + dz * exit.z < -0.25 * gap) continue;
+                    const score = Math.hypot(dx + exit.x * EXIT_LENGTH, dz + exit.z * EXIT_LENGTH) - length * 0.25;
+                    if (best && score <= best.score) continue;
+                    if (!this.canWalk(player, exit, EXIT_LENGTH, { x, z })) continue;
+                    best = { x, z, entry, exit, score, until: tick + 40 };
+                }
+            }
+        }
+        return best;
+    }
+
+    followDetour(player, options, gap, tick) {
+        const plan = this.detour;
+        if (tick >= plan.until) return null;
+        const dx = player.getX() - plan.x;
+        const dz = player.getZ() - plan.z;
+        const remaining = -(dx * plan.entry.x + dz * plan.entry.z);
+        if (remaining <= 0 || gap < MIN_TURN_GAP) plan.turning = true;
+        if (plan.turning && dx * plan.exit.x + dz * plan.exit.z >= 1.2) return null;
+        const heading = plan.turning ? plan.exit : plan.entry;
+        const length = plan.turning ? 0.35 : Math.min(0.35, remaining);
+        // The camera follows the boss, so a held key would curve back into the corner.
+        const alignment = (dir) => dir.x * heading.x + dir.z * heading.z;
+        return options
+            .filter((dir) => alignment(dir) > 0.65 && (!plan.turning || dir.away >= -0.25))
+            .sort((a, b) => alignment(b) - alignment(a))
+            .find((dir) => this.canWalk(player, dir, length));
     }
 
     move(target, position, distance) {
@@ -103,24 +161,31 @@ export class MeleeMovement {
         const player = Player.getPlayer();
         if (!this.direction || !player.onGround()) {
             this.progress = null;
+            this.detour = null;
             return true;
         }
         if (this.retryBlocked) this.checkProgress(player, tick);
         const gap = Math.max(0.01, distance.distanceFlat);
         const awayX = (Player.getX() - position.x) / gap;
         const awayZ = (Player.getZ() - position.z) / gap;
-        const options = [];
-        for (const { turn, x, z } of movementDirections()) {
-            const away = x * awayX + z * awayZ;
-            if (away < -0.25 || this.blocked.some((dir) => x * dir.x + z * dir.z > 0.85)) continue;
-            const counter = x * this.direction.x + z * this.direction.z;
-            const alignment = this.previous ? x * this.previous.x + z * this.previous.z : 0;
-            const score = counter + (this.retryBlocked ? 1.4 : 0.6) * away + 0.2 * alignment;
-            options.push({ turn, x, z, score });
+        const options = movementDirections().filter((dir) => !this.blocked.some((blocked) => dir.x * blocked.x + dir.z * blocked.z > 0.85));
+        for (const dir of options) {
+            dir.away = dir.x * awayX + dir.z * awayZ;
+            const counter = dir.x * this.direction.x + dir.z * this.direction.z;
+            const alignment = this.previous ? dir.x * this.previous.x + dir.z * this.previous.z : 0;
+            dir.score = counter + (this.retryBlocked ? 1.4 : 0.6) * dir.away + 0.2 * alignment;
         }
         options.sort((a, b) => b.score - a.score);
-        const findStep = (length) => options.find(({ x, z }) => stride(player, x, z, length, 0.65, false, this.safeStep) === WALK);
-        const step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) || findStep(0.35) : null);
+        const findStep = (length) => options.find((dir) => dir.away >= -0.25 && this.canWalk(player, dir, length));
+        let step = this.detour && this.followDetour(player, options, gap, tick);
+        if (!step) {
+            this.detour = null;
+            step = findStep(1.2) || (this.retryBlocked ? findStep(0.65) : null);
+            if (!step && this.retryBlocked) {
+                this.detour = this.findDetour(player, position, options, tick);
+                step = this.detour?.entry || findStep(0.35);
+            }
+        }
         this.previous = step;
         if (!step) {
             this.progress = null;

@@ -49,11 +49,11 @@ export class VoidgloomMovement {
         if (!player.onGround()) return false;
         const options = movementDirections();
         for (const distance of [0.15, 0.35, 0.65, 1.2]) {
-            for (const { x, z, turn } of options) {
-                const point = { x: player.getX() + x * distance, y: player.getY(), z: player.getZ() + z * distance };
+            for (const dir of options) {
+                const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
                 if (!this.canSeeWhileSneaking(boss, point)) continue;
-                if (stride(player, x, z, distance, 0.65, false, (step) => CombatBot.isRoamPositionSafe(step)) !== WALK) continue;
-                Movement.setKeysForStraightLine(turn, false, false);
+                if (stride(player, dir.x, dir.z, distance, 0.65, false, (step) => CombatBot.isRoamPositionSafe(step)) !== WALK) continue;
+                Movement.setKeysForStraightLine(dir.turn, false, false);
                 return true;
             }
         }
