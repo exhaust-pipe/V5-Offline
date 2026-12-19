@@ -1,8 +1,10 @@
 import { ClipContext, Vec3d } from '../../../utils/Constants';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
+import { angleToPlayer } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
+import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { movementDirections, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
@@ -12,6 +14,8 @@ import { GlyphApproach } from './GlyphApproach';
 
 const ESCAPE_ANGLES = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
 const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
+const WARP_TIMEOUT_MS = 1500;
+const GLYPH_WALK_RESERVE_MS = 800;
 
 function visibleBlock(x, y, z) {
     const eye = Player.getPlayer().getEyePosition();
@@ -88,13 +92,25 @@ export class VoidgloomMovement {
     }
 
     warp(point, now, timeout, keepSneak = false) {
+        const rotationSpeed =
+            this.config.bossRotation.rotationSpeed ?? (CombatBot.overrideRotationSpeed ? CombatBot.combatRotationSpeed : RotationModule.ROTATION_SPEED);
+        const turnMs = (angleToPlayer([point.x + 0.5, point.y + 0.95, point.z + 0.5]).distance * 1000) / rotationSpeed;
         const clickDelay = this.config.clickDelay();
-        if (clickDelay + 250 >= timeout) return false;
+        // Leave time for the slot swap, deceleration near the target and the server response.
+        if (turnMs + clickDelay + 350 >= timeout) return false;
         this.stop();
         this.gear.pending = null;
         pauseMelee();
         this.warpDeadline = now + timeout;
-        this.warping = FastEtherwarp.findPath(point, { silent: true, restoreSlot: false, maxRetries: 1, clickDelay, keepSneak });
+        this.warping = FastEtherwarp.findPath(point, {
+            silent: true,
+            restoreSlot: false,
+            maxRetries: 1,
+            keepSneak,
+            rotationSpeed,
+            clickDelay,
+            deadline: this.warpDeadline,
+        });
         return this.warping;
     }
 
@@ -118,7 +134,7 @@ export class VoidgloomMovement {
             if (!PathManager.isValidEtherwarpLanding(x, y, z) || !visibleBlock(x, y, z)) continue;
             if (!Raytrace.isLineClear(x + 0.5, y + 2.5, z + 0.5, boss.x, boss.y + 1.5, boss.z)) continue;
             this.nextRetreatAt = now + 3000;
-            return this.warp({ x, y, z }, now, 1250, this.config.sneak);
+            return this.warp({ x, y, z }, now, WARP_TIMEOUT_MS, this.config.sneak);
         }
         return false;
     }
@@ -150,7 +166,8 @@ export class VoidgloomMovement {
             const gap = Math.hypot(x + 0.5 - Player.getX(), z + 0.5 - Player.getZ());
             if (gap > 4 && visibleBlock(x, y, z)) {
                 this.warpAttempt = glyph;
-                if (this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && this.warp(glyph, now, 700)) return;
+                const timeout = Math.min(WARP_TIMEOUT_MS, remaining - GLYPH_WALK_RESERVE_MS);
+                if (this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && this.warp(glyph, now, timeout)) return;
             }
         }
         if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);
