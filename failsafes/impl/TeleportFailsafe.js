@@ -1,12 +1,13 @@
 import { Chat } from '../../utils/Chat';
-import { MathUtils } from '../../utils/Math';
-import { ServerboundUseItemPacket, ClientboundPlayerPositionPacket, ServerboundChatCommandPacket } from '../../utils/Packets';
+import { IS_MC_26_3, System } from '../../utils/Constants';
+import { ServerboundUseItemPacket, ServerboundChatCommandPacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
+import { reportCorrection } from '../PlayerCorrection';
 
-let lastRightClickTime = 0;
-let lastCommandTime = 0;
+let lastTeleportItemUseTime = -Infinity;
+let lastCommandTime = -Infinity;
 let pendingWarpIgnore = false;
 let pendingWarpIgnoreTimer = null;
 
@@ -23,22 +24,21 @@ const TELEPORT_TIERS = [
 class TeleportFailsafe extends Failsafe {
     constructor() {
         super();
-        this.settings = FailsafeUtils.getFailsafeSettings('TP');
-        this.registerTPListeners();
         this.registerRightClickListener();
     }
 
     registerRightClickListener() {
-        register('packetSent', () => {
-            if (!this.isActive()) return;
-            lastRightClickTime = Date.now();
+        register('packetSent', (packet, event) => {
+            if (!this.isActive() || event.isCancelled()) return;
+            const hand = IS_MC_26_3 ? packet.hand() : packet.getHand();
+            if (this._isTeleportItemHeld(hand)) lastTeleportItemUseTime = System.nanoTime() / 1_000_000;
         }).setFilteredClass(ServerboundUseItemPacket);
 
         register('packetSent', (packet) => {
             if (!this.isActive()) return;
             const command = packet.command().toLowerCase();
             if (command.includes('warp')) {
-                lastCommandTime = Date.now();
+                lastCommandTime = System.nanoTime() / 1_000_000;
                 Chat.messageDebug(`warp command used, awaiting warp-point teleport ignore`, false);
                 pendingWarpIgnore = true;
                 if (pendingWarpIgnoreTimer) clearTimeout(pendingWarpIgnoreTimer);
@@ -70,50 +70,29 @@ class TeleportFailsafe extends Failsafe {
         return true;
     }
 
-    _isTeleportItemHeld() {
-        const heldItem = Player.getHeldItem()?.getName()?.removeFormatting()?.toLowerCase();
+    _isTeleportItemHeld(hand) {
+        const heldItem = Player.getHeldItem(hand)?.getName()?.removeFormatting()?.toLowerCase();
         return !!(heldItem?.includes('aspect of the void') || heldItem?.includes('aspect of the end') || heldItem?.includes('aspect of the leech'));
     }
 
-    _hasSmallRotationDiff(data) {
-        const { yaw, pitch, currYaw, currPitch } = data;
-        if (yaw === undefined || pitch === undefined) return false;
-
-        const yawDiff = Math.abs(MathUtils.getAngleDifference(currYaw, yaw));
-        const pitchDiff = Math.abs(pitch - currPitch);
-        return yawDiff < 30 && pitchDiff < 30;
+    _isAlongLookVector({ from, to, distance }) {
+        if (distance <= 0.1) return false;
+        const yaw = (from.yaw * Math.PI) / 180;
+        const pitch = (from.pitch * Math.PI) / 180;
+        const horizontal = (to.z - from.z) * Math.cos(yaw) - (to.x - from.x) * Math.sin(yaw);
+        return (horizontal * Math.cos(pitch) - (to.y - from.y) * Math.sin(pitch)) / distance > 0.85;
     }
 
-    _isAlongLookVector(data) {
-        const { fromX, fromY, fromZ, toX, toY, toZ, lookVector } = data;
-        if (!lookVector || fromX === undefined) return false;
-
-        const dx = toX - fromX;
-        const dy = toY - fromY;
-        const dz = toZ - fromZ;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist <= 0.1) return false;
-
-        const dot = (dx * lookVector.x + dy * lookVector.y + dz * lookVector.z) / dist;
-        return dot > 0.85;
-    }
-
-    _shouldDisableTeleport(data) {
-        if (this.disabled) return true;
-
-        const now = Date.now();
-        const recentClick = data.lastRightClickTime && now - data.lastRightClickTime < 1000;
-        const usedItem = recentClick && this._isTeleportItemHeld();
-        const recentCommand = data.lastCommandTime && now - data.lastCommandTime < 1000;
-
-        if (!usedItem && !recentCommand) return false;
-
-        if (recentCommand) {
+    _shouldDisableTeleport(correction) {
+        const commandAge = correction.receivedAt - lastCommandTime;
+        if (commandAge >= 0 && commandAge < 1000) {
             this._setDisabled(750);
             return true;
         }
 
-        if (usedItem && (this._hasSmallRotationDiff(data) || this._isAlongLookVector(data))) {
+        const itemUseAge = correction.receivedAt - lastTeleportItemUseTime;
+        const recentItemUse = itemUseAge >= 0 && itemUseAge < 1000;
+        if (recentItemUse && ((correction.yawDiff < 30 && correction.pitchDiff < 30) || this._isAlongLookVector(correction))) {
             this._setDisabled(500);
             return true;
         }
@@ -121,66 +100,17 @@ class TeleportFailsafe extends Failsafe {
         return false;
     }
 
-    registerTPListeners() {
-        register('packetReceived', (packet) => {
-            if (!this.isActive() || this.disabled) return;
+    handleCorrection(correction) {
+        if (this.disabled) return;
+        const { to, settings } = correction;
+        if (this._shouldDisableTeleport(correction) || this.shouldIgnoreWarpTeleport(to.x, to.y, to.z)) return;
+        if (to.x === 0 && to.y === 0 && to.z === 0) return this.handleNullPacket(to.x, to.y, to.z);
 
-            this.settings = FailsafeUtils.getFailsafeSettings('TP');
-            if (!this.settings.isEnabled) return;
-
-            const fromX = Player.getX();
-            const fromY = Player.getY();
-            const fromZ = Player.getZ();
-
-            const change = packet.change();
-            const pos = change.position();
-
-            const newX = Number(pos.x());
-            const newY = Number(pos.y());
-            const newZ = Number(pos.z());
-
-            const dx = newX - fromX;
-            const dy = newY - fromY;
-            const dz = newZ - fromZ;
-            const distanceSq = dx * dx + dy * dy + dz * dz;
-            const distance = Math.sqrt(distanceSq);
-
-            const data = {
-                distance,
-                yaw: Number(change.yRot()),
-                pitch: Number(change.xRot()),
-                currYaw: Player.getYaw(),
-                currPitch: Player.getPitch(),
-                lastRightClickTime,
-                lastCommandTime,
-                toX: newX,
-                toY: newY,
-                toZ: newZ,
-                fromX,
-                fromY,
-                fromZ,
-                lookVector: {
-                    x: -Math.sin((Player.getYaw() * Math.PI) / 180) * Math.cos((Player.getPitch() * Math.PI) / 180),
-                    y: -Math.sin((Player.getPitch() * Math.PI) / 180),
-                    z: Math.cos((Player.getYaw() * Math.PI) / 180) * Math.cos((Player.getPitch() * Math.PI) / 180),
-                },
-            };
-
-            if (this._shouldDisableTeleport(data)) return;
-            if (distanceSq < 0.01) return;
-            if (this.shouldIgnoreWarpTeleport(newX, newY, newZ)) return;
-
-            if (newX === 0 && newY === 0 && newZ === 0) {
-                this.handleNullPacket(newX, newY, newZ);
-                return;
-            }
-
-            const scheduledAt = Date.now();
-            setTimeout(() => {
-                if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil || this._shouldDisableTeleport(data)) return;
-                this.onTrigger(fromX, fromY, fromZ, newX, newY, newZ, distance);
-            }, this._getReactionDelay(this.settings));
-        }).setFilteredClass(ClientboundPlayerPositionPacket);
+        const scheduledAt = Date.now();
+        setTimeout(() => {
+            if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil) return;
+            this.onTrigger(correction);
+        }, this._getReactionDelay(settings));
     }
 
     handleNullPacket(x, y, z) {
@@ -194,19 +124,27 @@ class TeleportFailsafe extends Failsafe {
         FailsafeUtils.sendFailsafeEmbed('TP', 'very high - null packet', `You just recieved a null packet to ${x}, ${y}, ${z}!`, 16711680);
     }
 
-    onTrigger(fX, fY, fZ, nX, nY, nZ, dist) {
+    onTrigger(correction) {
+        const { from, to, distance: dist } = correction;
+        const { x: fX, y: fY, z: fZ } = from;
+        const { x: nX, y: nY, z: nZ } = to;
         const { pressure, severity, color } = TELEPORT_TIERS.find((t) => dist < t.threshold);
+        const intensity = reportCorrection(correction, pressure, `Server teleported you ${dist.toFixed(1)} blocks.`, {
+            isNullPacket: false,
+            fromX: fX,
+            fromY: fY,
+            fromZ: fZ,
+            toX: nX,
+            toY: nY,
+            toZ: nZ,
+            distance: dist,
+        });
+        if (!intensity) return;
 
         Chat.messageFailsafe(`&l&cTeleport Detected!`, false);
         Chat.messageFailsafe(`&c&lFrom: &r&7${fX.toFixed(2)}&f, &7${fY.toFixed(2)}&f, &7${fZ.toFixed(2)}&f`, false);
         Chat.messageFailsafe(`&c&lTo: &r&7${nX.toFixed(2)}&f, &7${nY.toFixed(2)}&f, &7${nZ.toFixed(2)}&f`, false);
-        Chat.messageFailsafe(`&c&lTotal Blocks: &r&7${dist.toFixed(0)}`, true);
-        FailsafeUtils.reportTrigger({
-            type: 'TP',
-            reason: `Server teleported you ${dist.toFixed(1)} blocks.`,
-            intensity: pressure,
-            details: { isNullPacket: false, fromX: fX, fromY: fY, fromZ: fZ, toX: nX, toY: nY, toZ: nZ, distance: dist },
-        });
+        Chat.messageFailsafe(`&c&lTotal Blocks: &r&7${dist.toFixed(1)} &f| &7Intensity +${intensity}`, true);
 
         FailsafeUtils.sendFailsafeEmbed(
             'TP',

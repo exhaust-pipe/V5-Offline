@@ -1,6 +1,9 @@
 /* COMBAT */
 import './combat/CombatBot';
-import './combat/AutoSlayer';
+import './combat/ZombieSlayer';
+import './combat/WolfSlayer';
+import './combat/EndermanSlayer';
+import './combat/WolfSlayerHelper';
 
 /* MINING */
 import './mining/CommissionMacro';
@@ -35,6 +38,7 @@ import './visuals/BlockVisual';
 import './visuals/ESP';
 import './visuals/GIF';
 import './visuals/HUD';
+import './visuals/MineshaftESP';
 import './visuals/MobHider';
 import './visuals/PestESP';
 import './visuals/ProfileHider';

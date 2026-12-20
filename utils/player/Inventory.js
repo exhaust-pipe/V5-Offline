@@ -5,6 +5,21 @@ import { Rotations } from './Rotations';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
 
+export function getAbilityCosts(item) {
+    const lore = (item?.getLore() || [])
+        .map((line) => stripItemFormatting(String(line)))
+        .join('\n')
+        .replace(/,/g, '');
+    const mana = lore.match(/^\s*Mana\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
+    const vitality = lore.match(/^\s*Vitality\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
+    return {
+        mana: mana ? Number(mana[1]) : null,
+        manaPercent: mana?.[2] === '%',
+        vitality: vitality ? Number(vitality[1]) : null,
+        vitalityPercent: vitality?.[2] === '%',
+    };
+}
+
 const itemNameMatches = (item, target, exact = false) => {
     const name = stripItemFormatting(item?.getName?.());
     if (!name) return false;
@@ -84,6 +99,14 @@ export function closeInventory() {
 
 export function setItemSlot(slot) {
     if (slot >= 0 && slot <= 8 && Player.getHeldItemIndex() !== slot) ScheduleTask(() => Player.setHeldItemIndex(slot));
+}
+
+// Combat needs a full tick between selecting a slot and using it, without leaving queued swaps after a phase change.
+export function ensureHeldSlot(slot) {
+    if (!Number.isInteger(slot) || slot < 0 || slot > 8) return false;
+    if (Player.getHeldItemIndex() === slot) return true;
+    Player.setHeldItemIndex(slot);
+    return false;
 }
 
 export function getGuiName() {

@@ -1,5 +1,6 @@
 import { ClipContext, Vec3d } from './Constants';
 import { wrapTo180 } from './Math';
+import { clamp } from './Utils';
 import { raytraceBlocks } from './dependencies/BloomCore/RaytraceBlocks';
 import { Vector3 } from './dependencies/BloomCore/Vector3';
 
@@ -32,9 +33,9 @@ for (const { axis, value, otherAxes } of [
     }
 }
 
-export function getPlayerEyePosition() {
+export function getPlayerEyePosition(refresh = false) {
     const now = Date.now();
-    if (eyeCache.pos && now - eyeCache.time < 50) return eyeCache.pos;
+    if (!refresh && eyeCache.pos && now - eyeCache.time < 50) return eyeCache.pos;
     const eye = Player.getPlayer()?.getEyePosition();
     if (!eye) return null;
     eyeCache = { pos: { x: eye.x(), y: eye.y(), z: eye.z() }, time: now };
@@ -153,16 +154,16 @@ export function getLookingAt(distance = 5) {
     }
 }
 
-const playerLookDirection = () => {
-    const player = Player.getPlayer();
-    if (!player) return null;
-    const yaw = (-wrapTo180(player.getYRot()) * Math.PI) / 180;
-    const pitch = (-player.getXRot() * Math.PI) / 180;
+const lookDirection = (yawDegrees, pitchDegrees) => {
+    const yaw = (-wrapTo180(yawDegrees) * Math.PI) / 180;
+    const pitch = (-pitchDegrees * Math.PI) / 180;
     const cosPitch = Math.cos(pitch);
     return { x: Math.sin(yaw) * cosPitch, y: Math.sin(pitch), z: Math.cos(yaw) * cosPitch };
 };
 
-const rayIntersectsBox = (origin, direction, box, maxDistance) => {
+const playerLookDirection = (player = Player.getPlayer()) => player && lookDirection(player.getYRot(), player.getXRot());
+
+const rayBoxInterval = (origin, direction, box, maxDistance) => {
     let minDistance = 0;
     let max = maxDistance;
     for (const [position, delta, min, upper] of [
@@ -171,25 +172,123 @@ const rayIntersectsBox = (origin, direction, box, maxDistance) => {
         [origin.z, direction.z, box.minZ, box.maxZ],
     ]) {
         if (Math.abs(delta) < 1e-8) {
-            if (position < min || position > upper) return false;
+            if (position < min || position > upper) return null;
             continue;
         }
         const first = (min - position) / delta;
         const second = (upper - position) / delta;
         minDistance = Math.max(minDistance, Math.min(first, second));
         max = Math.min(max, Math.max(first, second));
-        if (minDistance > max) return false;
+        if (minDistance > max) return null;
     }
-    return minDistance <= max;
+    return { near: minDistance, far: max };
 };
 
-export function isLookingAtEntity(entity, maxDistance = 6) {
-    const eye = getPlayerEyePosition();
+const unobstructed = (player, hit) => hit.near === 0 || String(player.pick(hit.near, 1, false).getType()) === 'MISS';
+
+function constrainJitter(player, eyes, eye, box, reach) {
+    const hits = (yaw, pitch) => {
+        const direction = lookDirection(Math.fround(yaw), Math.fround(pitch));
+        const hit = rayBoxInterval(eye, direction, box, reach);
+        if (!hit || hit.near === 0) return !!hit;
+        const end = eyes.add(direction.x * hit.near, direction.y * hit.near, direction.z * hit.near);
+        const block = World.getWorld().clip(new RaycastContext(eyes, end, RaycastContext.Block.OUTLINE, RaycastContext.Fluid.NONE, player));
+        return String(block.getType()) === 'MISS';
+    };
+    return (yaw, pitch, nextYaw, nextPitch, gcd) => {
+        if ((yaw === nextYaw && pitch === nextPitch) || hits(nextYaw, nextPitch)) return;
+
+        // Keep the free axis moving along the edge. Search in mouse steps so rounding cannot put the ray outside again.
+        if (hits(yaw, nextPitch)) pitch = nextPitch;
+        else if (hits(nextYaw, pitch)) yaw = nextYaw;
+        const dx = (nextYaw - yaw) / gcd;
+        const dy = (nextPitch - pitch) / gcd;
+        const steps = Math.round(Math.max(Math.abs(dx), Math.abs(dy)));
+        let low = 0;
+        let high = steps;
+        let best = { yaw, pitch };
+        while (high - low > 1) {
+            const mid = Math.floor((low + high) / 2);
+            const x = yaw + Math.round((dx * mid) / steps) * gcd;
+            const y = pitch + Math.round((dy * mid) / steps) * gcd;
+            if (hits(x, y)) {
+                best = { yaw: x, pitch: y };
+                low = mid;
+            } else high = mid;
+        }
+        return best;
+    };
+}
+
+export function getMeleeAngles(entity, reach) {
+    const player = Player.getPlayer();
+    const target = entity?.toMC ? entity.toMC() : entity;
+    const box = target?.getBoundingBox();
+    if (!player || !box) return null;
+    const eyes = player.getEyePosition();
+    if (box.distanceToSqr(eyes) > reach * reach) return null;
+
+    const eye = { x: eyes.x(), y: eyes.y(), z: eyes.z() };
+    const current = { yaw: player.getYRot(), pitch: player.getXRot() };
+    const hit = rayBoxInterval(eye, playerLookDirection(player), box, reach);
+    if (hit) {
+        if (unobstructed(player, hit)) return { ...current, constrainJitter: constrainJitter(player, eyes, eye, box, reach) };
+        const dx = target.getX() - eye.x;
+        const dz = target.getZ() - eye.z;
+        return {
+            yaw: (Math.atan2(-dx, dz) * 180) / Math.PI,
+            pitch: (Math.atan2(eye.y - target.getEyeY(), Math.hypot(dx, dz)) * 180) / Math.PI,
+        };
+    }
+
+    // Keep an axis fixed when possible. Aim a little inside the box after a miss so rounding won't leave the ray outside.
+    const width = box.maxX - box.minX;
+    const height = box.maxY - box.minY;
+    const depth = box.maxZ - box.minZ;
+    const inset = box.deflate(width * 0.16, Math.min(0.12, height * 0.1), depth * 0.16);
+    const inner = inset.distanceToSqr(eyes) <= reach * reach ? inset : box;
+    const dy = eye.y - clamp(eye.y, inner.minY, inner.maxY);
+    const flatReach = Math.sqrt(Math.max(0, reach * reach - dy * dy));
+    const origin = { x: eye.x, y: (box.minY + box.maxY) / 2, z: eye.z };
+    const angle = (-wrapTo180(current.yaw) * Math.PI) / 180;
+    const forward = { x: Math.sin(angle), y: 0, z: Math.cos(angle) };
+    let span = rayBoxInterval(origin, forward, inner, flatReach);
+    let yaw = current.yaw;
+    if (!span) {
+        const dx = (box.minX + box.maxX) / 2 - eye.x;
+        const dz = (box.minZ + box.maxZ) / 2 - eye.z;
+        const along = Math.max(0, dx * forward.x + dz * forward.z);
+        let x = clamp(eye.x + along * forward.x, inner.minX, inner.maxX) - eye.x;
+        let z = clamp(eye.z + along * forward.z, inner.minZ, inner.maxZ) - eye.z;
+        if (Math.hypot(x, z) > flatReach) {
+            x = clamp(eye.x, inner.minX, inner.maxX) - eye.x;
+            z = clamp(eye.z, inner.minZ, inner.maxZ) - eye.z;
+        }
+        const length = Math.hypot(x, z);
+        if (length > 0) {
+            yaw = (Math.atan2(-x, z) * 180) / Math.PI;
+            span = rayBoxInterval(origin, { x: x / length, y: 0, z: z / length }, inner, flatReach);
+        }
+        span ??= { near: length, far: length };
+    }
+
+    // Above a short mob the far edge needs much less downward pitch than its center.
+    const verticalReach = Math.sqrt(Math.max(0, reach * reach - span.near * span.near));
+    const top = Math.max(-verticalReach, eye.y - inner.maxY);
+    const bottom = Math.min(verticalReach, eye.y - inner.minY);
+    const low = Math.atan2(top, top > 0 ? span.far : span.near);
+    const high = Math.atan2(bottom, bottom < 0 ? span.far : span.near);
+    return { yaw, pitch: clamp(current.pitch, (low * 180) / Math.PI, (high * 180) / Math.PI) };
+}
+
+export function isLookingAtEntity(entity, maxDistance = 6, requireClear = false) {
+    const eye = getPlayerEyePosition(requireClear);
     const direction = playerLookDirection();
     if (!eye || !direction) return false;
     try {
         const box = (entity.toMC ? entity.toMC() : entity).getBoundingBox();
-        return !!box && rayIntersectsBox(eye, direction, box, maxDistance);
+        const hit = box && rayBoxInterval(eye, direction, box, maxDistance);
+        return !!hit && (!requireClear || unobstructed(Player.getPlayer(), hit));
     } catch (error) {
         console.error(error);
         return false;

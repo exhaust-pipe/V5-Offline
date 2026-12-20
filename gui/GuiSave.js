@@ -134,10 +134,7 @@ export const loadSettings = () => {
     }
 
     try {
-        const slayer = settings['Auto Slayer'];
-        if (slayer && slayer['Slayer Click Delay (ms)'] === undefined && slayer['Slayer Action Delay (ms)'] !== undefined) {
-            slayer['Slayer Click Delay (ms)'] = slayer['Slayer Action Delay (ms)'];
-        }
+        migrateAutoSlayer(settings);
         Categories.categories.forEach((category) => {
             getCategoryItems(category).forEach((item) => {
                 const savedItemSettings = settings[item.title];
@@ -168,6 +165,30 @@ export const loadSettings = () => {
         buildSettingsMapFromComponents();
     }
 };
+
+function migrateAutoSlayer(settings) {
+    const legacy = settings['Auto Slayer'];
+    if (!legacy || typeof legacy !== 'object') return;
+    legacy['Slayer Click Delay (ms)'] ??= legacy['Slayer Action Delay (ms)'];
+    for (const name of ['Auto Zombie Slayer', 'Auto Wolf Slayer']) {
+        settings[name] ??= legacy;
+    }
+    if (!settings['Auto Enderman Slayer']) {
+        const enderman = { ...legacy };
+        delete enderman['Slayer Tier'];
+        settings['Auto Enderman Slayer'] = enderman;
+    }
+
+    // Sharing a key would start two macros on the same press.
+    const wolf = Array.isArray(legacy['Slayer Type']) && legacy['Slayer Type'].some((entry) => entry.enabled && entry.name === 'Wolf');
+    const module = getModule(wolf ? 'Auto Wolf Slayer' : 'Auto Zombie Slayer');
+    const keys = getConfigFile('keybinds.json') || {};
+    const previous = keys['Toggle Auto Slayer'];
+    if (module && previous > 0 && keys[module._wrappedKeyTitle] === undefined) {
+        module._wrappedKey.setKeyCode(previous);
+        module._saveKey(module._wrappedKeyTitle, previous);
+    }
+}
 
 function mergeSavedModuleEnabledStates(settings) {
     const modulesCategory = Categories.categories.find((category) => category.name === 'Modules');

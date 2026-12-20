@@ -5,6 +5,7 @@ import { MathUtils } from '../../Math';
 import { PathExecutor } from '../PathExecutor';
 import { Spline } from '../PathSpline';
 import { predictXZ } from './PathPrediction';
+import { NonChangeRecovery } from './PathRecovery';
 import { PathRotationsUtility } from './PathRotationsUtility';
 
 class PathRotations {
@@ -393,7 +394,8 @@ class PathRotations {
             this.unseenStartPathPosition = this.currentPathPosition;
         }
 
-        let targetPoint = this.getBlendedEntityLookPoint(result.point, playerEyes, timeScale);
+        const fluidTarget = NonChangeRecovery.getFluidTarget();
+        let targetPoint = this.getBlendedEntityLookPoint(fluidTarget || result.point, playerEyes, timeScale);
         if (result.lookahead < this.smoothedLookahead) this.smoothedLookahead = this.smoothedLookahead * 0.9 + result.lookahead * 0.1;
 
         const rawDx = targetPoint.x - playerEyes.x();
@@ -407,9 +409,10 @@ class PathRotations {
             targetPoint = new Vec3d(targetPoint.x, playerEyes.y() + newDy, targetPoint.z);
         }
 
-        // A look point almost straight below us gives an unstable yaw while falling.
+        // Swimmers can turn to follow a detour without waiting to touch the ground.
+        const airborne = !player.onGround();
         let holdYaw = false;
-        if ((!player.onGround() || isFalling || isPathDropping) && rawHorz < this.MIN_HORIZONTAL_LOOK) {
+        if (!fluidTarget && (airborne || isFalling || isPathDropping) && rawHorz < this.MIN_HORIZONTAL_LOOK) {
             const farPoint = this.findHorizontallyDistantPoint(playerEyes);
             if (farPoint) targetPoint = farPoint;
             else holdYaw = true;
@@ -429,7 +432,7 @@ class PathRotations {
         const angles = MathUtils.calculateAbsoluteAngles(this.currentTargetPoint);
         const targetYaw = MathUtils.wrapTo180(angles.yaw);
         const yawDelta = MathUtils.getAngleDifference(this.rawTargetYaw, targetYaw);
-        const blockAirTurn = !player.onGround() && Math.abs(yawDelta) > this.MAX_AIR_TURN;
+        const blockAirTurn = !fluidTarget && airborne && Math.abs(yawDelta) > this.MAX_AIR_TURN;
 
         const lastIndex = this.boxPositions.length - 1;
         const remainingPath = lastIndex - this.currentPathPosition;
@@ -462,7 +465,7 @@ class PathRotations {
         const nearEndBy3D = endDistSq <= Math.pow(this.COMPLETION_RADIUS, 2) && this.currentPathPosition >= lastIndex - 2.0;
         const atEndByPosition = this.currentPathPosition >= lastIndex - 0.25;
 
-        if (nearEndBy3D || atEndByPosition) {
+        if (!fluidTarget && (nearEndBy3D || atEndByPosition)) {
             this.currentPathPosition = lastIndex;
             this.complete = true;
             this.rotationActive = false;

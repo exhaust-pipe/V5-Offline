@@ -1,4 +1,4 @@
-import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, Vec3d, ZombieEntity } from '../../utils/Constants';
+import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, TextDisplay, Vec3d, ZombieEntity } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
@@ -12,6 +12,7 @@ const STATES = {
     IDLE: 'IDLE',
     ROAMING: 'ROAMING',
     PATHING: 'PATHING',
+    BLOCKED: 'BLOCKED',
     FIGHTING: 'FIGHTING',
 };
 
@@ -33,6 +34,8 @@ const BLACKHOLE_TEXTURES = new Set([
     'ewogICJ0aW1lc3RhbXAiIDogMTczNjE5OTc0NTg5NCwKICAicHJvZmlsZUlkIiA6ICJmYjZkM2E5Zjk3MWY0ZTdlYmQ0MjE2Yjk0MjE5NDA3NCIsCiAgInByb2ZpbGVOYW1lIiA6ICJtYXJjaXhkZCIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9jYjgzMmZjOTdkMzhjY2NhOGJkMTE4YmZiZGEyZmE1N2M1MjA4ZTFmYmJkNmI4ZWE0MjhmNzBjN2NhMTY1NmY0IiwKICAgICAgIm1ldGFkYXRhIiA6IHsKICAgICAgICAibW9kZWwiIDogInNsaW0iCiAgICAgIH0KICAgIH0KICB9Cn0=',
 ]);
 
+// Rhino can dereference null even with optional chaining in an if condition.
+const EMPTY_TARGET_OPTIONS = Object.freeze({});
 const ATTACK_REACH = 4;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
@@ -41,6 +44,7 @@ const REPATH_DELAY_MS = 1200;
 const PATH_FAILURE_BLACKLIST_MS = [5000, 20000, 60000];
 const PURSUIT_STALL_TIMEOUT_MS = 10000;
 const PURSUIT_PROGRESS_DISTANCE = 1;
+const JUMP_TARGET_GRACE_MS = 1500;
 const VISIBILITY_GRACE_MS = 750;
 const ROAM_MEMORY_MS = 300000;
 const ROAM_PATH_TIMEOUT_MS = 15000;
@@ -92,8 +96,7 @@ class Combat extends ModuleBase {
 
         this.bindToggleKey('Toggle Combat Bot');
 
-        this.externalTargets = null;
-        this.externalTargetOptions = null;
+        this.clearExternalTargets();
         this.enabledPresets = new Set(['Graveyard']);
         this.targetNames = [];
         this.targetNameBlacklist = [];
@@ -101,6 +104,8 @@ class Combat extends ModuleBase {
         this.target = null;
         this.trackedTarget = null;
         this.pursuitProgress = null;
+        this.mobExit = null;
+        this.nextExitSearch = 0;
         this.state = STATES.IDLE;
 
         this.pathToken = 0;
@@ -169,7 +174,7 @@ class Combat extends ModuleBase {
                 this.targetLockJitter = value;
                 this.refreshTargetRotation();
             },
-            'Maximum random yaw and pitch offset in degrees. Moves linearly to each offset over 150 ms, then holds it for 0-3 seconds while tracking. 0 disables it.'
+            'Maximum random yaw and pitch offset in degrees. In melee, offsets are limited to the target hitbox. 0 disables jitter.'
         );
 
         this.addSlider(
@@ -262,12 +267,14 @@ class Combat extends ModuleBase {
 
     onTick() {
         if (!this.enabled) return;
-        if (!Player.getPlayer() || !World.getWorld()) {
+        const player = Player.getPlayer();
+        if (!player || !World.getWorld()) {
             this.pauseMovement();
             this.spawnLocations = [];
             this.roamOrigin = null;
             return;
         }
+        if (player.onGround()) this.lastGroundedAt = Date.now();
         if (!Client.isInChat() && Client.isInGui()) {
             this.pauseMovement();
             return;
@@ -279,30 +286,47 @@ class Combat extends ModuleBase {
         this.rememberSpawnLocations();
 
         if (this.target && !this.isTargetUsable(this.target)) this.setTarget(null);
-        if (this.externalTargetOptions?.tickTarget) {
+        if (typeof this.externalTargetOptions.tickTarget === 'function') {
             if (!this.target) this.setTarget(this.bestTarget());
-            this.externalTargetOptions.tickTarget(this.target);
-            return;
-        }
-        if (!this.target) {
-            this.setTarget(this.bestTarget());
-            const position = this.getTargetPosition(this.target);
-            if (!position) this.roam();
-            else {
-                const distance = this.getDistanceToPlayer(position);
-                if (distance.distance <= this.attackRange && this.canSeeTarget(this.target)) this.engage(position, distance);
-                else this.startPath(position);
-            }
-            return;
+            if (this.externalTargetOptions.tickTarget(this.target) !== false) return;
         }
 
+        const { preferMelee, recover } = this.externalTargetOptions;
+        if (this.mobExit && this.keepTargetDuringJump()) return this.moveToMobExit(false);
+        if (preferMelee && this.targets.length && (!this.target || !this.keepTargetDuringJump())) {
+            const melee = this.bestMeleeTarget();
+            if (melee) {
+                this.setTarget(melee.target);
+                if (this.state === STATES.PATHING) this.cancelPath();
+                this.mobExit = null;
+                this.pursuitProgress = null;
+                this.engage(melee.position, melee.distance);
+                return;
+            }
+        }
+
+        const acquiring = !this.target;
+        if (acquiring) this.setTarget(this.bestTarget());
         const position = this.getTargetPosition(this.target);
-        if (!position) {
+        if (this.externalTargetOptions.findMobExit && this.tryMobExit(player, position)) return;
+        if (this.state === STATES.BLOCKED) {
+            this.blacklistTarget(this.target);
             this.setTarget(null);
+            return;
+        }
+        if (!position) {
+            if (acquiring) this.roam();
+            else this.setTarget(null);
             return;
         }
 
         const distance = this.getDistanceToPlayer(position);
+        const detour = distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
+        if (acquiring) {
+            if (!preferMelee && !detour && distance.distance <= this.attackRange && this.canSeeTarget(this.target)) this.engage(position, distance);
+            else this.startPath(position);
+            return;
+        }
         if (this.isPursuitStalled(distance.distance)) {
             this.blacklistTarget(this.target);
             this.setTarget(null);
@@ -310,7 +334,13 @@ class Combat extends ModuleBase {
         }
 
         if (this.state === STATES.PATHING) {
-            if (distance.distanceFlat <= PATH_HANDOFF_DISTANCE && Math.abs(distance.distanceY) <= 2.5 && this.canSeeTarget(this.target)) {
+            if (
+                !preferMelee &&
+                !detour &&
+                distance.distanceFlat <= PATH_HANDOFF_DISTANCE &&
+                Math.abs(distance.distanceY) <= 2.5 &&
+                this.canSeeTarget(this.target)
+            ) {
                 this.cancelPath();
                 this.setState(STATES.FIGHTING);
                 this.trackTarget();
@@ -333,6 +363,8 @@ class Combat extends ModuleBase {
 
         const pathThreshold = this.state === STATES.FIGHTING ? this.pathfindingThreshold + 2 : this.pathfindingThreshold;
         if (
+            recover ||
+            detour ||
             distance.distanceFlat > pathThreshold ||
             !this.canSeeTarget(this.target) ||
             (distance.distance > this.attackRange && Math.abs(distance.distanceY) > 2.5)
@@ -342,6 +374,40 @@ class Combat extends ModuleBase {
         }
 
         this.engage(position, distance);
+    }
+
+    tryMobExit(player, position) {
+        const previous = this.mobExit;
+        const now = Date.now();
+        if (previous) {
+            if (now < previous.walkUntil && this.getDistanceToPlayer(previous).distanceFlat > 0.3) {
+                this.moveToMobExit(false);
+                return true;
+            }
+            this.mobExit = null;
+            Client.stopMovement();
+        }
+        if (!player.onGround()) return false;
+        const { findMobExit, recover } = this.externalTargetOptions;
+        const retry = previous && (previous.takeoff || player.getY() < previous.y - 0.5);
+        const search = !!retry || ((this.state === STATES.BLOCKED || recover) && now >= this.nextExitSearch);
+        if (search) this.nextExitSearch = now + 750;
+        const path = search && this.state === STATES.PATHING ? Pathfinder.getResult()?.path : null;
+        this.mobExit = findMobExit(player, position, (point) => this.isRoamPositionSafe(point), previous, search, path);
+        if (!this.mobExit) return false;
+        this.cancelPath();
+        this.setState(STATES.IDLE);
+        this.pursuitProgress = null;
+        this.moveToMobExit(!this.mobExit.walkUntil);
+        return true;
+    }
+
+    moveToMobExit(jump) {
+        const { x, y, z } = this.mobExit;
+        Client.setKey('sprint', false);
+        if (Math.hypot(x - Player.getX(), z - Player.getZ()) > 0.3) Movement.setKeysForStraightLineCoords(x, y, z, false, false);
+        else Client.stopMovement();
+        Client.setKey('space', jump);
     }
 
     setTarget(target) {
@@ -360,8 +426,14 @@ class Combat extends ModuleBase {
         this.trackTarget();
     }
 
+    keepTargetDuringJump() {
+        if (!this.externalTargetOptions.keepTargetAirborne || Date.now() - this.lastGroundedAt >= JUMP_TARGET_GRACE_MS) return false;
+        const player = Player.getPlayer();
+        return !!player && !player.onGround();
+    }
+
     isPursuitStalled(distance) {
-        if (this.externalTargets !== null && !this.externalTargetOptions?.blacklistOnPathFailure) {
+        if (this.externalTargets !== null && !this.externalTargetOptions.blacklistOnPathFailure) {
             this.pursuitProgress = null;
             return false;
         }
@@ -374,15 +446,17 @@ class Combat extends ModuleBase {
         }
 
         // Pathfinding handles detours and recovery; only direct pursuit consumes this timeout.
-        if (this.state !== STATES.PATHING) progress.stalledMs += now - progress.checkedAt;
+        if (this.state !== STATES.PATHING && !this.keepTargetDuringJump()) progress.stalledMs += now - progress.checkedAt;
         progress.checkedAt = now;
         return progress.stalledMs >= PURSUIT_STALL_TIMEOUT_MS;
     }
 
     trackTarget() {
         if (!this.target || (this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target))) return;
-        const options = this.overrideRotationSpeed ? { rotationSpeed: this.combatRotationSpeed } : { speedMultiplier: 0.9 };
+        const rotationSpeed = this.externalTargetOptions.rotation?.rotationSpeed ?? (this.overrideRotationSpeed ? this.combatRotationSpeed : null);
+        const options = rotationSpeed ? { rotationSpeed } : { speedMultiplier: 0.9 };
         options.entityJitter = this.targetLockJitter;
+        options.meleeReach = this.attackRange + 0.5;
         if (Rotations.trackEntity(this.target, options)) this.trackedTarget = this.target;
     }
 
@@ -392,18 +466,38 @@ class Combat extends ModuleBase {
         this.trackTarget();
     }
 
+    crossesAvoidPoint(position) {
+        const points = this.externalTargetOptions.avoidPoints;
+        if (!points) return false;
+        const x = Player.getX();
+        const y = Player.getY();
+        const z = Player.getZ();
+        const dx = position.x - x;
+        const dz = position.z - z;
+        const lengthSq = dx * dx + dz * dz;
+        if (!lengthSq) return false;
+        // A visible target can be across a portal. Keep following the detour until the direct approach clears it.
+        return points.some(([px, py, pz]) => {
+            const ax = px + 0.5 - x;
+            const az = pz + 0.5 - z;
+            const t = (ax * dx + az * dz) / lengthSq;
+            return t > 0 && t <= 1 && Math.abs(y + t * (position.y - y) - py) <= 2 && Math.hypot(ax - t * dx, az - t * dz) <= 2;
+        });
+    }
+
     engage(position, distance) {
         this.setState(STATES.FIGHTING);
         this.trackTarget();
 
-        if (distance.distanceFlat > 2.8) {
-            Movement.setKeysForStraightLineCoords(position.x, position.y, position.z, true, true);
-            Client.setKey('sprint', true);
-        } else {
-            Client.stopMovement();
+        const move = this.externalTargetOptions.moveInMelee;
+        if (typeof move !== 'function' || !move(this.target, position, distance)) {
+            if (distance.distanceFlat > 2.8 && !this.crossesAvoidPoint(position)) {
+                Movement.setKeysForStraightLineCoords(position.x, position.y, position.z, true, true);
+                Client.setKey('sprint', true);
+            } else Client.stopMovement();
+            if (distance.distanceY < -1.5) Client.setKey('space', true);
         }
 
-        if (distance.distanceY < -1.5) Client.setKey('space', true);
         if (distance.distance > this.attackRange + 0.35) this.tryTravelClicks(distance.distance);
         else {
             this.resetTravelClicks();
@@ -414,13 +508,13 @@ class Combat extends ModuleBase {
     tryAttack(distance) {
         const now = Date.now();
         if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
-        if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5)) return;
+        if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5, true)) return;
 
         this.clickMouse(now);
     }
 
-    clickMouse(now) {
-        const rightClickChance = this.externalTargetOptions?.rightClickChance ?? this.rightClickChance;
+    clickMouse(now, overrideChance) {
+        const rightClickChance = overrideChance ?? this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
         if (Math.random() * 100 < rightClickChance) Client.rightClick();
         else Client.leftClick();
         const jitter = 0.82 + Math.random() * 0.36;
@@ -433,7 +527,7 @@ class Combat extends ModuleBase {
     }
 
     tryTravelClicks(distance) {
-        if (this.externalTargetOptions?.travelClicks === false || distance <= this.attackRange + 0.35) {
+        if (this.externalTargetOptions.travelClicks === false || distance <= this.attackRange + 0.35) {
             this.resetTravelClicks();
             return;
         }
@@ -462,6 +556,18 @@ class Combat extends ModuleBase {
             return;
         }
 
+        // A jump can briefly break line of sight or make the path start point land in midair.
+        if (this.keepTargetDuringJump()) {
+            if (Pathfinder.isPathing()) return;
+            const distance = this.getDistanceToPlayer(position);
+            if (distance.distanceFlat <= this.pathfindingThreshold && this.canSeeTarget(this.target)) this.engage(position, distance);
+            else {
+                Client.stopMovement();
+                this.trackTarget();
+            }
+            return;
+        }
+
         this.cancelPath();
         this.trackTarget();
         this.setState(STATES.PATHING);
@@ -476,10 +582,13 @@ class Combat extends ModuleBase {
         });
         let target = this.target;
         const token = ++this.pathToken;
+        const followPath = this.externalTargetOptions.preferMelee || this.crossesAvoidPoint(position);
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, target, success), {
-            allowWarpStarts: this.externalTargetOptions?.allowWarpStarts !== false,
+            allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             resolveEntityTarget: (result) => {
                 const selected = this.getPathResultTarget(result, candidates);
+                if (!this.sameTarget(this.target, selected) && this.keepTargetDuringJump()) return null;
                 const selectedPosition = this.getTargetPosition(selected);
                 if (!selectedPosition) return null;
 
@@ -496,9 +605,10 @@ class Combat extends ModuleBase {
 
                 return { target: selected, goals: this.buildPathGoals(selectedPosition) };
             },
-            entityTrackDistance: 8,
+            // Turning to a visible mob too early cuts across the turn around a fence.
+            entityTrackDistance: followPath ? 3 : 8,
             pitchJitter: () => this.pathPitchJitter,
-            walkArrivalRadius: PATH_HANDOFF_DISTANCE,
+            walkArrivalRadius: followPath ? 2.5 : PATH_HANDOFF_DISTANCE,
             avoidPoints: this.activeBlackholes,
             avoidRadius: Math.ceil(BLACKHOLE_AVOID_RADIUS),
             silent: true,
@@ -523,13 +633,18 @@ class Combat extends ModuleBase {
         if (token !== this.pathToken || this.state !== STATES.PATHING || !this.sameTarget(this.target, target)) return;
 
         this.pathTargetPosition = null;
-        if (success && this.isTargetUsable(target)) {
+        if ((success || this.keepTargetDuringJump()) && this.isTargetUsable(target)) {
             this.setState(STATES.FIGHTING);
             this.trackTarget();
             return;
         }
 
-        if (this.externalTargets === null || this.externalTargetOptions?.blacklistOnPathFailure) this.blacklistTarget(target);
+        // The pathfinder clears movement after the callback. Try a local exit on the next tick before blacklisting.
+        if (this.externalTargetOptions.findMobExit && this.isTargetUsable(target)) {
+            this.setState(STATES.BLOCKED);
+            return;
+        }
+        if (this.externalTargets === null || this.externalTargetOptions.blacklistOnPathFailure) this.blacklistTarget(target);
         this.setTarget(null);
     }
 
@@ -541,7 +656,9 @@ class Combat extends ModuleBase {
 
     pauseMovement() {
         this.pursuitProgress = null;
-        if (this.state === STATES.IDLE && !this.trackedTarget) return;
+        this.nextExitSearch = 0;
+        if (this.state === STATES.IDLE && !this.trackedTarget && !this.mobExit) return;
+        this.mobExit = null;
         this.cancelPath();
         Client.stopMovement();
         Rotations.stop();
@@ -568,7 +685,7 @@ class Combat extends ModuleBase {
 
     isRoamPositionSafe(position) {
         if (!this.isPositionSafe(position.x, position.y, position.z)) return false;
-        if (this.externalTargets !== null && this.externalTargetOptions?.boundaryCheck) {
+        if (this.externalTargets !== null && this.externalTargetOptions.boundaryCheck) {
             return this.externalTargetOptions.boundaryCheck(position.x, position.y, position.z);
         }
         if (this.externalTargets !== null || this.targetNames.length) return true;
@@ -579,7 +696,7 @@ class Combat extends ModuleBase {
     }
 
     roam() {
-        if (this.externalTargetOptions?.roam === false) return;
+        if (this.externalTargetOptions.roam === false) return;
         const now = Date.now();
         if (this.state === STATES.ROAMING) {
             if (now - this.pathStartedAt < ROAM_PATH_TIMEOUT_MS) return;
@@ -618,6 +735,7 @@ class Combat extends ModuleBase {
         this.setState(STATES.ROAMING);
         this.pathStartedAt = now;
         const token = ++this.pathToken;
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
         Pathfinder.findPath(
             goals,
             (success) => {
@@ -626,7 +744,7 @@ class Combat extends ModuleBase {
                 this.nextRoamAt = Date.now() + (success ? 100 + Math.random() * 300 : 1000 + Math.random() * 1000);
             },
             {
-                allowWarpStarts: this.externalTargetOptions?.allowWarpStarts !== false,
+                allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
                 pitchJitter: () => this.pathPitchJitter,
                 walkArrivalRadius: 1.5,
                 avoidPoints: this.activeBlackholes,
@@ -649,6 +767,38 @@ class Combat extends ModuleBase {
             [x, y, z],
             [x, y + 1, z],
         ];
+    }
+
+    bestMeleeTarget() {
+        const aimed = Player.lookingAt();
+        const player = Player.getPlayer();
+        const eyes = player.getEyePosition();
+        const reach = Math.min(this.attackRange + 0.5, player.entityInteractionRange());
+        const inReach = (target) => {
+            const position = this.getTargetPosition(target);
+            if (!position) return null;
+            const distance = this.getDistanceToPlayer(position);
+            if (distance.distance > this.attackRange + 0.35) return null;
+            if (target !== aimed && !this.canSeeTarget(target)) return null;
+            if (target !== aimed && this.externalTargetOptions.recover && this.sameTarget(target, this.target)) return null;
+            const entity = target.toMC ? target.toMC() : target;
+            if (entity.getBoundingBox().distanceToSqr(eyes) > reach * reach) return null;
+            return { target, position, distance };
+        };
+        if (aimed instanceof Entity && this.isTargetUsable(aimed)) {
+            const hit = inReach(aimed);
+            if (hit) return hit;
+        }
+        const current = inReach(this.target);
+        if (current) return current;
+
+        let best = null;
+        for (const target of this.targets) {
+            const candidate = inReach(target);
+            if (!candidate || (best && candidate.distance.distance >= best.distance.distance)) continue;
+            if (this.isTargetUsable(target)) best = candidate;
+        }
+        return best;
     }
 
     bestTarget() {
@@ -676,7 +826,7 @@ class Combat extends ModuleBase {
         if (!target) return false;
 
         try {
-            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions?.allowArmorStands, this.externalTargetOptions?.ignoreArmorStandPickable))
+            if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions.allowArmorStands, this.externalTargetOptions.ignoreArmorStandPickable))
                 return false;
 
             const uuid = this.getTargetUuid(target);
@@ -708,9 +858,10 @@ class Combat extends ModuleBase {
     }
 
     getTargetPosition(target) {
+        if (!target) return null;
         try {
-            const entity = target?.toMC ? target.toMC() : target;
-            if (!entity?.getX) return null;
+            const entity = target.toMC ? target.toMC() : target;
+            if (!entity || !entity.getX) return null;
             return { x: entity.getX(), y: entity.getY(), z: entity.getZ() };
         } catch (e) {
             return null;
@@ -762,11 +913,13 @@ class Combat extends ModuleBase {
             : null;
         if (names && !names.length) return [];
 
-        const entities = names ? World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
-        const nametagMobs = names ? entities.filter((entity) => this.isCombatTargetCandidate(entity, true)) : [];
+        const entities = names ? config.entities || World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
+        const nametagMobs = names
+            ? entities.filter((entity) => (!config.entityClass || entity.toMC() instanceof config.entityClass) && this.isCombatTargetCandidate(entity, true))
+            : [];
         const mobs = entities.filter((entity) => {
             try {
-                if (whitelist?.has(entity.getUUID())) return false;
+                if (whitelist && whitelist.has(entity.getUUID())) return false;
                 if (!this.isCombatTargetCandidate(entity, config.allowInvisible)) return false;
                 if (config.entityClass && !(entity.toMC() instanceof config.entityClass)) return false;
                 if (this.isTargetNameBlacklisted(entity)) return false;
@@ -783,19 +936,36 @@ class Combat extends ModuleBase {
         if (!names) return [...candidates.values()];
 
         const targets = new Map();
+        const priorityNames = (config.priorityNames || []).map((name) => name.toLowerCase());
+        const priority = new Map();
         for (const entity of entities) {
             try {
                 const name = this.getCleanEntityName(entity);
                 if (!names.some((candidate) => name.includes(candidate)) || this.isTargetNameBlacklisted(entity)) continue;
+                if (config.labelCheck && !config.labelCheck(name)) continue;
 
-                const target = entity.toMC() instanceof ArmorStandEntity ? this.resolveNametagTarget(entity, nametagMobs) : entity;
-                if (target && candidates.has(this.getTargetUuid(target))) targets.set(this.getTargetUuid(target), target);
+                const raw = entity.toMC();
+                const target =
+                    raw instanceof ArmorStandEntity || raw instanceof TextDisplay
+                        ? this.resolveNametagTarget(entity, nametagMobs, config.labelRange ?? NAMETAG_MOB_RANGE)
+                        : entity;
+                if (!target) continue;
+                const uuid = this.getTargetUuid(target);
+                if (!candidates.has(uuid)) continue;
+                targets.set(uuid, target);
+                if (
+                    priorityNames.some((priorityName) => name.includes(priorityName)) &&
+                    !this.blacklistedTargets.has(uuid) &&
+                    this.isPositionSafe(target.getX(), target.getY(), target.getZ())
+                ) {
+                    priority.set(uuid, target);
+                }
             } catch (e) {
                 console.error('V5 Combat Bot target scan error: ' + e);
             }
         }
 
-        return [...targets.values()];
+        return priority.size ? [...priority.values()] : [...targets.values()];
     }
 
     isCombatTargetCandidate(entity, allowInvisible = false, allowArmorStands = false, ignoreArmorStandPickable = false) {
@@ -848,6 +1018,11 @@ class Combat extends ModuleBase {
     }
 
     getCleanEntityName(entity) {
+        const raw = entity.toMC ? entity.toMC() : entity;
+        if (raw instanceof TextDisplay) {
+            const state = raw.textRenderState();
+            if (state) return ChatLib.removeFormatting(String(state.text().getString())).toLowerCase();
+        }
         return ChatLib.removeFormatting(String(entity.getName()?.getString?.() ?? entity.getName())).toLowerCase();
     }
 
@@ -883,12 +1058,19 @@ class Combat extends ModuleBase {
 
     setExternalTargets(targets, options = null) {
         this.externalTargets = Array.isArray(targets) ? targets : [];
-        this.externalTargetOptions = options;
+        this.externalTargetOptions = options ?? EMPTY_TARGET_OPTIONS;
+    }
+
+    fightExternalTargets(targets, options) {
+        this.setExternalTargets(targets, options);
+        this.toggle(true, true);
+        const candidates = this.getTargets();
+        return candidates.some((target) => this.isTargetUsable(target, candidates));
     }
 
     clearExternalTargets() {
         this.externalTargets = null;
-        this.externalTargetOptions = null;
+        this.externalTargetOptions = EMPTY_TARGET_OPTIONS;
     }
 
     scanBlackholes() {
@@ -973,6 +1155,7 @@ class Combat extends ModuleBase {
     }
 
     onEnable() {
+        this.lastGroundedAt = Date.now();
         this.spawnLocations = [];
         this.roamOrigin = null;
         this.nextRoamAt = 0;
@@ -995,6 +1178,8 @@ class Combat extends ModuleBase {
         this.target = null;
         this.trackedTarget = null;
         this.pursuitProgress = null;
+        this.mobExit = null;
+        this.nextExitSearch = 0;
         this.state = STATES.IDLE;
         this.nextAttackAt = 0;
         this.resetTravelClicks();

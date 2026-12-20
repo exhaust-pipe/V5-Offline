@@ -1,10 +1,10 @@
-import { BP, ClipContext, CritParticle, HappyVillagerParticle, MCHand, Vec3d } from '../../utils/Constants';
+import { BP, ClipContext, CritParticle, HappyVillagerParticle, IS_MC_26_3, MCHand, Vec3d } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { MiningUtils } from '../../utils/MiningUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { NukerUtils } from '../../utils/NukerUtils';
-import { getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
+import { createSwingPacket, getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
 import { Raytrace, visibilityChecker } from '../../utils/Raytrace';
 import { manager } from '../../utils/SkyblockEvents';
 import { Utils } from '../../utils/Utils';
@@ -39,6 +39,18 @@ const PRECISION_MINER_PARTICLE_LIFETIME_MS = 500;
 const SKIPPED_BLOCK_RETRY_MS = 5000;
 const RANDOM_MOVEMENT_KEYS = ['w', 'a', 's', 'd'];
 
+function swingMainHand() {
+    const player = Player.getPlayer();
+    const hand = MCHand.MAIN_HAND;
+    if (IS_MC_26_3) {
+        player.swing(hand, player.getItemInHand(hand).getAttackAnimation(), false);
+        // In 26.3 the client sends the punch separately from the local swing.
+        Client.sendPacket(createSwingPacket());
+    } else {
+        player.swing(hand);
+    }
+}
+
 class Bot extends ModuleBase {
     constructor() {
         super({
@@ -67,6 +79,7 @@ class Bot extends ModuleBase {
         this.sneakWhileMining = true;
         this.minimumVisibleRays = 0;
         this.miningSpeedAdaptation = true;
+        this.usePickaxeAbility = true;
         this.abilityDelay = { low: 1, high: 3 };
         this.clickTicks = 0;
         this.expectedMiningSpeed = null;
@@ -290,7 +303,7 @@ class Bot extends ModuleBase {
         });
 
         manager.subscribe('abilityready', () => {
-            if (!this.enabled || this.refreshingMiningStats) return;
+            if (!this.enabled || !this.usePickaxeAbility || this.refreshingMiningStats) return;
             this.abilityFromChat = true;
             this.scheduleAbilityActivation();
             if (this.DEBUG_MODE) this.message('&a[DEBUG] abilityready → scheduled ability while mining');
@@ -355,7 +368,25 @@ class Bot extends ModuleBase {
             'Minimum and maximum reaction time, determines how long it takes to react when the mining speed suddenly changes.'
         );
         miningReactionSlider.visible = this.miningSpeedAdaptation;
-        this.addRangeSlider(
+        let abilityDelaySlider;
+        this.addToggle(
+            'Use Pickaxe Ability',
+            (value) => {
+                if (this.usePickaxeAbility === value) return;
+                this.usePickaxeAbility = value;
+                if (abilityDelaySlider) abilityDelaySlider.visible = value;
+                if (!value) {
+                    this.abilityFromChat = false;
+                    this.cancelPendingAbility();
+                    if (this.state === this.STATES.ABILITY) this.state = this.STATES.MINING;
+                } else if (this.state === this.STATES.MINING) {
+                    this.state = this.STATES.ABILITY;
+                }
+            },
+            'Automatically activates the pickaxe ability when available.',
+            true
+        );
+        abilityDelaySlider = this.addRangeSlider(
             'Pickaxe Ability Delay (s)',
             0,
             15,
@@ -365,6 +396,7 @@ class Bot extends ModuleBase {
             },
             'Continue mining for a random delay before right-clicking to activate the pickaxe ability.'
         );
+        abilityDelaySlider.visible = this.usePickaxeAbility;
         let randomMovementDurationSlider;
         let randomMovementIntervalSlider;
         this.addToggle(
@@ -668,7 +700,7 @@ class Bot extends ModuleBase {
             this.stopMiningControls(true);
             const aim = this.getAimVectorForTarget(target);
             if (aim) OreRotations.trackVector(aim, this.rotationSpeed);
-            Player.getPlayer().swing(MCHand.MAIN_HAND);
+            swingMainHand();
             this.mineTickCount++;
             return true;
         }
@@ -688,7 +720,7 @@ class Bot extends ModuleBase {
     }
 
     scheduleAbilityActivation() {
-        if (this._pendingAbilityActivation || this.SCAN_ONLY) return;
+        if (!this.usePickaxeAbility || this._pendingAbilityActivation || this.SCAN_ONLY) return;
         this.abilityActivationAt = Date.now() + this.randomDelayMs(this.abilityDelay, 1, 3, 0, 15);
         this._pendingAbilityActivation = true;
     }
@@ -754,7 +786,7 @@ class Bot extends ModuleBase {
 
     incrementMiningCountersIfLookingAtCurrent(fakeLookMode) {
         if (fakeLookMode !== 'Off') {
-            Player.getPlayer().swing(MCHand.MAIN_HAND);
+            swingMainHand();
             this.mineTickCount++;
         } else {
             const lookingAt = Player.lookingAt();
@@ -841,7 +873,7 @@ class Bot extends ModuleBase {
     }
 
     handleAbilityState() {
-        if (this.SCAN_ONLY) {
+        if (!this.usePickaxeAbility || this.SCAN_ONLY) {
             this.cancelPendingAbility();
             return (this.state = this.STATES.MINING);
         }
@@ -895,14 +927,16 @@ class Bot extends ModuleBase {
 
         if (this.ensureDrillEquipped(this.drill)) return;
 
-        if (!this._pendingAbilityActivation && (this.abilityFromChat || this.lastUse + this.ABILITY_COOLDOWN_MS < now)) {
-            this.scheduleAbilityActivation();
-        }
-        if (this._pendingAbilityActivation && now >= this.abilityActivationAt) {
-            this.stopMiningControls(true);
-            OreRotations.stop();
-            this.state = this.STATES.ABILITY;
-            return;
+        if (this.usePickaxeAbility) {
+            if (!this._pendingAbilityActivation && (this.abilityFromChat || this.lastUse + this.ABILITY_COOLDOWN_MS < now)) {
+                this.scheduleAbilityActivation();
+            }
+            if (this._pendingAbilityActivation && now >= this.abilityActivationAt) {
+                this.stopMiningControls(true);
+                OreRotations.stop();
+                this.state = this.STATES.ABILITY;
+                return;
+            }
         }
 
         if (this.handleFinishedTimingTarget()) return;
@@ -1909,7 +1943,7 @@ class Bot extends ModuleBase {
             if (!this.enabled || refreshToken !== this.miningStatsRefreshToken) return;
             this.loadAbilitySetting();
             this.refreshingMiningStats = false;
-            this.state = this.STATES.ABILITY;
+            this.state = this.usePickaxeAbility ? this.STATES.ABILITY : this.STATES.MINING;
         });
         this.normalRender.register();
     }

@@ -8,7 +8,9 @@ export const CONFIG_DIR_NAME = 'V5Config';
 const configCache = new Map();
 let currentSubArea = 'Unknown';
 let subAreaLastChecked = 0;
-let currentMana = null;
+let mana = null;
+let vitality = null;
+let vitalityBlockedUntil = 0;
 
 const readConfig = (fileName) => {
     const content = FileLib.read(CONFIG_DIR_NAME, fileName);
@@ -57,6 +59,7 @@ export function clearConfigCache(fileName) {
 }
 
 export const area = getArea;
+export const isSkyblock = () => ChatLib.removeFormatting(String(Scoreboard.getTitle())).includes('SKYBLOCK');
 
 export function subArea() {
     const now = Date.now();
@@ -171,21 +174,49 @@ export function getGardenPestStatus() {
     return { gardenPests, currentPlot, currentPlotPests };
 }
 
-export const getCurrentMana = () => currentMana;
+const RESOURCE_TTL_MS = 3000;
+export const getCurrentMana = () => mana?.current ?? null;
+export const getManaStatus = (now = Date.now()) => (mana && now - mana.at < RESOURCE_TTL_MS ? mana : null);
+export const getVitalityStatus = (now = Date.now()) => (vitality && now - vitality.at < RESOURCE_TTL_MS ? vitality : null);
+export const getCurrentVitality = () => getVitalityStatus()?.current ?? null;
 export const checkPlayerCollision = () => playerIsCollided(false);
 
+function resetResources() {
+    mana = null;
+    vitality = null;
+    vitalityBlockedUntil = 0;
+}
+
+register('worldUnload', resetResources);
 register('worldLoad', () => {
-    currentMana = null;
+    resetResources();
     currentSubArea = 'Unknown';
     subAreaLastChecked = 0;
 });
-register('packetReceived', (packet) => {
-    if (!packet?.overlay?.()) return;
-    const actionBar = packet.content()?.getString();
-    if (!actionBar) return;
-    const match = actionBar.replace(/\u00A7[0-9A-FK-OR]/gi, '').match(/([\d,]+)\/([\d,]+)(?:\u270E|\uE003)\s*/);
-    if (match) currentMana = Number(match[1].replace(/,/g, ''));
-}).setFilteredClass(ClientboundSystemChatPacket);
+
+function readResources(text, overlay) {
+    const raw = String(text).replace(/§[0-9A-FK-OR]|,/gi, '');
+    const now = Date.now();
+    if (overlay) {
+        const mp = raw.match(/(\d+)\s*\/\s*(\d+)\s*[✎\uE003](?:\s*Mana)?(?:\s*(\d+)\s*[ʬ\uE017])?/i);
+        if (mp && Number(mp[2]) > 0) mana = { current: Number(mp[1]), max: Number(mp[2]), overflow: Number(mp[3] || 0), at: now };
+    }
+
+    const failure = raw.match(/(?:not enough|insufficient|you (?:don't|do not) have enough)\s+vitality\b/i);
+    if (failure && (overlay || !/[\w:]/.test(raw.slice(0, failure.index)))) {
+        vitality = null;
+        vitalityBlockedUntil = now + 1500;
+        return;
+    }
+    if (!overlay) return;
+    const vit = raw.match(/(\d+)\s*\/\s*(\d+)\s*\uE028/);
+    if (vit) vitality = Number(vit[2]) > 0 ? { current: Number(vit[1]), max: Number(vit[2]), at: now, blockedUntil: vitalityBlockedUntil } : null;
+}
+
+register('packetReceived', (packet) => readResources(packet.content().getString(), packet.overlay())).setFilteredClass(ClientboundSystemChatPacket);
+register('packetReceived', (packet) => readResources(packet.text().getString(), true)).setFilteredClass(
+    net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket
+);
 
 // Compatibility facade for Offline modules that still use Utils.* while 5.2 code uses named exports.
 export const Utils = {
@@ -195,6 +226,7 @@ export const Utils = {
     writeConfigFile,
     clearConfigCache,
     area,
+    isSkyblock,
     subArea,
     getDay,
     randomInt,
@@ -208,6 +240,9 @@ export const Utils = {
     playerIsCollided,
     getGardenPestStatus,
     getCurrentMana,
+    getManaStatus,
+    getCurrentVitality,
+    getVitalityStatus,
     checkPlayerCollision,
     openBrowser: () => {},
 };

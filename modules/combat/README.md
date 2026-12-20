@@ -1,0 +1,151 @@
+# Combat 里的 Slayer 模块
+
+在 `/v5` 的 Combat 分类里分别配置模块，用对应的 `Toggle Auto … Slayer` 快捷键启停。一次只能运行一个 Slayer。启动时会检查近战武器和所选呼叫方式需要的物品，按屏幕提示可在倒计时内取消。
+
+| 模块                 | 可选等级 | 刷怪地点                                                            |
+| -------------------- | -------- | ------------------------------------------------------------------- |
+| Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避、核爆撤离和治疗                     |
+| Auto Wolf Slayer     | I–IV     | Ruins                                                               |
+| Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
+
+首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。Hub 人数和区域人数限制只用于 Zombie 和 Wolf。
+
+浮窗中的 `Bosses Slain` 和 `Killed by Boss` 分别统计击杀 Boss 和被 Boss 击杀的次数。只有死亡消息或伤害来源能确认是当前 Boss 击杀时，才计入后者。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
+
+## 开始前
+
+- 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
+- `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
+- 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
+- 每次启动时，模块会从首次打开的 Slayer 菜单读取 `Auto-Slayer` 陶瓦的颜色。黄绿色（`lime`）在成功和失败后都自动续接，黄色（`yellow`）仅在成功后自动续接，红色（`red`）不自动续接。运行中修改此设置后，需重启模块才能生效。
+- 任务结束时，模块按上述设置直接恢复刷怪或呼叫 Maddox 接任务，不再等待续接消息。死亡后会先返回刷怪区域。如果启动时无法识别陶瓦，模块会提示并按红色处理。
+- `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
+- `Extra Boss Movement` 位于地区设置下方，默认关闭。开启后，距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 2 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
+- 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
+- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话、Zombie V 治疗和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。末影人自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
+- 刷怪时，在同一优先级内先攻击准星下的有效目标。当前目标仍可近战时保持锁定，否则优先攻击近战范围内最近的可见目标，即使正在寻路也会切换。近战距离会检查玩家眼睛到目标碰撞箱的距离，避免隔着栅栏过早停止寻路。
+- 陷入四面受阻的 1×1 坑且无法直接攻击时，会根据跳跃提升、头顶空间和落脚点选择出口。卡住 1.5 秒或寻路失败时，会尝试跳上相邻平台、沿原路线绕开障碍，或在前后左右 3 格内寻找能走到的起跳点。
+- 连续 10 秒没有明显位移、目标受伤或击杀时，会尝试返回刷怪区。原地跳跃和反复换怪不会重置计时。若返回刷怪区连续寻路失败 4 次，会尝试传送到对应岛屿后再返回。传送重试耗尽时会提示并停止。
+- 跳跃造成的短暂高度差或视线遮挡不会触发重新选怪。落地后立即重新判断，离地保护最长 1.5 秒。怪物死亡、离开区域或出现优先目标时仍会正常换怪。
+- 误开其他玩家的 `玩家名's Profile` 时，模块会等菜单稳定且鼠标上没有物品后关闭界面并继续任务。呼叫 Maddox 被打断时会重试。
+- 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
+- 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
+
+## Failsafe 处理
+
+三种 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
+
+| 选项                       | 默认值 | 作用                                                                   |
+| -------------------------- | ------ | ---------------------------------------------------------------------- |
+| `Lobby Failsafe Threshold` | 100    | 聊天提及（Chat Mention）和玩家干扰（Player Grief）累加到此值时换大厅。 |
+| `Exit Failsafe Threshold`  | 200    | 其他 Failsafe 事件累加到此值时停止当前 Slayer。                        |
+| `Intensity Decay per 10s`  | 5      | 每 10 秒从两项中各扣除指定数值，最低降至 0。设为 0 停止衰减。          |
+
+Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
+
+Zombie 和 Wolf 通过 Hub Selector 换厅。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+
+## 自动治疗与 Vitality
+
+末影人和 Zombie V 都从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
+
+切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。百分比法力消耗按法力上限计算，溢出法力计入可用余额。
+
+资源不足、必要的消耗信息缺失或所需资源的读数已过期（3 秒）时，跳过该物品，继续战斗。使用消耗 Vitality 的物品后，等新的状态栏读数再安排下一次消耗。收到 Vitality 不足提示时，至少暂停这类物品 1.5 秒。
+
+## Atoned Horror
+
+在 Auto Zombie Slayer 中将 `Slayer Tier` 调到 V，以下设置在下次启动时生效。
+
+| 选项            | 默认 | 行为                                                                                                     |
+| --------------- | ---- | -------------------------------------------------------------------------------------------------------- |
+| T5 Survival     | 开   | 出 Boss 时立即停止刷小怪。独立处理 TNT 和核爆，关闭后沿用旧版 T5 走位。                                  |
+| T5 Auto Healing | 开   | 仅在开启 T5 Survival 时显示。使用快捷栏中的治疗杖和 Zombie Sword，电话临时换走的物品会在接完任务后放回。 |
+| T5 Diagnostics  | 关   | 为新旧策略记录本地战斗数据，浮窗显示本次启动以来的 T5 死亡场数和总场数。                                 |
+
+进入 Boss 阶段后，连续两次确认归属名牌再攻击。即使关闭 `Extra Boss Movement`，紧急避险仍会执行。遇到危险时先检查八个方向的落脚点和沿途风险，路被挡住时再寻路。短暂丢失目标期间继续避险。浮窗中 `DODGE` 表示闪避，`RETRY_ESCAPE` 表示寻路脱险，`BLOCKED` 表示暂未找到可走的路线。
+
+检测到对应 Boss 的 `Boom!`，或其附近出现多块新基岩且 Boss 停住时，锁定爆心并撤离（`EVACUATE`）。以 9.5 格为初始安全距离，留出额外余量后在圈外等待（`HOLD`）。圈外仍会躲避 TNT。浮窗按 5 秒估算倒计时，实际恢复追击还要检查预警和 Boss 移动。
+
+最近 2.5 秒内有血量读数时，低于 85% 血量尝试治疗杖，低于 45% 优先 Zombie Sword。10 tick 内下降至少 16 个百分点且低于 59% 时可提前用剑。治疗期间继续避险，切回近战武器后再攻击。
+
+诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
+
+T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
+
+## Voidgloom Seraph
+
+在 `Slayer Tier` 选择任务等级，默认 IV。各等级共用下列选项，按实际出现的机制响应。新配置使用表中的默认值，已有配置保留原来的选择。
+
+在 `Farm Area` 选好地点并把要用的装备放进快捷栏。末影人模块临时从背包换入电话时，会在接完任务后把被换走的装备放回原槽。交换期间请勿移动物品。独立的 `Voidgloom Helper` 在 Slayer 运行期间暂停操作。
+
+模块优先使用已勾选的 `/warp sepulture` 或 `/warp drag`。从 `/warp end` 出发时会先走到 `(-537, 101, -269)` 附近，朝 −X 跳入大坑。若落在中途的平台上，会寻找附近能继续跳下的位置。Y 低于 35 并落地后立即开始下一段，路线切换不套用动作延迟。浮窗的 `Route` 显示当前路段。
+
+| 目的地                 | 入口与到达方式                                                                                                                    |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Dragon's Nest          | 走到 `(-627, 14, -275)` 附近，朝 −X 跳下平台，落到下层。                                                                          |
+| Void Sepulture         | 靠近后接管移动，按当前速度减速并走向固定中心 `(-562.5, 6, -314.5)`，传送到墓地后才结束赶路。                                      |
+| Zealot Bruiser Hideout | 先走到 X = −616 的两扇门之一的 +X 侧，再走进门内。门的 Y 范围为 5–11，Z 范围为 −272 至 −267 或 −283 至 −278。进门超时会换另一扇。 |
+
+在 Void Sepulture 刷怪、巡逻或追击 Boss 时，寻路会尽量绕开 `(-567, 6, -319)` 的回程门。若战斗中从这里传回入口附近，模块会暂停追击并重新进门。若在入口中心停留 0.8 秒仍未传送，会检查周围落脚点，尝试走出再进入。回到墓地后继续原战斗阶段，保留 Boss 和信标计时。这次往返不增加 Slayer 的退出值，通用传送提示仍可能出现。
+
+从大坑前往龙巢或 Hideout 会经过 `(-594, 21, -275)` 附近的龙门。门关闭时，模块会切到 `Slayer Weapon Slot`，对准门体按 Combat Bot 的点击速度连续左击。通道打开后立即继续走。到门前 20 秒仍未通过时，会经 `/warp hub` 返回末地。计分板可读时会核对大厅编号，回到原大厅则重试，连续最多换 4 次。
+
+刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
+
+| 选项                   | 默认 | 生效条件与行为                                                                            |
+| ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
+| Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱底面中心，距离过近时持弓后撤并尝试绕开障碍 |
+| Summon on Hitshield    | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
+| Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
+| Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
+| Auto Healing           | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
+| Damage Buffs           | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
+| Final Destination      | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
+| Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
+| Etherwarp to Glyph     | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
+
+同时开启 `Auto Healing` 和 `Auto Deployable` 时，血量低于 85% 且快捷栏有 Zombie Sword，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
+
+开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
+
+短弓破盾会独立使用 `Extra Boss Movement` 的走位逻辑，无需开启近战走位。水平距离小于 3 格时开始后撤，超过 6 格时停止，中间保持原状态。瞬移未开启、冷却中或找不到落点时会步行拉开距离。缺弓、看不到目标或超过 16 格时会改用近战。持弓就绪后，若连续 2 秒护盾数没有变化，本轮改用近战。近距离后撤时，每拉开至少 0.5 格会重新计时，困在台沿时也能切回近战。
+
+近战走位和短弓后撤都会检查实际位移。撞墙或连续几刻走不动时，模块会暂时避开受阻方向。后方和两侧都受阻时，会先检查拐点和转向后的退路。确认沿途能安全落脚后，才会短暂靠近 Boss，绕到空旷的一侧再拉开距离。关闭 `Final Destination` 时，若 Boss 站在低处且同层无路可退，也会检查可下行的退路，最多下降 5 格，且不会主动退到 Boss 脚下高度以下。
+
+启用 `Final Destination` 后，走位会预先检查潜行时的视线。墙角遮住 Boss 的眼睛时，只要仍能命中身体就继续攻击。无法命中时会尝试小步移动恢复视线。若没有可走的位置且只有站立才能看到 Boss，近战会保持站立，直到可以潜行攻击。
+
+追击超出近战范围的 Boss 时，若潜行会卡在边缘，模块会检查前方落脚点。确认落差不超过 5 格且有足够的停步空间时，会临时松开潜行，离开边缘后恢复。回血或单独注视头颅时，优先在同一高度后撤，无路时再检查低处的落脚点。
+
+近战或短弓后撤时，若脚下是普通或染色玻璃板且 Boss 在低处，模块会检查周围 8 个方向。找到落差不超过 5 格且能安全停步的路线后，会短暂松开潜行走下玻璃板。中途踩到下方凸块的边缘时，会沿原方向重新检查落脚点。此处理无需开启 `Extra Boss Movement`。
+
+Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
+
+两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。每次瞬移先按 `Boss Rotation Speed` 平滑转向，对准落点后再按 `Slayer Click Delay (ms)` 等待一段时间，然后右键。等待期间准星偏离落点时，重新对准后再计时。关闭 Boss 转速覆盖后，优先使用 Combat Bot 的自定义转速。两处覆盖都关闭时，使用全局转速。
+
+开启 `Etherwarp to Glyph` 后，水平距离超过 4 格时优先尝试瞬移。4 格内的高处信标若超出当前跳跃能力，或直接攀登受阻，也会尝试瞬移。角色必须站稳，落点有效且剩余时间超过 1.5 秒。模块会从潜行视角检查信标中心和靠近玩家的侧面，在减速时持续修正准星，直接对准可见的信标。近处凸台挡住视线时，若后方或侧面有能看见信标的安全位置，会短暂移开。
+
+每个信标最多右键瞬移一次。远处的尝试若在点击前中断，靠近后遇到高台还能重新瞄准。一次瞬移最多等待 1.5 秒，并为步行预留至少 0.8 秒。瞬移超时、装备或法力暂时不可用、辐射期间或剩余时间不足以完成转向和点击时，模块会步行。
+
+确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时朝信标中心移动，不启动通用寻路。遇到凸起时，会把信标本身的高度算入落脚高度，根据实际跳跃提升和头顶净空判断能否跳上去。无法直接跳上或连续 0.45 秒没有靠近或升高时，会检查信标周围两圈的台阶，选定落点后分段上跳。起跳时会短暂保持跳跃键，避免切槽或取消瞬移打断跳跃。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
+
+辐射识别参考 Skyblocker 的 [骑乘判定](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/mixins/EntityMixin.java#L57-L71) 和 [激光计时器](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/skyblock/slayers/boss/voidgloom/LazerTimer.java#L21-L32)。检测到自己的 Boss 骑上盔甲架时开始计时，每轮持续 160 个游戏刻（通常为 8 秒），从开始算起 10 秒内不重复触发。下坐骑、光束消失或进入破盾都不会重置计时。附近的守卫者光束只用于判断起跳和走位。
+
+前 2 秒继续攻击并跟踪光束，随后暂停近战、召唤和短弓射击，优先躲避激光。辐射结束后恢复攻击，若护盾仍在则继续破盾。期间信标仍然优先。
+
+躲避时会根据光束与玩家的相对转速、延迟和跳跃提升判断起跳时机。起跳前优先寻找从脚下起至少有 7 格净空的位置。检查头顶空间时，会在玩家碰撞箱四周各留出 0.15 格余量，并沿预计移动路径检查方块边角。激光临近时，如果当前位置能完成本次跳跃，就按时起跳。
+
+低顶下无法起跳时，模块会沿有支撑的方向寻找出口。站在高台上时，会检查周围落差不超过 5 格的地面，按实际落脚高度判断净空，并根据速度和落差预留停步空间。走下高台并落稳后，再判断起跳时机。暂时找不到出口时，会避开已搜索过的位置，继续检查新出现的退路。按下跳跃后未能离地或撞到顶时，会暂时避开原起跳点，在新的位置重新检查净空和落脚点。
+
+每次起跳时抽取一次 `Slayer Click Delay (ms)`。延迟结束且玩家脚底相对起跳点的高度超过 4 格时，就可以大致逆着激光旋转方向侧移。每刻检查障碍、惯性和预计落点，回落到 4 格或以下时松开移动键。激光躲避不依赖 `Extra Boss Movement`，信标出现时优先前往信标。
+
+出现 Nukekubi 头颅时会依次注视已经停止移动且视线可达的目标。具体时机取决于服务器名牌、实体和方块更新。
+
+## 扩展其他 Slayer
+
+1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。新岛屿需实现 `switchLobby(reason)`，可按需覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
+3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
+
+T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。

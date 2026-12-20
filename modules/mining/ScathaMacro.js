@@ -15,6 +15,7 @@ import { clickSlot, closeInventory, getGuiName, setItemSlot } from '../../utils/
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { applyToPlayer, clampPitch } from '../../utils/player/RotationGCD';
 import { getRotationCurveOffset, RotationModule, Rotations } from '../../utils/player/Rotations';
+import { getLobbyId } from '../../utils/player/ServerInfo';
 import { CombatBot } from '../combat/CombatBot';
 
 const HORIZONTAL_STATES = new Set(['FORWARD', 'BACKWARD', 'RETURN', 'TURN', 'ALIGN']);
@@ -92,6 +93,7 @@ const LANE_CORRECTION_MIN = 0.29;
 const LANE_CORRECTION_MAX = 0.71;
 const LANE_CORRECTION_SETTLE_DISTANCE = 0.15;
 const BACKWARD_ARRIVAL_DISTANCE = 0.45;
+const MINING_PATH_TIMEOUT_MS = 60000;
 const RETURN_STALL_GRACE_MS = 2000;
 const RETURN_STALL_TIMEOUT_MS = 20000;
 const RETURN_CUMULATIVE_STALL_TIMEOUT_MS = 60000;
@@ -116,6 +118,7 @@ const isInLavaScanRegion = (point) =>
 const ABILITY_STATES = new Set(['FORWARD', 'BACKWARD', 'TURN', 'DESCEND']);
 const ABILITY_FALLBACK_COOLDOWN_MS = 200000;
 const ABILITY_RETRY_DELAY_MS = 5000;
+const LOADOUT_RESPONSE_TIMEOUT_MS = 10000;
 const HOTM_PERKS = ['Efficient Miner', 'Mole'];
 const HOTM_OPEN_TIMEOUT_MS = 10000;
 const HOTM_PERK_TIMEOUT_MS = 4000;
@@ -124,6 +127,7 @@ const cleanChat = (text) =>
         .replace(/[\u200b-\u200d\ufeff]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
+const isLoadoutMenu = () => /^(?:\(\d+\/\d+\)\s*)?Loadouts?(?:\s*\(\d+\/\d+\))?$/i.test(cleanChat(getGuiName() || ''));
 
 class ScathaMacro extends ModuleBase {
     constructor() {
@@ -263,7 +267,7 @@ class ScathaMacro extends ModuleBase {
         );
         slider('Forward Loadout', 'forwardLoadout', 1, 12, 1, 'Loadout number for forward mining. Mining Spread must be 0.');
         slider('Backward Loadout', 'backwardLoadout', 1, 12, 2, 'Loadout number for backward mining. Maximize Mining Spread.');
-        slider('Combat Loadout', 'combatLoadout', 1, 12, 3, 'Loadout number used to kill Stoneworms and Scathas.');
+        slider('Combat Loadout', 'combatLoadout', 0, 12, 0, 'Loadout for Stoneworms and Scathas. 0 keeps the current loadout. Goblins never trigger a switch.');
         this.autoToggleHotmPerks = false;
         this.addToggle(
             'Auto Toggle HOTM Perks',
@@ -394,7 +398,7 @@ class ScathaMacro extends ModuleBase {
             this.setLaneStart(position());
             this.safePoint = position();
             this.turnGoal = null;
-            this.lobbyId = this.getLobbyId();
+            this.lobbyId = getLobbyId();
             this.switchLoadout(this.forwardLoadout, 'FORWARD');
         } else this.setState('WARP');
         this.message('&aEnabled');
@@ -442,6 +446,7 @@ class ScathaMacro extends ModuleBase {
         this.lane = null;
         this.currentLoadout = null;
         this.loadoutRequest = null;
+        this.loadoutCloseUntil = 0;
         this.hotmRequest = null;
         this.hotmPerksEnabled = null;
         this.combatResume = null;
@@ -703,7 +708,8 @@ class ScathaMacro extends ModuleBase {
                 this.refueling = null;
                 setItemSlot(request.toolSlot);
                 this.message('&aRefueling successful. Resuming the previous state.');
-                if (request.snapshot.state === 'RESUME_PATH' && this.returnJob) this.returnToSnapshot(this.returnJob.snapshot, this.returnJob.after);
+                if (request.snapshot.state === 'RESUME_PATH' && this.returnJob)
+                    this.returnToSnapshot(this.returnJob.snapshot, this.returnJob.after, request.snapshot.returnElapsed);
                 else this.restore(request.snapshot, 0);
                 if (request.wormPending) this.interruptForWorm();
                 else if (request.goblinPending) this.interruptForGoblin(request.goblinPending);
@@ -750,7 +756,7 @@ class ScathaMacro extends ModuleBase {
         if (this.refueling) return this.stop(`Refueling interrupted: ${reason}.`);
         if (this.state === 'HOP') return;
         this.message(`&eSwitching Crystal Hollows lobby: ${reason}`);
-        this.previousServer = this.lobbyId || this.getLobbyId() || this.previousServer;
+        this.previousServer = this.lobbyId || getLobbyId() || this.previousServer;
         this.generation++;
         if (this.state === 'LOADOUT') closeInventory();
         this.resetLobby();
@@ -786,16 +792,20 @@ class ScathaMacro extends ModuleBase {
                 return;
             }
         }
+        // Backtracking counts as movement, and retrying RESUME_PATH resets the state timer.
+        if (this.state === 'RESUME_PATH' && this.returnJob && !this.guiPausedAt && Date.now() - this.returnJob.startedAt >= MINING_PATH_TIMEOUT_MS)
+            return this.switchLobby('Return path timed out after 60 seconds');
         if (this.checkHeight()) return;
         // Entity packets can arrive while the combat loadout screen is open.
         // Keep tracking without starting combat or interrupting the GUI transition.
         if (this.state === 'LOADOUT' && this.loadoutRequest?.nextState === 'WAIT_WORM') this.findWormTargets();
-        if (this.state === 'LOADOUT' && this.loadoutRequest?.nextState === 'WAIT_GOBLIN') this.lockGoblinTarget();
         if (Date.now() < this.readyAt) return;
         if (Client.isInGui() && this.state !== 'LOADOUT' && !this.hotmRequest) {
             this.stopActivities();
-            if (!this.guiPausedAt) this.guiPausedAt = Date.now();
-            if (Date.now() - this.guiPausedAt > 30000) {
+            const now = Date.now();
+            if (!this.guiPausedAt) this.guiPausedAt = now;
+            if (now < this.loadoutCloseUntil && isLoadoutMenu()) return closeInventory();
+            if (now - this.guiPausedAt > 30000) {
                 const guiName = getGuiName();
                 const guiClass = Client.currentGui.getClassName();
                 const guiInfo = guiName ? `"${guiName}" (${guiClass})` : guiClass;
@@ -822,6 +832,7 @@ class ScathaMacro extends ModuleBase {
             if (this.chest) {
                 this.chest.progressAt += elapsed;
                 if (this.chest.overlapClickedAt) this.chest.overlapClickedAt += elapsed;
+                if (this.chest.approachStartedAt != null) this.chest.approachStartedAt += elapsed;
                 if (this.chest.approach) this.chest.approach.startedAt += elapsed;
             }
             this.guiPausedAt = 0;
@@ -975,7 +986,7 @@ class ScathaMacro extends ModuleBase {
     tickWarp() {
         const inNucleus = Player.getX() >= 472 && Player.getX() <= 554 && Player.getZ() >= 472 && Player.getZ() <= 554 && Player.getY() >= 90;
         if (Date.now() - this.lastCommandAt >= 3000 && getArea() === 'Crystal Hollows' && inNucleus) {
-            const server = this.getLobbyId();
+            const server = getLobbyId();
             if (this.previousServer && server === this.previousServer) {
                 if (++this.hopAttempts >= 5) return this.stop('Could not find a different Crystal Hollows lobby after five attempts.');
                 return this.switchLobby('Returned to the previous lobby');
@@ -990,12 +1001,17 @@ class ScathaMacro extends ModuleBase {
         this.retryCommand('warp nucleus');
     }
 
-    getLobbyId() {
-        for (const line of Scoreboard.getLines() || []) {
-            const match = ChatLib.removeFormatting(String(line.getName())).match(/\b(?:mini|mega)\d+[a-zA-Z]*\b/);
-            if (match) return match[0];
-        }
-        return null;
+    closeLoadout(open = isLoadoutMenu()) {
+        // A pending /loadout or slot click can still open or refresh the menu after combat starts.
+        if (this.loadoutRequest?.sentAt != null) this.loadoutCloseUntil = Date.now() + LOADOUT_RESPONSE_TIMEOUT_MS;
+        if (open) closeInventory();
+    }
+
+    interruptLoadout() {
+        if (this.state !== 'LOADOUT') return;
+        this.closeLoadout();
+        this.currentLoadout = null;
+        this.loadoutRequest = null;
     }
 
     switchLoadout(number, nextState, transitionDelay = this.actionDelay) {
@@ -1025,7 +1041,7 @@ class ScathaMacro extends ModuleBase {
         const container = Player.getContainer();
         const loadoutOpen = container && /loadout/i.test(String(getGuiName() || ''));
         if (request.phase === 'WAIT') {
-            if (now - request.sentAt > 10000) {
+            if (now - request.sentAt > LOADOUT_RESPONSE_TIMEOUT_MS) {
                 request.phase = 'OPEN';
                 request.dueAt = now + this.delay(this.actionDelay);
                 return;
@@ -1063,7 +1079,7 @@ class ScathaMacro extends ModuleBase {
             return;
         }
         if (request.phase === 'CLOSE') {
-            closeInventory();
+            this.closeLoadout(loadoutOpen);
             request.phase = 'SETTLE';
             request.dueAt = now + (request.nextState === 'WAIT_WORM' ? 0 : this.delay(this.actionDelay));
             if (now < request.dueAt) return;
@@ -1363,7 +1379,7 @@ class ScathaMacro extends ModuleBase {
         // Use the actual supporting block: walls/fences can extend above their block Y.
         const point = this.miningBlockBelowPlayer();
         if (blockName(point) === 'minecraft:bedrock') return this.switchLobby('Bedrock blocks the entry shaft');
-        this.mineBlock(point, true);
+        this.mineBlock(point);
     }
 
     interruptForGoblin(type) {
@@ -1384,12 +1400,9 @@ class ScathaMacro extends ModuleBase {
         this.goblinSpawnedAt = Date.now();
         this.goblinTargetUuid = null;
         this.goblinMissingAt = 0;
-        if (this.state === 'LOADOUT') {
-            this.currentLoadout = null;
-            closeInventory();
-        }
+        this.interruptLoadout();
         this.lockGoblinTarget();
-        this.switchLoadout(this.combatLoadout, 'WAIT_GOBLIN', 0);
+        this.setState('WAIT_GOBLIN', 0);
         this.message(`&e${type === 'golden' ? 'Golden' : 'Diamond'} Goblin spawned. Pausing mining to attack.`);
     }
 
@@ -1745,7 +1758,7 @@ class ScathaMacro extends ModuleBase {
         this.checkProgress(this.freeMiningTarget ? this.freeMiningTarget.timeoutMs : 15000);
     }
 
-    getMiningAim(point) {
+    getMiningAim(point, preferred = null) {
         const player = Player.getPlayer();
         const eye = player.getEyePosition();
         const trace = (aim) => {
@@ -1756,6 +1769,7 @@ class ScathaMacro extends ModuleBase {
             const location = hit.getLocation();
             return Math.hypot(location.x() - eye.x(), location.y() - eye.y(), location.z() - eye.z()) <= 4.5 ? aim : null;
         };
+        if (preferred && trace(preferred)) return preferred;
         const closest = trace({
             x: Math.max(point.x + 0.1, Math.min(point.x + 0.9, eye.x())),
             y: Math.max(point.y + 0.1, Math.min(point.y + 0.9, eye.y())),
@@ -1854,7 +1868,7 @@ class ScathaMacro extends ModuleBase {
             if (name === point.name && !AIR.has(name) && !this.passable(point) && !(isChest(name) && this.openedChests.has(key(point)))) {
                 point.aim ??= this.getMiningAim(point);
                 if (point.aim) {
-                    this.mineBlock(point, true, point.aim);
+                    this.mineBlock(point, point.aim);
                     if (this.state === 'FORWARD' || this.state === 'BACKWARD') this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
                     return false;
                 }
@@ -1877,7 +1891,7 @@ class ScathaMacro extends ModuleBase {
             if (!aim) continue;
             job.target = { ...point, aim };
             this.progressAt = Date.now();
-            this.mineBlock(point, true, aim);
+            this.mineBlock(point, aim);
             return false;
         }
         if (job.candidates.length) return false;
@@ -2021,42 +2035,46 @@ class ScathaMacro extends ModuleBase {
         const current = position();
         const aligned = { x: current.x, y: current.y, z: current.z };
         aligned[other] = origin[other];
-        let target = null;
-        let boundary = false;
-        for (let step = 0; step <= 20 && !target; step++) {
+        const headFirst = this.mineTarget ? this.mineTarget.point.y === base.y + 1 : this.preferHead;
+        let obstacles = [];
+        for (let step = 0; step <= 20; step++) {
             const point = this.offset(base, direction, step);
             if (limit && (point[direction.axis] - Math.floor(limit[direction.axis])) * direction.sign > 0) break;
+            const distance = (point[direction.axis] + 0.5 - current[direction.axis]) * direction.sign - 0.5;
+            if (distance > 4.5) break;
             if (!this.loaded(point)) {
                 this.stopControls();
                 this.checkProgress(10000);
                 return;
             }
-            const pair = [point, { ...point, y: point.y + 1 }];
-            boundary = pair.some((block) => blockName(block) === 'minecraft:bedrock');
-            if (boundary) {
-                target = point;
+            const head = { ...point, y: point.y + 1 };
+            const pair = headFirst ? [head, point] : [point, head];
+            if (pair.some((block) => blockName(block) === 'minecraft:bedrock')) {
+                if (distance <= this.advanceDistance) return 'BEDROCK';
                 break;
             }
-            if (this.preferHead) pair.reverse();
-            target = pair.find((block) => !AIR.has(blockName(block)));
+            obstacles = pair.filter((block) => !AIR.has(blockName(block)) && !this.passable(block));
+            if (!obstacles.length) continue;
+            if (distance > this.advanceDistance) this.advancing = true;
+            if (distance <= this.stopDistance) this.advancing = false;
+            break;
         }
-        if (!target) {
-            this.mineTarget = null;
-            Client.setKey('leftclick', false);
-            this.walkTo(limit || this.offset(aligned, direction, 3));
-            return;
+        for (const block of obstacles) {
+            // At close range the head block can hide the center of the lower block.
+            const previousAim = this.mineTarget?.key === key(block) ? this.mineTarget.aim : null;
+            const face = previousAim || this.offset(center({ ...block, y: block.y + 0.5 }), direction, -0.4);
+            const aim = this.getMiningAim(block, face);
+            if (!aim) continue;
+            if (this.advancing) {
+                const goal = this.offset(aligned, direction, 3);
+                setKeysForStraightLineCoords(goal.x, y, goal.z, false);
+            } else Client.stopMovement();
+            this.mineBlock(block, aim);
+            return this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
         }
-        const distance = (target[direction.axis] + 0.5 - current[direction.axis]) * direction.sign - 0.5;
-        if (boundary && distance <= this.advanceDistance) return 'BEDROCK';
-        if (distance > this.advanceDistance) this.advancing = true;
-        if (distance <= this.stopDistance) this.advancing = false;
-        if (this.advancing) {
-            const goal = this.offset(aligned, direction, 3);
-            setKeysForStraightLineCoords(goal.x, y, goal.z, false);
-        } else Client.stopMovement();
-        if (!boundary) this.mineBlock(target);
-        else Client.setKey('leftclick', false);
-        this.checkProgress(this.mineTarget ? this.mineTarget.timeoutMs : 15000);
+        this.mineTarget = null;
+        Client.setKey('leftclick', false);
+        this.walkTo(limit || this.offset(aligned, direction, 3));
     }
 
     setForwardPitch(head) {
@@ -2185,7 +2203,7 @@ class ScathaMacro extends ModuleBase {
         return true;
     }
 
-    mineBlock(point, vertical = false, aimPoint = null) {
+    mineBlock(point, aimPoint = null) {
         const name = blockName(point);
         if (!name || AIR.has(name)) {
             Client.setKey('leftclick', false);
@@ -2210,14 +2228,14 @@ class ScathaMacro extends ModuleBase {
         }
         const mining = this.mineTarget;
         // Stay inside the selected face until the server changes it; a timer alone can abandon slow gemstones.
-        const wobble = vertical ? 0 : 0.12 * Math.sin(now / 300);
-        const aim = aimPoint || mining.aim || { x: point.x + 0.5, y: point.y + 0.5 + wobble, z: point.z + 0.5 };
+        if (aimPoint) mining.aim = aimPoint;
+        const aim = mining.aim || { x: point.x + 0.5, y: point.y + 0.5, z: point.z + 0.5 };
         this.aimAt(aim, `mine:${mining.key}`);
         const looking = getLookingAt(4.5);
         const onTarget = looking && looking.x === point.x && looking.y === point.y && looking.z === point.z;
         if (!onTarget) {
-            // Only ray-trace alternatives after the default aim has settled and missed.
-            if (!aimPoint && now >= mining.nextAimCheckAt) {
+            // Mouse-step rounding can miss even a visible point near a block edge.
+            if ((!aimPoint || this.state === 'TURN') && now >= mining.nextAimCheckAt) {
                 const angles = calculateAbsoluteAngles(aim);
                 if (Math.abs(wrapTo180(Player.getYaw() - angles.yaw)) < 4 && Math.abs(Player.getPitch() - angles.pitch) < 4) {
                     mining.aim = this.getMiningAim(point);
@@ -2268,7 +2286,9 @@ class ScathaMacro extends ModuleBase {
                 forward && this.initialized ? Math.max(0, this.forwardUntil - Date.now()) : forward || resumingForward ? this.forwardRemaining : null,
             recoveryElapsed: this.recovery ? Date.now() - this.recovery.startedAt : null,
             recoveryContext: this.recovery,
+            returnElapsed: this.returnJob ? Date.now() - this.returnJob.startedAt : 0,
             returnContext: this.returnJob,
+            approachElapsed: this.chest?.approachStartedAt != null ? Date.now() - this.chest.approachStartedAt : null,
             chestContext: this.chest,
             wormPause: ['WAIT_WORM', 'WORM'].includes(this.state)
                 ? {
@@ -2289,6 +2309,7 @@ class ScathaMacro extends ModuleBase {
         this.chest = snapshot.chestContext;
         if (this.chest) {
             this.chest.approach = null;
+            if (snapshot.approachElapsed != null) this.chest.approachStartedAt = Date.now() - snapshot.approachElapsed;
             this.chest.progressAt = Date.now();
         }
         if (this.recovery && snapshot.recoveryElapsed !== null) {
@@ -2296,6 +2317,7 @@ class ScathaMacro extends ModuleBase {
             this.recovery.pillar = null;
         }
         if (this.returnJob) {
+            this.returnJob.startedAt = Date.now() - snapshot.returnElapsed;
             this.returnJob.progressPoint = null;
             this.returnJob.obstacle = null;
             if (this.returnJob.alignment) {
@@ -2313,6 +2335,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (snapshot.state === 'COOLDOWN' && Date.now() >= this.cooldownUntil) return this.tickCooldown();
         if (snapshot.state === 'LOADOUT') return this.switchLoadout(snapshot.loadout.number, snapshot.loadout.nextState, transitionDelay);
+        if (['WAIT_GOBLIN', 'GOBLIN', 'WAIT_WORM', 'WORM'].includes(snapshot.state)) return this.setState(snapshot.state, transitionDelay);
         const loadout = snapshot.state === 'BACKWARD' ? this.backwardLoadout : snapshot.currentLoadout || this.forwardLoadout;
         this.switchLoadout(loadout, snapshot.state, transitionDelay);
     }
@@ -2423,7 +2446,7 @@ class ScathaMacro extends ModuleBase {
                 return this.approachChest(chest.point);
             if (distance > 4.5) return this.approachChest(obstacle);
             Client.stopMovement();
-            return this.mineBlock(obstacle, true);
+            return this.mineBlock(obstacle);
         }
         Client.setKey('leftclick', false);
         this.mineTarget = null;
@@ -2436,6 +2459,7 @@ class ScathaMacro extends ModuleBase {
         if (!chest.dueAt) chest.dueAt = now + this.delay(this.clickDelay);
         if (now < chest.dueAt) return;
         Client.rightClick();
+        chest.approachStartedAt = null;
         chest.clickedAt = now;
         chest.dueAt = now + Math.max(1000, this.delay(this.clickDelay));
     }
@@ -2444,6 +2468,7 @@ class ScathaMacro extends ModuleBase {
         this.stopControls();
         this.mineTarget = null;
         const origin = { x: Math.floor(Player.getX()), y: Math.floor(Player.getY()), z: Math.floor(Player.getZ()) };
+        this.chest.approachStartedAt ??= Date.now();
         this.chest.approach = {
             target: point,
             origin,
@@ -2463,6 +2488,7 @@ class ScathaMacro extends ModuleBase {
         Client.stopMovement();
         Client.setKey('leftclick', false);
         Client.setKey('shift', false);
+        if (now - chest.approachStartedAt >= MINING_PATH_TIMEOUT_MS) return this.switchLobby('Treasure chest path timed out after 60 seconds');
         if (now - job.startedAt > 30000) return this.switchLobby('Could not reach the treasure chest');
         const eyeHeight = Player.getPlayer().getEyePosition().y() - Player.getY();
         const overlapping = this.overlappingChest();
@@ -2598,11 +2624,9 @@ class ScathaMacro extends ModuleBase {
         this.wormDebugLastAt = 0;
         this.wormDebugLastEvent = null;
         this.wormDebugNearbyAt = 0;
-        if (this.state === 'LOADOUT') {
-            this.currentLoadout = null;
-            closeInventory();
-        }
-        this.switchLoadout(this.combatLoadout, 'WAIT_WORM', 0);
+        this.interruptLoadout();
+        if (this.combatLoadout > 0) this.switchLoadout(this.combatLoadout, 'WAIT_WORM', 0);
+        else this.setState('WAIT_WORM', 0);
         this.message('&eWorm warning received. Mining paused; preparing combat and waiting for the spawn.');
     }
 
@@ -3278,7 +3302,7 @@ class ScathaMacro extends ModuleBase {
         this.restore(snapshot);
     }
 
-    returnToSnapshot(snapshot, after) {
+    returnToSnapshot(snapshot, after, returnElapsed = 0) {
         const resume = this.resolveBackwardResume(snapshot);
         if (this.combatResume === snapshot) this.combatResume = resume;
         snapshot = resume;
@@ -3299,6 +3323,7 @@ class ScathaMacro extends ModuleBase {
             snapshot,
             after,
             tunnel,
+            startedAt: Date.now() - returnElapsed,
             yawOffset: random(-3, 3),
             result: null,
             alignmentAttempted: false,
@@ -3481,7 +3506,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (job.directReturn) job.directReturn.progressPoint = null;
         job.progressPoint = null;
-        this.mineBlock(obstacle, true);
+        this.mineBlock(obstacle);
     }
 
     finishTunnelReturnObstacle(job) {
@@ -3590,7 +3615,14 @@ class ScathaMacro extends ModuleBase {
         const snapshot = returning ? returning.snapshot : this.snapshot();
         const goalY = returning ? expectedY : Math.floor(expectedY);
         if (!returning) snapshot.point = this.safePoint ? { ...this.safePoint, y: goalY } : { ...position(), y: goalY };
-        this.recovery = { snapshot, after: returning?.after, goalY, startedAt: Date.now(), pillar: null };
+        this.recovery = {
+            snapshot,
+            after: returning?.after,
+            returnElapsed: returning ? Date.now() - returning.startedAt : 0,
+            goalY,
+            startedAt: Date.now(),
+            pillar: null,
+        };
         if (returning) this.returnJob = null;
         if (this.state === 'LOADOUT') closeInventory();
         this.switchLoadout(this.forwardLoadout, 'RECOVERY_HEIGHT');
@@ -3652,7 +3684,7 @@ class ScathaMacro extends ModuleBase {
             const snapshot = recovery.snapshot;
             const after = recovery.after || 'RESTORE';
             this.recovery = null;
-            return this.returnToSnapshot(snapshot, after);
+            return this.returnToSnapshot(snapshot, after, recovery.returnElapsed);
         }
         if (!player.onGround()) {
             this.stopControls();
@@ -3662,19 +3694,19 @@ class ScathaMacro extends ModuleBase {
         if (!this.alignColumn(center({ ...support, y }))) return;
         const supportName = blockName(support);
         if (supportName?.endsWith('_slab')) {
-            this.mineBlock(support, true);
+            this.mineBlock(support);
             return;
         }
         if (y > recovery.goalY + 0.12) {
             if (foot.y < recovery.goalY) return;
             if (supportName === 'minecraft:bedrock') return this.switchLobby('Bedrock prevents downward recovery');
-            this.mineBlock(support, true);
+            this.mineBlock(support);
             return;
         }
         const head = { ...foot, y: Math.floor(y) + 2 };
         if (!this.passable(head)) {
             if (blockName(head) === 'minecraft:bedrock') return this.switchLobby('Bedrock prevents upward recovery');
-            this.mineBlock(head, true);
+            this.mineBlock(head);
             return;
         }
         if (!this.selectSlot(this.blockSlot)) return;

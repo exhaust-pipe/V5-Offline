@@ -15,7 +15,8 @@ export const number = (value) => (value == null ? NaN : Number(String(value).rep
 export const sacksFull = (message) =>
     /\[Bazaar\] You don't have the space required to claim that!/i.test(message) ||
     /\bsacks?\b.*\b(?:is|are) full\b/i.test(message) ||
-    /\bsacks?\b.*(?:not enough|don't have.*) space/i.test(message);
+    /\bsacks?\b.*(?:not enough|don't have.*) (?:space|room)\b/i.test(message) ||
+    /\b(?:not enough|don't have enough) (?:space|room) in (?:your )?sacks?\b/i.test(message);
 export const formatCoins = (value) => {
     const unit = [
         { minimum: 1e6, suffix: 'M' },
@@ -70,6 +71,7 @@ function readBazaarOrder(item, slot) {
         .replace(/^[^a-z0-9]+/i, '');
     const match = name.match(/^(buy|sell)\s+(.+)$/i);
     if (!match) return null;
+    const side = match[1].toLowerCase();
     const lines = lore(item).map((line) => line.replace(/\s+/g, ' ').trim());
     const filledLine = lines.find((line) => /^filled\s*:/i.test(line)) || '';
     const filled = filledLine.match(/([\d,]+)x?\s*\/\s*([\d,]+)x?/i);
@@ -103,6 +105,7 @@ function readBazaarOrder(item, slot) {
                 ? NaN
                 : 0;
     const canClaim = Number.isFinite(claimable) ? claimable > 0 : claimPrompt || !!claimLine;
+    const canClaimIntoSacks = side === 'buy' && canClaim && lines.some((line) => /^shift[- ]left[- ]click to claim into sacks!?$/i.test(line));
     const price = unitPrice(item);
     const idleOrder =
         Number.isSafeInteger(amount) && amount > 0 && Number.isFinite(price) && price > 0 && !lines.some((line) => /\bclaim(?:able)?\b/i.test(line));
@@ -110,14 +113,16 @@ function readBazaarOrder(item, slot) {
         !!claim || nothingToClaim || knownRemaining || completed || claimPrompt || !!claimLine || (Number.isFinite(filledAmount) && amount > 0) || idleOrder;
     return {
         slot,
-        side: match[1].toLowerCase(),
+        side,
         id: skyblockItemId(item),
         name: match[2],
         amount,
         price,
         completed,
+        claimed: Number.isFinite(claimed) ? claimed : filledAmount - claimable,
         claimable,
         canClaim,
+        canClaimIntoSacks,
         claimStateKnown,
     };
 }
