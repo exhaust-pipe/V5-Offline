@@ -1,4 +1,4 @@
-import { Direction, VoxelShapes } from '../Constants';
+import { Direction, Vec3d, VoxelShapes } from '../Constants';
 import { Movement } from '../player/Movement';
 
 export const BLOCKED = -1;
@@ -133,20 +133,39 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
 export const MAX_DROP = 5;
 const VERTICAL = Direction.UP.getAxis();
 const STEP = 0.4;
+const NO_ENTITY_COLLISIONS = java.util.Collections.emptyList();
 
-export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null) {
+export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null, slide = false) {
     const player = Player.getPlayer();
     const world = World.getWorld();
     const origin = player.getBoundingBox().setMaxY(player.getY() + 1.8);
+    const dx = option.x * STEP;
+    const dz = option.z * STEP;
+    const motion = slide && new Vec3d(dx, 0, dz);
+    let x = 0;
+    let z = 0;
     let dy = 0;
-    let stop = Math.ceil(minDistance / STEP);
+    let distance = 0;
+    let stop = minDistance;
     // Look farther only to finish checking the braking distance after a drop.
-    for (let step = 1; step <= Math.max(12, stop) && step <= 24; step++) {
-        const distance = step * STEP;
-        const x = option.x * distance;
-        const z = option.z * distance;
-        const body = origin.move(x, dy, z);
-        if (!world.noBlockCollision(player, body)) break;
+    for (let step = 1; step <= 24 && (step <= 12 || distance < stop); step++) {
+        let body = origin.move(x + dx, dy, z + dz);
+        if (world.noBlockCollision(player, body)) {
+            x += dx;
+            z += dz;
+            distance += STEP;
+        } else {
+            if (!motion) break;
+            // Facing the boss can angle every available key combination into a corridor wall.
+            const delta = net.minecraft.world.entity.Entity.collideBoundingBox(player, motion, origin.move(x, dy, z), world, NO_ENTITY_COLLISIONS);
+            const advance = delta.horizontalDistance();
+            if (advance < STEP / 2) break;
+            x += delta.x();
+            z += delta.z();
+            distance += advance;
+            body = origin.move(x, dy, z);
+            if (!world.noBlockCollision(player, body)) break;
+        }
         const probe = -maxDrop - 0.1 - dy;
         const blocks = world.getBlockCollisions(player, body.expandTowards(0, probe, 0));
         const descent = VoxelShapes.collide(VERTICAL, body, blocks, probe);
@@ -160,9 +179,9 @@ export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, vi
             const ticks = Math.ceil(Math.sqrt((-2 * dy) / player.getGravity())) + 1;
             const speed = Math.max(player.getSpeed() * 1.2, Math.hypot(Player.getMotionX(), Player.getMotionZ()));
             const drift = (speed * (1 - 0.91 ** ticks)) / 0.09;
-            stop = Math.max(stop, step + Math.ceil(drift / STEP));
+            stop = Math.max(stop, distance + drift);
         }
-        if (step < stop || descent !== support) continue;
+        if (distance + 1e-6 < stop || descent !== support) continue;
         if (!visit || visit({ dy, body: body.move(0, descent, 0) }, x, z, distance)) return true;
     }
     return false;

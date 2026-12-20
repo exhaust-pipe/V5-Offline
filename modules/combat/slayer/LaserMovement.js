@@ -9,6 +9,7 @@ const STRAFE_HEIGHT = 4;
 const STEP = 0.4;
 const STILL = { x: 0, z: 0 };
 const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
+const scanOpening = (option, visit) => scanGround(option, 0.8, safeStep, MAX_DROP, visit, true);
 
 function directions(center, rotation, previous) {
     const dx = Player.getX() - center.x;
@@ -163,13 +164,15 @@ export class LaserMovement {
             let escape = null;
             let bestEscape = -Infinity;
             for (const option of options) {
-                scanGround(option, 0.8, safeStep, MAX_DROP, (point, x, z, distance) => {
-                    // Avoid circling under a roof, but always reconsider a real opening or a way down.
-                    const lower = point.dy < -0.65;
-                    const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score + (lower ? 3 : 0);
-                    if (minimum && score > bestEscape && (lower || !visited(x, z, 1.1))) {
-                        escape = option;
-                        bestEscape = score;
+                scanOpening(option, (point, x, z, distance) => {
+                    // A short retreat through an already visited spot may be the only way out of a corner.
+                    if (minimum) {
+                        const preference = point.dy < -0.65 ? 3 : visited(x, z, 1.1) ? -4 : 0;
+                        const score = Math.min(distance, 1.6) + option.alignment + 0.3 * option.score + preference;
+                        if (score > bestEscape) {
+                            escape = option;
+                            bestEscape = score;
+                        }
                     }
                     if (this.nearBlocked(x, z)) return false;
                     const open = this.headroom(point.body, height);
@@ -187,7 +190,7 @@ export class LaserMovement {
         if (!this.opening) return;
         const { x, z } = this.opening;
         const next = options.sort((a, b) => (b.x - a.x) * x + (b.z - a.z) * z)[0];
-        if (scanGround(next, 0.8, safeStep)) this.press(next);
+        if (scanOpening(next)) this.press(next);
         else this.nextSearchAt = 0;
     }
 
