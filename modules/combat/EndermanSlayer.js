@@ -1,12 +1,13 @@
 import { EndermanEntity } from '../../utils/Constants';
-import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket } from '../../utils/Packets';
+import { ClientboundBlockUpdatePacket, ClientboundPlayerPositionPacket, ClientboundSectionBlocksUpdatePacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { getLobbyId } from '../../utils/player/ServerInfo';
 import { MAX_ATTEMPTS, SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
-import { EndermanRoute, inEndFarm, isPortalTeleport } from './slayer/EndermanRoute';
+import { atVoidEntrance, EndermanRoute, inEndFarm, isPortalTeleport, isVoidReturn, VOID_RETURN_PORTAL } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
 
+const PositionMoveRotation = net.minecraft.world.entity.PositionMoveRotation;
 const MINIBOSSES = ['Voidling Devotee', 'Voidling Radical', 'Voidcrazed Maniac'];
 const AREAS = {
     'Void Sepulture': {
@@ -74,6 +75,15 @@ class EndermanSlayer extends SlayerMacro {
         this.option('retreat', 'Etherwarp on Hitshield', `Reposition if the boss is too close to shoot. ${warpTiming}`, false);
         this.option('etherwarp', 'Etherwarp to Glyph', `Warp to distant beacons or walk if the warp is unavailable or fails. ${warpTiming}`);
         this.on('actionBar', (text) => this.bossModule.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
+        this.on('packetReceived', (packet, event) => {
+            if (this.config.area !== 'Void Sepulture' || !this.questVerified || event.isCancelled()) return;
+            const player = Player.getPlayer();
+            if (!player) return;
+            const pose = PositionMoveRotation.of(player);
+            const from = pose.position();
+            const to = PositionMoveRotation.calculateAbsolute(pose, packet.change(), packet.relatives()).position();
+            if (isVoidReturn(from.x(), from.y(), from.z(), to.x(), to.y(), to.z())) this.voidReturnUntil = Math.max(Date.now(), this.readyAt) + 1500;
+        }).setFilteredClass(ClientboundPlayerPositionPacket);
         this.on('packetReceived', (packet) => {
             const tracker = this.bossModule.tracker;
             if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
@@ -93,6 +103,7 @@ class EndermanSlayer extends SlayerMacro {
         this.lobbyHop = null;
         this.gateHops = 0;
         Object.assign(this.config, AREAS[this.farmArea], { area: this.farmArea });
+        this.config.avoidPoints = this.farmArea === 'Void Sepulture' ? [VOID_RETURN_PORTAL] : null;
         super.onEnable();
     }
 
@@ -109,7 +120,7 @@ class EndermanSlayer extends SlayerMacro {
     }
 
     onFailsafeTrigger(event) {
-        if (event.type === 'TP' && (this.route || Date.now() < this.portalArrivalUntil) && isPortalTeleport(this.config, event.details)) return;
+        if (event.type === 'TP' && isPortalTeleport(this.config, event.details, this.route || Date.now() < this.portalArrivalUntil)) return;
         super.onFailsafeTrigger(event);
     }
 
@@ -166,6 +177,10 @@ class EndermanSlayer extends SlayerMacro {
             }
             this.route = new EndermanRoute(this.config, this.combatSlot);
         }
+        if (this.tickRoute()) this.transition(this.afterTravel);
+    }
+
+    tickRoute() {
         this.route.tick();
         if (this.route.switchLobby) return this.switchEndLobby('Dragon gate is still blocked.');
         if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());
@@ -174,11 +189,27 @@ class EndermanSlayer extends SlayerMacro {
             this.portalArrivalUntil = Date.now() + 5000;
             this.gateHops = 0;
             this.route = null;
-            this.transition(this.afterTravel);
+            return true;
         }
     }
 
+    tickCombat(guiReady) {
+        // Consecutive position packets can hide the intermediate pose. The entrance itself is outside the farm.
+        if (!this.route && this.config.area === 'Void Sepulture' && atVoidEntrance(Date.now() < this.voidReturnUntil ? 4 : 1)) {
+            this.voidReturnUntil = 0;
+            // Pause without destroying the active quest, boss tracker or beacon deadline.
+            this.bossModule.pause();
+            this.mobProgress = null;
+            this.lastMobTarget = null;
+            this.noTargetSince = null;
+            this.route = new EndermanRoute(this.config, this.combatSlot);
+        }
+        if (this.route && !this.tickRoute()) return;
+        super.tickCombat(guiReady);
+    }
+
     stopCombat() {
+        this.voidReturnUntil = 0;
         this.failsafeHopAt = null;
         this.route = null;
         super.stopCombat();

@@ -2,6 +2,7 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
+import { BLOCKED, JUMP, stride } from '../../../utils/slayer/SlayerMovement';
 import { subArea } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
 import { stopMovement, walkToCenter } from './EndMovement';
@@ -23,8 +24,15 @@ const DRAGON_GATE = [
 const GATE_TIMEOUT_MS = 20000;
 const GATE_COLUMNS = [-276, -275, -277];
 const PORTAL_CENTER = [-562.5, 6, -314.5];
+export const VOID_RETURN_PORTAL = [-567, 6, -319];
 const END_PORTAL = PORTAL_CENTER.map(Math.floor);
 const PORTAL_APPROACH = [END_PORTAL, [-562, 7, -315], [-563, 7, -314], [-562, 7, -314]];
+const PORTAL_SIDES = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+];
 const GATE_X = -616;
 const GATES = [
     { minZ: -272, maxZ: -267, entrance: [-613, 5, -270] },
@@ -33,10 +41,23 @@ const GATES = [
 const insideGate = (gate, y, z) => y >= 5 && y <= 11 && z >= gate.minZ && z <= gate.maxZ;
 const distance = (x, z) => Math.hypot(Player.getX() - x, Player.getZ() - z);
 const near = (point, radius) => distance(point[0] + 0.5, point[2] + 0.5) <= radius && Math.abs(Player.getY() - point[1] - 1) <= 2;
+export const atVoidEntrance = (radius = 4) => near(END_PORTAL, radius);
 
-export function isPortalTeleport(config, details) {
+export function isVoidReturn(x, y, z, toX, toY, toZ) {
+    const [px, py, pz] = VOID_RETURN_PORTAL;
+    return (
+        Math.abs(y - py) <= 2 &&
+        Math.hypot(x - px - 0.5, z - pz - 0.5) <= 2 &&
+        Math.abs(toY - PORTAL_CENTER[1] - 1) <= 2 &&
+        Math.hypot(toX - PORTAL_CENTER[0], toZ - PORTAL_CENTER[2]) <= 4 &&
+        Math.hypot(toX - x, toZ - z) > 3
+    );
+}
+
+export function isPortalTeleport(config, details, entering) {
     const { fromX: x, fromY: y, fromZ: z, toX, toY, toZ } = details;
-    if (!config.boundaryCheck(toX, toY, toZ)) return false;
+    if (config.area === 'Void Sepulture' && isVoidReturn(x, y, z, toX, toY, toZ)) return true;
+    if (!entering || !config.boundaryCheck(toX, toY, toZ)) return false;
     if (config.area === 'Void Sepulture') {
         return (
             Math.hypot(x - PORTAL_CENTER[0], z - PORTAL_CENTER[2]) <= 1.5 &&
@@ -54,7 +75,7 @@ export function inEndFarm(config) {
     if (!config.boundaryCheck(x, y, z)) return false;
     const named = subArea() === config.area;
     // The entrance and the landing are both inside the mob search bounds.
-    if (config.area === 'Void Sepulture') return !near(END_PORTAL, 4) && (named || near(config.destination, 4.5));
+    if (config.area === 'Void Sepulture') return !atVoidEntrance() && (named || near(config.destination, 4.5));
     if (config.area === "Dragon's Nest") return y < 13 && (x < -630 || near(config.destination, 5) || (named && (z < -285 || z > -265)));
     return named || near(config.destination, 8);
 }
@@ -70,6 +91,25 @@ function walkGoals(points) {
         }
     }
     return goals.length ? goals : points;
+}
+
+function portalExit(now) {
+    const player = Player.getPlayer();
+    const ground = Math.floor(player.getY()) - 1;
+    const exit = (dx, dz) => {
+        const x = PORTAL_CENTER[0] + dx * 2;
+        const z = PORTAL_CENTER[2] + dz * 2;
+        if (![ground, ground + 1, ground - 1].some((y) => Pathfinder.isWalkColumnValid(Math.floor(x), y, Math.floor(z)))) return null;
+        const length = distance(x, z);
+        const step = stride(player, (x - player.getX()) / length, (z - player.getZ()) / length, length, 1.1, true);
+        if (step === BLOCKED) return null;
+        return { x, z, jump: step === JUMP ? true : undefined, until: now + 1000 };
+    };
+    for (const side of PORTAL_SIDES) {
+        const target = exit(side[0], side[1]);
+        if (target) return target;
+    }
+    return null;
 }
 
 function steer(x, z, jump) {
@@ -268,7 +308,18 @@ export class EndermanRoute {
 
     sepulture(now) {
         if (!this.approach(PORTAL_APPROACH, near(END_PORTAL, 3.75), 'Void portal', now)) return;
-        walkToCenter(PORTAL_CENTER[0], PORTAL_CENTER[2]);
+        const [x, , z] = PORTAL_CENTER;
+        const gap = distance(x, z);
+        // A return can land on the trigger itself. Leave it before trying to enter again.
+        if (gap >= 0.45 || !Player.getPlayer().onGround()) this.centerSince = null;
+        else if (!this.centerSince) this.centerSince = now;
+        else if (now - this.centerSince >= 800 && !this.stepOut) {
+            this.stepOut = portalExit(now);
+            this.centerSince = null;
+        }
+        if (this.stepOut && now < this.stepOut.until && gap < 1.65) return walkToCenter(this.stepOut.x, this.stepOut.z, this.stepOut.jump);
+        this.stepOut = null;
+        walkToCenter(x, z);
     }
 
     hideout(now) {

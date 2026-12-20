@@ -321,8 +321,9 @@ class Combat extends ModuleBase {
         }
 
         const distance = this.getDistanceToPlayer(position);
+        const detour = distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
         if (acquiring) {
-            if (!preferMelee && distance.distance <= this.attackRange && this.canSeeTarget(this.target)) this.engage(position, distance);
+            if (!preferMelee && !detour && distance.distance <= this.attackRange && this.canSeeTarget(this.target)) this.engage(position, distance);
             else this.startPath(position);
             return;
         }
@@ -333,7 +334,13 @@ class Combat extends ModuleBase {
         }
 
         if (this.state === STATES.PATHING) {
-            if (!preferMelee && distance.distanceFlat <= PATH_HANDOFF_DISTANCE && Math.abs(distance.distanceY) <= 2.5 && this.canSeeTarget(this.target)) {
+            if (
+                !preferMelee &&
+                !detour &&
+                distance.distanceFlat <= PATH_HANDOFF_DISTANCE &&
+                Math.abs(distance.distanceY) <= 2.5 &&
+                this.canSeeTarget(this.target)
+            ) {
                 this.cancelPath();
                 this.setState(STATES.FIGHTING);
                 this.trackTarget();
@@ -357,6 +364,7 @@ class Combat extends ModuleBase {
         const pathThreshold = this.state === STATES.FIGHTING ? this.pathfindingThreshold + 2 : this.pathfindingThreshold;
         if (
             recover ||
+            detour ||
             distance.distanceFlat > pathThreshold ||
             !this.canSeeTarget(this.target) ||
             (distance.distance > this.attackRange && Math.abs(distance.distanceY) > 2.5)
@@ -458,13 +466,32 @@ class Combat extends ModuleBase {
         this.trackTarget();
     }
 
+    crossesAvoidPoint(position) {
+        const points = this.externalTargetOptions.avoidPoints;
+        if (!points) return false;
+        const x = Player.getX();
+        const y = Player.getY();
+        const z = Player.getZ();
+        const dx = position.x - x;
+        const dz = position.z - z;
+        const lengthSq = dx * dx + dz * dz;
+        if (!lengthSq) return false;
+        // A visible target can be across a portal. Keep following the detour until the direct approach clears it.
+        return points.some(([px, py, pz]) => {
+            const ax = px + 0.5 - x;
+            const az = pz + 0.5 - z;
+            const t = (ax * dx + az * dz) / lengthSq;
+            return t > 0 && t <= 1 && Math.abs(y + t * (position.y - y) - py) <= 2 && Math.hypot(ax - t * dx, az - t * dz) <= 2;
+        });
+    }
+
     engage(position, distance) {
         this.setState(STATES.FIGHTING);
         this.trackTarget();
 
         const move = this.externalTargetOptions.moveInMelee;
         if (typeof move !== 'function' || !move(this.target, position, distance)) {
-            if (distance.distanceFlat > 2.8) {
+            if (distance.distanceFlat > 2.8 && !this.crossesAvoidPoint(position)) {
                 Movement.setKeysForStraightLineCoords(position.x, position.y, position.z, true, true);
                 Client.setKey('sprint', true);
             } else Client.stopMovement();
@@ -555,6 +582,8 @@ class Combat extends ModuleBase {
         });
         let target = this.target;
         const token = ++this.pathToken;
+        const followPath = this.externalTargetOptions.preferMelee || this.crossesAvoidPoint(position);
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, target, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             resolveEntityTarget: (result) => {
@@ -577,9 +606,9 @@ class Combat extends ModuleBase {
                 return { target: selected, goals: this.buildPathGoals(selectedPosition) };
             },
             // Turning to a visible mob too early cuts across the turn around a fence.
-            entityTrackDistance: this.externalTargetOptions.preferMelee ? 3 : 8,
+            entityTrackDistance: followPath ? 3 : 8,
             pitchJitter: () => this.pathPitchJitter,
-            walkArrivalRadius: this.externalTargetOptions.preferMelee ? 2.5 : PATH_HANDOFF_DISTANCE,
+            walkArrivalRadius: followPath ? 2.5 : PATH_HANDOFF_DISTANCE,
             avoidPoints: this.activeBlackholes,
             avoidRadius: Math.ceil(BLACKHOLE_AVOID_RADIUS),
             silent: true,
@@ -706,6 +735,7 @@ class Combat extends ModuleBase {
         this.setState(STATES.ROAMING);
         this.pathStartedAt = now;
         const token = ++this.pathToken;
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
         Pathfinder.findPath(
             goals,
             (success) => {

@@ -16,6 +16,7 @@ export class GenericSlayerBoss {
             roam: false,
             allowWarpStarts: false,
             boundaryCheck: config.boundaryCheck,
+            avoidPoints: config.avoidPoints,
             travelClicks: false,
             rightClickChance: 0,
             blacklistOnPathFailure: false,

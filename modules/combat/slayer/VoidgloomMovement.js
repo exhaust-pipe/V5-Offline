@@ -23,11 +23,18 @@ function visibleBlock(x, y, z) {
     return Raytrace.isLineClear(eye.x(), eye.y(), eye.z(), x + 0.5, y + 0.95, z + 0.5, x, y, z);
 }
 
-function visibleGlyph(x, y, z) {
-    const eye = { x: Player.getX(), y: Player.getY() + PathManager.getCurrentEtherwarpEyeHeight(), z: Player.getZ() };
-    // At the foot of a pillar the near face can be visible even when the centre ray hits the pillar.
-    const near = [clamp(eye.x, x + 0.05, x + 0.95), y + 0.95, clamp(eye.z, z + 0.05, z + 0.95)];
-    return testPointNative(x, y, z, [x + 0.5, y + 0.95, z + 0.5], eye) || testPointNative(x, y, z, near, eye);
+function glyphAim(glyph, eye = { x: Player.getX(), y: Player.getY() + PathManager.getCurrentEtherwarpEyeHeight(), z: Player.getZ() }) {
+    const { x, y, z } = glyph;
+    // The centre ray can hit the pedestal. Use the same visible face for both validation and clicking.
+    const near = [clamp(eye.x, x + 0.06, x + 0.94), y + 0.65, clamp(eye.z, z + 0.06, z + 0.94)];
+    const center = [x + 0.5, y + 0.95, z + 0.5];
+    const point = [center, near].find((p) => testPointNative(x, y, z, p, eye));
+    if (!point) return null;
+    const dx = point[0] - eye.x;
+    const dy = point[1] - eye.y;
+    const dz = point[2] - eye.z;
+    if (Math.hypot(dx, dy, dz) > 61) return null;
+    return { yaw: Math.atan2(-dx, dz) * (180 / Math.PI), pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * (180 / Math.PI) };
 }
 
 export class VoidgloomMovement {
@@ -37,6 +44,8 @@ export class VoidgloomMovement {
         this.warping = false;
         this.nextRetreatAt = 0;
         this.warpAttempt = null;
+        this.retryNear = false;
+        this.sightStep = null;
         this.paneExit = null;
     }
 
@@ -140,7 +149,7 @@ export class VoidgloomMovement {
         return (item.getLore() || []).some((line) => /ether transmission|etherwarp/i.test(ChatLib.removeFormatting(String(line))));
     }
 
-    warp(point, now, timeout, keepSneak = false) {
+    warp(point, now, timeout, keepSneak = false, directAim = null) {
         const rotationSpeed =
             this.config.bossRotation.rotationSpeed ?? (CombatBot.overrideRotationSpeed ? CombatBot.combatRotationSpeed : RotationModule.ROTATION_SPEED);
         const turnMs = (angleToPlayer([point.x + 0.5, point.y + 0.95, point.z + 0.5]).distance * 1000) / rotationSpeed;
@@ -152,6 +161,10 @@ export class VoidgloomMovement {
         pauseMelee();
         this.warpDeadline = now + timeout;
         this.warping = FastEtherwarp.findPath(point, {
+            directAim,
+            onClick: () => {
+                this.retryNear = false;
+            },
             silent: true,
             restoreSlot: false,
             maxRetries: 1,
@@ -201,23 +214,44 @@ export class VoidgloomMovement {
         if (step) Movement.setKeysForStraightLine(step.turn, false, false);
     }
 
+    stepForGlyphSight(glyph, now) {
+        if (this.sightStep?.glyph === glyph && now >= this.sightStep.until) return false;
+        const x = Player.getX();
+        const z = Player.getZ();
+        const eyeY = Player.getY() + PathManager.getCurrentEtherwarpEyeHeight();
+        const away = (dir) => dir.x * (x - glyph.x - 0.5) + dir.z * (z - glyph.z - 0.5);
+        const visible = (point, dx, dz, distance) => distance < 3 && glyphAim(glyph, { x: x + dx, y: eyeY + point.dy, z: z + dz });
+        const step = movementDirections()
+            .sort((a, b) => away(b) - away(a))
+            .find((dir) => scanGround(dir, 0.8, safeStep, 0.6, visible));
+        if (!step) return false;
+        if (this.sightStep?.glyph !== glyph) this.sightStep = { glyph, until: now + 800 };
+        stopMovement();
+        Movement.setKeysForStraightLine(step.turn, false, false);
+        return true;
+    }
+
     touchGlyph(glyph, now, radiation) {
         if (this.warping && (radiation || this.warpAttempt !== glyph)) this.stop();
         if (this.waitingForWarp(now)) return;
         const { x, y, z } = glyph;
         const remaining = glyph.deadline - now;
         const player = Player.getPlayer();
-        if (this.config.etherwarp && !radiation && this.warpAttempt !== glyph && remaining > WARP_TIMEOUT_MS && player.onGround()) {
+        if (this.config.etherwarp && !radiation && remaining > WARP_TIMEOUT_MS && player.onGround()) {
             const gap = Math.hypot(x + 0.5 - Player.getX(), z + 0.5 - Player.getZ());
             const rise = y + 1 - player.getY();
-            const blocked = this.approach && this.approach.glyph === glyph && this.approach.blocked;
+            const blocked = this.approach && this.approach.glyph === glyph && this.approach.isBlocked(now);
             const tooHigh = rise > player.maxUpStep() && (blocked || rise > jumpArc(player, player.getY()).peak);
-            if ((gap > 4 || tooHigh) && this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z) && visibleGlyph(x, y, z)) {
-                const timeout = Math.min(WARP_TIMEOUT_MS, remaining - GLYPH_WALK_RESERVE_MS);
-                if (this.warp(glyph, now, timeout)) {
-                    this.warpAttempt = glyph;
-                    return;
-                }
+            const canAttempt = this.warpAttempt !== glyph || (this.retryNear && gap <= 4);
+            if (canAttempt && (gap > 4 || tooHigh) && this.canWarp(now) && PathManager.isValidEtherwarpLanding(x, y, z)) {
+                if (glyphAim(glyph)) {
+                    const timeout = Math.min(WARP_TIMEOUT_MS, remaining - GLYPH_WALK_RESERVE_MS);
+                    if (this.warp(glyph, now, timeout, false, glyphAim)) {
+                        this.warpAttempt = glyph;
+                        this.retryNear = gap > 4;
+                        return;
+                    }
+                } else if (gap <= 4 && tooHigh && this.stepForGlyphSight(glyph, now)) return;
             }
         }
         if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);

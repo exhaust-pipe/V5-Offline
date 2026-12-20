@@ -988,6 +988,7 @@ export class SlayerMacro extends ModuleBase {
             keepTargetAirborne: true,
             allowWarpStarts: false,
             boundaryCheck: this.config.boundaryCheck,
+            avoidPoints: this.config.avoidPoints,
             travelClicks: true,
             blacklistOnPathFailure: true,
         };

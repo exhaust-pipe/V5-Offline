@@ -161,12 +161,16 @@ class EtherwarpPathHandler {
             return false;
         }
 
+        const directAim = options.directAim;
+        const aim = directAim && directAim(goal);
+        if (directAim && !aim) return false;
         this.cancel(false);
 
         this.setPath([]);
         this.angles = [];
         this.currentGoal = goal;
         this.currentRun = {
+            directAim,
             silent: options.silent === true,
             autoExecute: options.autoExecute !== false,
             restoreSlot: options.restoreSlot !== false,
@@ -175,6 +179,7 @@ class EtherwarpPathHandler {
             clickDelay: Math.max(0, finiteNumber(options.clickDelay, 0)),
             deadline: options.deadline ?? Infinity,
             onReady: typeof options.onReady === 'function' ? options.onReady : null,
+            onClick: typeof options.onClick === 'function' ? options.onClick : null,
             onSuccess: typeof options.onSuccess === 'function' ? options.onSuccess : null,
             onFail: typeof options.onFail === 'function' ? options.onFail : null,
             retryCount: 0,
@@ -183,6 +188,11 @@ class EtherwarpPathHandler {
         this.originalSlot = Player.getHeldItemIndex();
         this.resetExecutionRuntime();
 
+        if (aim) {
+            this.setPath([goal]);
+            this.angles = [aim];
+            return this.beginExecution();
+        }
         if (this.startSearch(this.currentGoal, false)) {
             return true;
         }
@@ -466,7 +476,8 @@ class EtherwarpPathHandler {
         }
 
         run.clickAt = null;
-        const aim = (this.hopAim ??= { angles, lastAt: now });
+        const aim = (this.hopAim ??= { lastAt: now });
+        aim.angles = angles;
         const elapsed = Math.min(50, now - aim.lastAt) / 1000;
         const step = run.rotationSpeed * Math.min(1, Math.sqrt(distance / 30)) * elapsed;
         // Accumulate time until at least one mouse step is possible, even at high frame rates.
@@ -494,7 +505,8 @@ class EtherwarpPathHandler {
             return;
         }
 
-        const angles = this.angles[index];
+        // A short hop can change angle substantially while the player slows down.
+        const angles = run.directAim ? run.directAim(this.path[index]) : this.angles[index];
         if (!angles || !Number.isFinite(angles.yaw) || !Number.isFinite(angles.pitch)) {
             this.finishFailure('Etherpath execution encountered invalid hop angles.', run.restoreSlot);
             return;
@@ -509,6 +521,7 @@ class EtherwarpPathHandler {
         if (!run.rotationSpeed) applyToPlayer(angles.yaw, angles.pitch);
         this.resetHopClick();
         this.sendEtherwarpClick();
+        run.onClick?.();
         if (index >= this.path.length - 1) {
             this.startAwaitingHop(token, index);
             return;
@@ -546,6 +559,7 @@ class EtherwarpPathHandler {
         }
 
         if (Date.now() >= this.hopHardDeadlineAt) {
+            if (this.currentRun.directAim) return this.finishFailure('Direct etherwarp timed out.', this.currentRun.restoreSlot);
             this.retryPath(`Etherpath hop ${this.hopIndex + 1} arrival timeout.`);
         }
     }
