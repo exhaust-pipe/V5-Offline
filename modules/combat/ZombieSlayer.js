@@ -23,7 +23,7 @@ class ZombieSlayer extends HubSlayerMacro {
             return toggle;
         };
         this.survival = option('T5 Survival', 'Dodge TNT and evacuate Thermonuclear. Turn off to use the previous T5 strategy.', true);
-        this.healing = option('T5 Auto Healing', 'Use a healing wand and Zombie Sword from the hotbar.', true, true);
+        this.healing = option('T5 Auto Healing', 'Use a healing wand or Zombie Sword from the hotbar when enough Vitality is visible.', true, true);
         this.diagnostics = option('T5 Diagnostics', 'Save local fight summaries and recent movement to V5Config/ZombieT5.jsonl.', false);
 
         this.t5Events = [

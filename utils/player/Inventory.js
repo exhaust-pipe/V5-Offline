@@ -5,6 +5,21 @@ import { Rotations } from './Rotations';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
 
+export function getAbilityCosts(item) {
+    const lore = (item?.getLore() || [])
+        .map((line) => stripItemFormatting(String(line)))
+        .join('\n')
+        .replace(/,/g, '');
+    const mana = lore.match(/^\s*Mana\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
+    const vitality = lore.match(/^\s*Vitality\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
+    return {
+        mana: mana ? Number(mana[1]) : null,
+        manaPercent: mana?.[2] === '%',
+        vitality: vitality ? Number(vitality[1]) : null,
+        vitalityPercent: vitality?.[2] === '%',
+    };
+}
+
 const itemNameMatches = (item, target, exact = false) => {
     const name = stripItemFormatting(item?.getName?.());
     if (!name) return false;

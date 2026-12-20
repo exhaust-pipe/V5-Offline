@@ -46,6 +46,14 @@ Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending
 
 Zombie 和 Wolf 通过 Hub Selector 换厅。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
+## 自动治疗与 Vitality
+
+末影人和 Zombie V 都从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
+
+切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。百分比法力消耗按法力上限计算，溢出法力计入可用余额。
+
+资源不足、必要的消耗信息缺失或所需资源的读数已过期（3 秒）时，跳过该物品，继续战斗。使用消耗 Vitality 的物品后，等新的状态栏读数再安排下一次消耗。收到 Vitality 不足提示时，至少暂停这类物品 1.5 秒。
+
 ## Atoned Horror
 
 在 Auto Zombie Slayer 中将 `Slayer Tier` 调到 V，以下设置在下次启动时生效。
@@ -60,7 +68,7 @@ Zombie 和 Wolf 通过 Hub Selector 换厅。Enderman 满足换厅条件后会�
 
 检测到对应 Boss 的 `Boom!`，或其附近出现多块新基岩且 Boss 停住时，锁定爆心并撤离（`EVACUATE`）。以 9.5 格为初始安全距离，留出额外余量后在圈外等待（`HOLD`）。圈外仍会躲避 TNT。浮窗按 5 秒估算倒计时，实际恢复追击还要检查预警和 Boss 移动。
 
-治疗依赖近期的血量和法力显示。低于 85% 血量时尝试治疗杖，低于 45% 优先 Zombie Sword。10 tick 内下降至少 16 个百分点且低于 59% 时可提前用剑。治疗期间继续避险，切回近战武器后再攻击。缺装备、法力不足、充能耗尽或信息过期时跳过相应治疗。
+最近 2.5 秒内有血量读数时，低于 85% 血量尝试治疗杖，低于 45% 优先 Zombie Sword。10 tick 内下降至少 16 个百分点且低于 59% 时可提前用剑。治疗期间继续避险，切回近战武器后再攻击。
 
 诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
 
@@ -97,6 +105,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 | Final Destination      | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
 | Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
 | Etherwarp to Glyph     | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
+
+同时开启 `Auto Healing` 和 `Auto Deployable` 时，血量低于 85% 且快捷栏有 Zombie Sword，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
 
