@@ -96,7 +96,7 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 | 选项                   | 默认 | 生效条件与行为                                                                            |
 | ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
-| Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱底面中心，距离过近时持弓后撤并尝试绕开障碍 |
+| Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱可见下沿，距离过近时持弓后撤并尝试绕开障碍 |
 | Summon on Hitshield    | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
 | Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
 | Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
@@ -109,6 +109,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 同时开启 `Auto Healing` 和 `Auto Deployable` 时，血量低于 85% 且快捷栏有 Zombie Sword，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
+
+Boss 陷入地板时，短弓会瞄准碰撞箱露出地面的位置稍上方。准星与碰撞箱之间有方块遮挡时不会射击。
 
 短弓破盾会独立使用 `Extra Boss Movement` 的走位逻辑，无需开启近战走位。水平距离小于 3 格时开始后撤，超过 6 格时停止，中间保持原状态。瞬移未开启、冷却中或找不到落点时会步行拉开距离。缺弓、看不到目标或超过 16 格时会改用近战。持弓就绪后，若连续 2 秒护盾数没有变化，本轮改用近战。近距离后撤时，每拉开至少 0.5 格会重新计时，困在台沿时也能切回近战。
 

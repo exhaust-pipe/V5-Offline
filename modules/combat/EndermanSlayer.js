@@ -64,7 +64,7 @@ class EndermanSlayer extends SlayerMacro {
         );
 
         this.addBossMovementSettings();
-        this.option('shortbow', 'Bow Hitshield', 'Aim at the feet with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
+        this.option('shortbow', 'Bow Hitshield', 'Aim near the ground with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
         this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
         this.option('soulcry', 'Auto Soulcry', 'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry.');
         this.option(

@@ -1,3 +1,4 @@
+import { ClipContext } from '../../../utils/Constants';
 import { angleToPlayer } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
@@ -15,6 +16,33 @@ import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
+const BOW_GROUND_CLEARANCE = 0.12;
+
+function bowAim(boss) {
+    const player = Player.getPlayer();
+    const world = World.getWorld();
+    const eye = player.getEyePosition();
+    const visible = (point) => {
+        const hit = world.clip(new ClipContext(eye, point, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return String(hit.getType()) === 'MISS';
+    };
+
+    // The Seraph can sink into the floor. Find the lowest exposed point and leave room for rotation rounding.
+    const head = boss.getEyePosition();
+    let low = boss.getBoundingBox().getBottomCenter();
+    let high = low;
+    if (!visible(low)) {
+        if (!visible(head)) return null;
+        high = head;
+        while (high.y() - low.y() > 0.05) {
+            const mid = low.lerp(high, 0.5);
+            if (visible(mid)) high = mid;
+            else low = mid;
+        }
+    }
+    const aim = high.add(0, Math.min(BOW_GROUND_CLEARANCE, head.y() - high.y()), 0);
+    return visible(aim) ? aim : high;
+}
 
 function setSneak(pressed) {
     // With toggle sneak, another press flips the state and releasing the key alone does nothing.
@@ -212,7 +240,8 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         }
         const { hits, shieldRound } = this.tracker;
         if (this.bowStalledRound === shieldRound || distance.distance > 16) return false;
-        const visible = this.config.sneak ? this.movement.canSeeWhileSneaking(target.toMC()) : CombatBot.canSeeTarget(target);
+        const boss = target.toMC();
+        const visible = this.config.sneak ? this.movement.canSeeWhileSneaking(boss) : CombatBot.canSeeTarget(target);
         if (!visible) return false;
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
@@ -224,10 +253,11 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowProgressAt = 0;
             return true;
         }
-        const aim = target.toMC().getBoundingBox().getBottomCenter();
-        Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 1 });
+        const aim = bowAim(boss);
+        if (!aim) return false;
+        Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
         const backingUp = this.bowMovement.observe(target, distanceFlat) || this.movement.paneExit;
-        const steppingDown = backingUp && this.movement.stepOffPane(position, target.toMC());
+        const steppingDown = backingUp && this.movement.stepOffPane(position, boss);
         setSneak(this.config.sneak && !steppingDown);
         if (!steppingDown && !this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
         if (this.gear.support(now, distance.distance, this.tracker)) {
@@ -250,7 +280,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowStalledRound = shieldRound;
             return false;
         }
-        if (angleToPlayer(aim).distance < 4 && Raytrace.isLookingAtEntity(target, 17)) {
+        if (angleToPlayer(aim).distance < 4 && Raytrace.isLookingAtEntity(target, 17, true)) {
             CombatBot.clickMouse(now, 100);
             CombatBot.nextAttackAt = Math.max(CombatBot.nextAttackAt, now + this.config.clickDelay());
         }
