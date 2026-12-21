@@ -16,9 +16,8 @@ import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
-const BOW_GROUND_CLEARANCE = 0.12;
 
-function bowAim(boss) {
+function bowAim(boss, offset) {
     const player = Player.getPlayer();
     const world = World.getWorld();
     const eye = player.getEyePosition();
@@ -27,20 +26,21 @@ function bowAim(boss) {
         return String(hit.getType()) === 'MISS';
     };
 
-    // The Seraph can sink into the floor. Find the lowest exposed point and leave room for rotation rounding.
+    // The Seraph can sink into the floor, so measure the offset from the lowest exposed point.
     const head = boss.getEyePosition();
     let low = boss.getBoundingBox().getBottomCenter();
     let high = low;
     if (!visible(low)) {
         if (!visible(head)) return null;
         high = head;
-        while (high.y() - low.y() > 0.05) {
+        while (high.y() - low.y() > 0.01) {
             const mid = low.lerp(high, 0.5);
             if (visible(mid)) high = mid;
             else low = mid;
         }
     }
-    const aim = high.add(0, Math.min(BOW_GROUND_CLEARANCE, head.y() - high.y()), 0);
+    if (!offset) return high;
+    const aim = high.add(0, Math.min(offset, head.y() - high.y()), 0);
     return visible(aim) ? aim : high;
 }
 
@@ -253,7 +253,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowProgressAt = 0;
             return true;
         }
-        const aim = bowAim(boss);
+        const aim = bowAim(boss, this.config.bowAimOffset);
         if (!aim) return false;
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
         const backingUp = this.bowMovement.observe(target, distanceFlat) || this.movement.paneExit;

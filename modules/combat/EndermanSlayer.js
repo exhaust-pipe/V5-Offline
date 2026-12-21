@@ -65,6 +65,18 @@ class EndermanSlayer extends SlayerMacro {
 
         this.addBossMovementSettings();
         this.option('shortbow', 'Bow Hitshield', 'Aim near the ground with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
+        this.config.bowAimOffset = 0;
+        const bowAimOffset = this.addSlider(
+            'Bow Aim Offset (blocks)',
+            0,
+            1,
+            this.config.bowAimOffset,
+            (value) => (this.config.bowAimOffset = value),
+            'Raise the aim above the lowest visible part of the boss hitbox. Set to 0 for no offset.'
+        );
+        bowAimOffset.step = 0.01;
+        bowAimOffset.precision = 2;
+        Object.defineProperty(bowAimOffset, 'visible', { get: () => this.config.shortbow });
         this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
         this.option('soulcry', 'Auto Soulcry', 'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry.');
         this.option(

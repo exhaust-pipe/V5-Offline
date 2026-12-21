@@ -94,23 +94,24 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
 
-| 选项                   | 默认 | 生效条件与行为                                                                            |
-| ---------------------- | ---- | ----------------------------------------------------------------------------------------- |
-| Bow Hitshield          | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱可见下沿，距离过近时持弓后撤并尝试绕开障碍 |
-| Summon on Hitshield    | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
-| Auto Soulcry           | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
-| Auto Deployable        | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
-| Auto Healing           | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
-| Damage Buffs           | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
-| Final Destination      | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
-| Etherwarp on Hitshield | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
-| Etherwarp to Glyph     | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
+| 选项                    | 默认 | 生效条件与行为                                                                            |
+| ----------------------- | ---- | ----------------------------------------------------------------------------------------- |
+| Bow Hitshield           | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱可见下沿，距离过近时持弓后撤并尝试绕开障碍 |
+| Bow Aim Offset (blocks) | 0    | 仅开启 Bow Hitshield 时显示。从碰撞箱可见下沿向上偏移 0–1 格，步长 0.01 格                |
+| Summon on Hitshield     | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
+| Auto Soulcry            | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
+| Auto Deployable         | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
+| Auto Healing            | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
+| Damage Buffs            | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
+| Final Destination       | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
+| Etherwarp on Hitshield  | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
+| Etherwarp to Glyph      | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
 
 同时开启 `Auto Healing` 和 `Auto Deployable` 时，血量低于 85% 且快捷栏有 Zombie Sword，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
 
-Boss 陷入地板时，短弓会瞄准碰撞箱露出地面的位置稍上方。准星与碰撞箱之间有方块遮挡时不会射击。
+Boss 陷入地板时，短弓默认瞄准碰撞箱与地面的交界处。调高 `Bow Aim Offset (blocks)` 可让准星上移。若偏移后的位置被挡住，仍瞄准可见下沿。准星与碰撞箱之间有方块遮挡时不会射击。
 
 短弓破盾会独立使用 `Extra Boss Movement` 的走位逻辑，无需开启近战走位。水平距离小于 3 格时开始后撤，超过 6 格时停止，中间保持原状态。瞬移未开启、冷却中或找不到落点时会步行拉开距离。缺弓、看不到目标或超过 16 格时会改用近战。持弓就绪后，若连续 2 秒护盾数没有变化，本轮改用近战。近距离后撤时，每拉开至少 0.5 格会重新计时，困在台沿时也能切回近战。
 
