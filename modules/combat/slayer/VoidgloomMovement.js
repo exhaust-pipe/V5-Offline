@@ -5,7 +5,7 @@ import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace, testPointNative } from '../../../utils/Raytrace';
-import { jumpArc, MAX_DROP, movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { BLOCKED, JUMP, jumpArc, MAX_DROP, movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
 import { clamp } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
@@ -81,6 +81,27 @@ export class VoidgloomMovement {
             }
         }
         return false;
+    }
+
+    approachAfterPathFailure(position) {
+        const player = Player.getPlayer();
+        Client.setKey('sprint', false);
+        Client.setKey('space', false);
+        if (!player.onGround()) return;
+        const dx = position.x - player.getX();
+        const dz = position.z - player.getZ();
+        const drop = Math.min(MAX_DROP, player.getY() - position.y);
+        const toward = (dir) => dir.x * dx + dir.z * dz;
+        const safe = (point) => safeStep(point) && !CombatBot.crossesAvoidPoint(point);
+        for (const dir of movementDirections().sort((a, b) => toward(b) - toward(a))) {
+            if (toward(dir) < -0.01) break;
+            const step = stride(player, dir.x, dir.z, 1.2, 0.65, true, safe);
+            if (step === BLOCKED && (drop <= 0.65 || !scanGround(dir, 1.2, safe, drop))) continue;
+            Movement.setKeysForStraightLine(dir.turn, false, false);
+            Client.setKey('space', step === JUMP);
+            return;
+        }
+        Client.stopMovement();
     }
 
     stepOffPane(position, bowTarget = null) {

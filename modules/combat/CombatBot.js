@@ -291,7 +291,7 @@ class Combat extends ModuleBase {
             if (this.externalTargetOptions.tickTarget(this.target) !== false) return;
         }
 
-        const { preferMelee, recover } = this.externalTargetOptions;
+        const { preferMelee } = this.externalTargetOptions;
         if (this.mobExit && this.keepTargetDuringJump()) return this.moveToMobExit(false);
         if (preferMelee && this.targets.length && (!this.target || !this.keepTargetDuringJump())) {
             const melee = this.bestMeleeTarget();
@@ -321,7 +321,7 @@ class Combat extends ModuleBase {
         }
 
         const distance = this.getDistanceToPlayer(position);
-        const detour = distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
+        const detour = this.needsDetour(position, distance);
         if (acquiring) {
             if (!preferMelee && !detour && distance.distance <= this.attackRange && this.canSeeTarget(this.target)) this.engage(position, distance);
             else this.startPath(position);
@@ -361,19 +361,23 @@ class Combat extends ModuleBase {
             return;
         }
 
+        if (detour || this.needsPath(distance)) return this.startPath(position);
+
+        this.engage(position, distance);
+    }
+
+    needsDetour(position, distance) {
+        return distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
+    }
+
+    needsPath(distance) {
         const pathThreshold = this.state === STATES.FIGHTING ? this.pathfindingThreshold + 2 : this.pathfindingThreshold;
-        if (
-            recover ||
-            detour ||
+        return (
+            this.externalTargetOptions.recover ||
             distance.distanceFlat > pathThreshold ||
             !this.canSeeTarget(this.target) ||
             (distance.distance > this.attackRange && Math.abs(distance.distanceY) > 2.5)
-        ) {
-            this.startPath(position);
-            return;
-        }
-
-        this.engage(position, distance);
+        );
     }
 
     tryMobExit(player, position) {
@@ -633,9 +637,11 @@ class Combat extends ModuleBase {
         if (token !== this.pathToken || this.state !== STATES.PATHING || !this.sameTarget(this.target, target)) return;
 
         this.pathTargetPosition = null;
-        if ((success || this.keepTargetDuringJump()) && this.isTargetUsable(target)) {
+        const { onPathFailure } = this.externalTargetOptions;
+        if ((success || this.keepTargetDuringJump() || onPathFailure) && this.isTargetUsable(target)) {
             this.setState(STATES.FIGHTING);
             this.trackTarget();
+            if (!success && onPathFailure) onPathFailure(target);
             return;
         }
 

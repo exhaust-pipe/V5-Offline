@@ -94,6 +94,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
 
+追击 Boss 寻路失败时，只要目标仍然有效，模块就会保持锁定，先尝试绕开障碍或跳上台阶。若 0.75 秒后仍需寻路，再按 Boss 的当前位置重试。追击途中恢复视线且能直接接近时会立即恢复战斗。
+
 | 选项                    | 默认 | 生效条件与行为                                                                            |
 | ----------------------- | ---- | ----------------------------------------------------------------------------------------- |
 | Bow Hitshield           | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱可见下沿，距离过近时持弓后撤并尝试绕开障碍 |

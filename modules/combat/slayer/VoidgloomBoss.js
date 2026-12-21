@@ -16,6 +16,7 @@ import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
+const PATH_RETRY_MS = 750;
 
 function bowAim(boss, offset) {
     const player = Player.getPlayer();
@@ -57,6 +58,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.controlsWeapon = true;
         this.mechanic = null;
         this.combatOptions.tickTarget = (target) => this.fightTarget(target);
+        this.combatOptions.onPathFailure = () => (this.retryPathAt = Date.now() + PATH_RETRY_MS);
         this.gear = new VoidgloomGear(config);
         if (config.shortbow) {
             this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isMeleeStepSafe(point));
@@ -72,6 +74,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
         this.bowProgressAt = 0;
+        this.retryPathAt = 0;
         this.nextRecoveryAt = 0;
         this.recoverUntil = 0;
     }
@@ -86,6 +89,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     pause() {
+        this.retryPathAt = 0;
         this.gear.pending = null;
         this.setMechanic(null);
         setSneak(false);
@@ -123,6 +127,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         // A confirmed beacon remains urgent even if the boss briefly falls out of the target list.
         const glyph = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
         if (!this.tracker || this.tracker.ownerMismatch || (!position && !glyph)) {
+            this.retryPathAt = 0;
             this.gear.pending = null;
             if (this.tracker && this.tracker.ownerMismatch) {
                 this.target = null;
@@ -198,34 +203,47 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             CombatBot.trackTarget();
             return true;
         }
-        const ready = ensureHeldSlot(this.config.combatSlot);
-        if (ready && this.movement.stepOffPane(position)) {
+        if (!ensureHeldSlot(this.config.combatSlot)) {
+            setSneak(this.config.sneak);
+            return true;
+        }
+        if (this.movement.stepOffPane(position)) {
             setSneak(false);
             CombatBot.trackTarget();
             CombatBot.tryAttack(distance.distance);
             return true;
         }
-        if (!ready || !this.config.sneak) {
-            setSneak(this.config.sneak);
-            return !ready;
-        }
 
         // Starting a path stands us up, which can restore eye contact and immediately cancel the path.
         const close = distance.distance <= CombatBot.attackRange + 0.35;
-        if (close && (this.meleeMovement || (hits && this.bowMovement)) && !this.movement.canSeeWhileSneaking(boss)) {
-            if (Player.isSneaking() && Raytrace.isLookingAtEntity(target, CombatBot.attackRange + 0.5, true)) {
-                setSneak(true);
+        const detour = CombatBot.needsDetour(position, distance);
+        const needsPath = detour || CombatBot.needsPath(distance);
+        const crouchBlocked = this.config.sneak && !detour && !this.movement.canSeeWhileSneaking(boss);
+        if (close && !detour && (needsPath || crouchBlocked)) {
+            if (Raytrace.isLookingAtEntity(target, CombatBot.attackRange + 0.5, true)) {
+                setSneak(this.config.sneak && (Player.isSneaking() || !crouchBlocked));
                 CombatBot.engage(position, distance);
                 return true;
             }
-            const moving = this.movement.stepIntoView(boss);
-            setSneak(moving);
-            CombatBot.trackTarget();
-            return moving || Player.isSneaking();
+            if (crouchBlocked) {
+                const moving = this.movement.stepIntoView(boss);
+                setSneak(moving);
+                CombatBot.trackTarget();
+                if (moving || Player.isSneaking()) return true;
+            }
         }
+        if (needsPath) {
+            setSneak(false);
+            if (now >= this.retryPathAt) return false;
+            CombatBot.trackTarget();
+            this.movement.approachAfterPathFailure(position);
+            return true;
+        }
+        this.retryPathAt = 0;
         const spacing = this.meleeMovement && this.meleeMovement.observe(target, distance.distance);
-        setSneak(spacing || !this.movement.shouldStepDown(boss, distance.distanceFlat));
-        return false;
+        setSneak(this.config.sneak && !crouchBlocked && (spacing || !this.movement.shouldStepDown(boss, distance.distanceFlat)));
+        CombatBot.engage(position, distance);
+        return true;
     }
 
     defend(now, distance) {
