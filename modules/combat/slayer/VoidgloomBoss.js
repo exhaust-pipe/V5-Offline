@@ -214,23 +214,20 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return true;
         }
 
-        // Starting a path stands us up, which can restore eye contact and immediately cancel the path.
-        const close = distance.distance <= CombatBot.attackRange + 0.35;
         const detour = CombatBot.needsDetour(position, distance);
         const needsPath = detour || CombatBot.needsPath(distance);
         const crouchBlocked = this.config.sneak && !detour && !this.movement.canSeeWhileSneaking(boss);
-        if (close && !detour && (needsPath || crouchBlocked)) {
-            if (Raytrace.isLookingAtEntity(target, CombatBot.attackRange + 0.5, true)) {
-                setSneak(this.config.sneak && (Player.isSneaking() || !crouchBlocked));
-                CombatBot.engage(position, distance);
-                return true;
-            }
-            if (crouchBlocked) {
-                const moving = this.movement.stepIntoView(boss);
-                setSneak(moving);
-                CombatBot.trackTarget();
-                if (moving || Player.isSneaking()) return true;
-            }
+        if (!detour && distance.distanceFlat <= CombatBot.attackRange + 1) {
+            const box = boss.getBoundingBox();
+            const checkBody = needsPath || crouchBlocked || !World.getWorld().noBlockCollision(boss, box);
+            if (checkBody && this.attackExposed(target, box, position, distance)) return true;
+        }
+        // Starting a path stands us up, which can restore eye contact and immediately cancel the path.
+        if (crouchBlocked && distance.distance <= CombatBot.attackRange + 0.35) {
+            const moving = this.movement.stepIntoView(boss);
+            setSneak(moving);
+            CombatBot.trackTarget();
+            if (moving || Player.isSneaking()) return true;
         }
         if (needsPath) {
             setSneak(false);
@@ -243,6 +240,24 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const spacing = this.meleeMovement && this.meleeMovement.observe(target, distance.distance);
         setSneak(this.config.sneak && !crouchBlocked && (spacing || !this.movement.shouldStepDown(boss, distance.distanceFlat)));
         CombatBot.engage(position, distance);
+        return true;
+    }
+
+    attackExposed(target, box, position, distance) {
+        const player = Player.getPlayer();
+        const reach = Math.min(CombatBot.attackRange + 0.5, player.entityInteractionRange());
+        const hit = Raytrace.isLookingAtEntity(target, reach, true);
+        const crouched = this.config.sneak && this.movement.meleeAim(box, reach, true);
+        if (hit) {
+            setSneak(this.config.sneak && (Player.isSneaking() || !!crouched));
+            CombatBot.engage(position, { ...distance, distance: Math.sqrt(box.distanceToSqr(player.getEyePosition())) });
+            return true;
+        }
+        const aim = crouched || this.movement.meleeAim(box, reach, false);
+        if (!aim) return false;
+        setSneak(!!crouched);
+        Client.stopMovement();
+        Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
         return true;
     }
 

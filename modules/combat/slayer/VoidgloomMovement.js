@@ -65,6 +65,23 @@ export class VoidgloomMovement {
         return String(hit.getType()) === 'MISS';
     }
 
+    meleeAim(box, reach, sneak) {
+        const player = Player.getPlayer();
+        const eye = sneak ? new Vec3d(player.getX(), player.getY() + player.getEyeHeight(CROUCHING), player.getZ()) : player.getEyePosition();
+        if (box.distanceToSqr(eye) > reach * reach) return null;
+        const world = World.getWorld();
+        const x = clamp(eye.x(), box.minX + 0.06, box.maxX - 0.06);
+        const z = clamp(eye.z(), box.minZ + 0.06, box.maxZ - 0.06);
+        // The feet and even the eyes can be inside blocks while part of the near face is still exposed.
+        for (let y = box.maxY - 0.06; y > box.minY; y -= 0.3) {
+            const point = new Vec3d(x, y, z);
+            if (eye.distanceTo(point) > reach) continue;
+            const hit = world.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+            if (String(hit.getType()) === 'MISS') return point;
+        }
+        return null;
+    }
+
     stepIntoView(boss) {
         Client.stopMovement();
         Client.setKey('sprint', false);
