@@ -16,9 +16,9 @@ const AREAS = {
     'Moonglade Marsh': {
         island: 'Galatea',
         restoreDisplacedItem: true,
-        destination: [-684, 74, 64],
+        destination: [-615, 73, 71],
         names: ['Restless Spirit', 'Poochtergeist', ...MINIBOSSES],
-        boundaryCheck: (x, y, z) => x >= -730 && x <= -647 && y >= 50 && y <= 85 && z >= 15 && z <= 115,
+        boundaryCheck: (x, y, z) => x >= -730 && x <= -595 && y >= 50 && y <= 85 && z >= 15 && z <= 115,
     },
 };
 
