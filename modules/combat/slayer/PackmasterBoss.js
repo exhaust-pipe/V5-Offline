@@ -1,4 +1,6 @@
+import { Vec3d } from '../../../utils/Constants';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
+import { Rotations } from '../../../utils/player/Rotations';
 import { GenericSlayerBoss, readSlayerHealth, slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
@@ -13,6 +15,18 @@ function grounded(boss) {
     return !World.getWorld().noBlockCollision(boss, feet);
 }
 
+function pointAroundSoul(boss) {
+    // Offset across the player's view so a nearby point doesn't line up behind the wolf.
+    const center = boss.getBoundingBox().getCenter();
+    const view = center.subtract(Player.getPlayer().getEyePosition()).normalize();
+    const yaw = Math.atan2(view.z(), view.x());
+    const side = new Vec3d(-Math.sin(yaw), 0, Math.cos(yaw));
+    const up = side.cross(view);
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 1.25 + Math.random();
+    return center.add(side.scale(Math.cos(angle) * radius)).add(up.scale(Math.sin(angle) * radius));
+}
+
 export class PackmasterBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, boss: 'Packmaster Soul' });
@@ -21,6 +35,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
     }
 
     stop() {
+        this.endWindup();
         super.stop();
         this.tracker.reset();
         this.soul = null;
@@ -51,10 +66,10 @@ export class PackmasterBoss extends GenericSlayerBoss {
         this.tracker.scan(World.getWorld(), Player.getPlayer(), now);
         const soul = this.ownedSoul(now);
         if (this.soul !== soul) {
+            this.endWindup();
             this.soul = soul;
             this.hp = null;
             this.anchor = null;
-            this.windingUp = false;
             this.attackAt = 0;
         }
         const wolf = soul && this.selectWolf(soul, now);
@@ -77,15 +92,15 @@ export class PackmasterBoss extends GenericSlayerBoss {
         const position = CombatBot.getTargetPosition(boss);
         const landed = grounded(boss);
         const origin = this.anchor;
-        if (this.windingUp) {
+        if (this.windup) {
             if (!ridden && !landed) return null;
-            this.windingUp = false;
+            this.endWindup();
             this.anchor = position;
             if (this.hp > POLTERAGE_HP && this.hp <= DEMATERIALIZATION_HP) this.attackAt = now + this.config.actionDelay();
         } else if (landed || ridden || !origin || position.y < origin.y || Math.hypot(position.x - origin.x, position.z - origin.z) > 0.05) {
             this.anchor = position;
         } else if (position.y - origin.y > 1.5) {
-            this.windingUp = true;
+            this.windup = { point: Math.random() < 0.5 ? null : pointAroundSoul(boss) };
             this.status = 'Waiting for possession';
             return null;
         }
@@ -102,9 +117,27 @@ export class PackmasterBoss extends GenericSlayerBoss {
         return boss;
     }
 
+    watchWindup(boss) {
+        const windup = this.windup;
+        const player = Player.getPlayer();
+        if (!windup.point && !boss.isInvisibleTo(player) && player.hasLineOfSight(boss)) {
+            if (!Rotations.isTrackingEntity(boss) && Rotations.trackEntity(boss, this.config.bossRotation)) windup.request = Rotations.request;
+            return;
+        }
+        if (!windup.point) windup.point = pointAroundSoul(boss);
+        if (Rotations.lookAtVector(windup.point, this.config.bossRotation)) windup.request = Rotations.request;
+    }
+
+    endWindup() {
+        const request = this.windup?.request;
+        if (request && Rotations.request === request) Rotations.stop();
+        this.windup = null;
+    }
+
     fightTarget(target) {
         if (target || !this.soul) return super.fightTarget(target);
         pauseMelee();
+        if (this.windup) this.watchWindup(this.soul.boss);
         const distance = CombatBot.getDistanceToPlayer(CombatBot.getTargetPosition(this.soul.boss)).distance;
         if (!this.gear.support(Date.now(), distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
         return true;
