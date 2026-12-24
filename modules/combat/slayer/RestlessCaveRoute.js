@@ -9,7 +9,27 @@ import { subArea } from '../../../utils/Utils';
 const ENTRANCE = [-629, 89, 44];
 const WALL_X = [-630, -629, -631];
 const WALL_Z = 46;
-const near = ([x, y, z], radius, height) => Math.hypot(Player.getX() - x, Player.getZ() - z) <= radius && Math.abs(Player.getY() - y) <= height;
+const near = (point, radius, height) =>
+    Math.hypot(Player.getX() - point[0], Player.getZ() - point[2]) <= radius && Math.abs(Player.getY() - point[1]) <= height;
+
+function walkGoals(point) {
+    const [x, y, z] = point;
+    const goals = [];
+    for (const [dx, dz] of [
+        [0, 0],
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+    ]) {
+        for (const ground of [y - 1, y, y + 1]) {
+            if (!Pathfinder.isWalkColumnValid(x + dx, ground, z + dz)) continue;
+            goals.push([x + dx, ground, z + dz]);
+            break;
+        }
+    }
+    return goals.length ? goals : [point];
+}
 
 export function inRestlessFarm(config) {
     return near(config.destination, 5, 5) || (config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ()) && subArea() === 'Restless Cave');
@@ -58,45 +78,46 @@ export class RestlessCaveRoute {
     tick() {
         if (Client.isInGui()) return this.stop();
         const now = Date.now();
-        const grounded = Player.getPlayer().onGround();
         if (this.toCave) {
-            if (!grounded || !near(this.destination, 5, 5)) return this.walk(this.destination, 'Restless Cave', 5, 5, now);
+            if (!this.approach(this.destination, 'Restless Cave', 5, 5, now)) return;
             this.stop();
             this.arrived = true;
             return;
         }
-        if (!grounded || !near(ENTRANCE, 1.75, 2)) return this.walk(ENTRANCE, 'the cave entrance', 1.5, 2, now);
+        if (!this.approach(ENTRANCE, 'the cave entrance', 1.75, 2, now)) return;
         if (this.pathDeadline) this.stop();
         if (wallOpen()) {
             this.stop();
             this.pathAttempts = 0;
+            this.retryAt = 0;
             this.toCave = true;
             return;
         }
         this.openWall(now);
     }
 
-    walk([x, y, z], name, radius, height, now) {
-        this.status = 'Walking to ' + name;
-        if (Pathfinder.isPathing() && now < this.pathDeadline) return;
+    approach(point, name, radius, height, now) {
+        if (Player.getPlayer().onGround() && near(point, radius, height)) return true;
+        if (Pathfinder.isPathing() && now < this.pathDeadline) return false;
         if (this.pathDeadline || this.tntSlot !== -1) {
             this.stop();
             this.retryAt = now + 1000;
         }
-        if (now < this.retryAt) return;
+        if (now < this.retryAt) return false;
         if (++this.pathAttempts > MAX_ATTEMPTS) {
             this.pathFailed = true;
             this.error = 'Could not reach ' + name;
-            return;
+            return false;
         }
+        this.status = `Walking to ${name} (${this.pathAttempts}/${MAX_ATTEMPTS})`;
         this.pathDeadline = now + 60000;
-        const ground = [y, y - 1, y + 1].find((groundY) => Pathfinder.isWalkColumnValid(x, groundY, z)) ?? y;
-        Pathfinder.findPath([[x, ground, z]], null, {
+        // A neighboring goal can be one block away from the route's arrival check.
+        Pathfinder.findPath(walkGoals(point), null, {
             allowWarpStarts: false,
-            walkArrivalRadius: radius,
-            walkArrivalHeightTolerance: height - Math.abs(ground - y),
-            silent: true,
+            walkArrivalRadius: radius - 1,
+            walkArrivalHeightTolerance: height - 1,
         });
+        return false;
     }
 
     openWall(now) {
