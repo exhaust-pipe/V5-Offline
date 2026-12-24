@@ -10,7 +10,7 @@
 
 首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。下文的默认值不会覆盖已有选择。
 
-Zombie 和 Wolf 的 `Slayer Hub Player Limit` 仅在 Hub 生效。`Slayer Area Player Limit` 适用于 Crypts、Ruins 和 Restless Cave。
+Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均仅在 Hub 生效。区域人数限制适用于 Crypts 和 Ruins。选择 Moonglade Marsh 时，两项设置都会隐藏，模块不会因人数超限而换厅。
 
 浮窗中的 `Bosses Slain` 和 `Killed by Boss` 分别统计击杀 Boss 和被 Boss 击杀的次数。只有死亡消息或伤害来源能确认是当前 Boss 击杀时，才计入后者。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
 

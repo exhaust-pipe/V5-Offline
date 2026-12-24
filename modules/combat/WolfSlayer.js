@@ -41,7 +41,9 @@ class WolfSlayer extends HubSlayerMacro {
             true,
             (selected) => {
                 this.farmArea = selected.find((option) => option.enabled)?.name || 'Ruins';
-                this.hubLimit.visible = this.farmArea === 'Ruins';
+                const inHub = AREAS[this.farmArea].island === 'Hub';
+                this.hubLimit.visible = inHub;
+                this.areaLimit.visible = inHub;
             },
             'Moonglade Marsh uses /warp galatea. Keep Superboom TNT or InfiniBoom™ TNT in the hotbar for the Restless Cave entrance.',
             this.farmArea

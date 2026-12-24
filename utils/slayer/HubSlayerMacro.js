@@ -25,20 +25,20 @@ export class HubSlayerMacro extends SlayerMacro {
             (value) => (this.maxPlayers = Math.max(0, Math.min(60, Math.round(finiteNumber(value, 5))))),
             'Maximum Hub population, including yourself. Checked on entering a Hub and after each completed quest. Uses the Hub Selector to find a small random Hub. 0 disables this check.'
         );
-        this.addSlider(
+        this.areaLimit = this.addSlider(
             'Slayer Area Player Limit',
             0,
             5,
             1,
             (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
-            'Maximum loaded players in the Slayer area, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
+            'Maximum loaded players in the Slayer area on the Hub, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
     }
 
     overlayFields() {
         return {
             'Hub Players': () => (this.config.island === 'Hub' ? (this.players ?? 'Unknown') : '-'),
-            'Area Players': () => this.areaPlayers ?? 'Unknown',
+            'Area Players': () => (this.config.island === 'Hub' ? (this.areaPlayers ?? 'Unknown') : '-'),
         };
     }
 
@@ -70,9 +70,8 @@ export class HubSlayerMacro extends SlayerMacro {
     }
 
     checkPopulation(stage) {
-        if (!this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
+        if (this.config.island !== 'Hub' || !this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
         if (stage === 'area') return this.areaPlayers === null && this.checkAreaPopulation();
-        if (this.config.island !== 'Hub') return stage === 'completed' && this.checkAreaPopulation();
         const count = this.readPopulation();
         if (this.maxPlayers > 0 && stage === 'island') {
             if (count === null) {
