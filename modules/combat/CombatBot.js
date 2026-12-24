@@ -512,6 +512,7 @@ class Combat extends ModuleBase {
     tryAttack(distance) {
         const now = Date.now();
         if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
+        if (this.externalTargetOptions.requireCrosshairTarget && !this.sameTarget(this.target, Player.lookingAt())) return;
         if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5, true)) return;
 
         this.clickMouse(now);

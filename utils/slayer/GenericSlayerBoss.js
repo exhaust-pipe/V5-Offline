@@ -1,5 +1,19 @@
 import { CombatBot } from '../../modules/combat/CombatBot';
+import Pathfinder from '../pathfinder/PathFinder';
+import { Aote } from '../pathfinder/PathWalker/PathAote';
+import { ensureHeldSlot } from '../player/Inventory';
+import { SlayerGear } from './SlayerGear';
 import { MeleeMovement } from './SlayerMovement';
+
+const HEALTH = /(?:^|\s)(\d[\d,.]*)([mk]?)(?:\s*\/\s*[\d,.]+[mk]?)?\s*(?:[❤\uE000\uE010]|$)/i;
+
+export function readSlayerHealth(text) {
+    const match = text.match(HEALTH);
+    if (!match) return null;
+    const scale = { m: 1000000, k: 1000 }[match[2].toLowerCase()] || 1;
+    const hp = Number(match[1].replace(/,/g, '')) * scale;
+    return Number.isFinite(hp) ? hp : null;
+}
 
 export function slayerOwner(label) {
     const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s\s+slayer\s+boss)\s*$/im);
@@ -9,6 +23,8 @@ export function slayerOwner(label) {
 export class GenericSlayerBoss {
     constructor(config) {
         this.config = config;
+        const Gear = config.gearClass || SlayerGear;
+        this.gear = new Gear(config);
         this.target = null;
         this.origin = null;
         this.combatOptions = {
@@ -20,11 +36,25 @@ export class GenericSlayerBoss {
             travelClicks: false,
             rightClickChance: 0,
             blacklistOnPathFailure: false,
+            tickTarget: (target) => this.fightTarget(target),
         };
         if (config.extraMovement) {
             this.meleeMovement = new MeleeMovement(config, (point) => this.isMeleeStepSafe(point));
             this.combatOptions.moveInMelee = (target, position, distance) => this.meleeMovement.move(target, position, distance);
         }
+    }
+
+    fightTarget(target) {
+        const position = CombatBot.getTargetPosition(target);
+        if (!position || Pathfinder.isPathing()) {
+            this.gear.pending = null;
+            if (Aote.originalSlot !== -1) return false;
+        } else if (this.gear.support(Date.now(), CombatBot.getDistanceToPlayer(position).distance)) {
+            Client.stopMovement();
+            CombatBot.trackTarget();
+            return true;
+        }
+        return !ensureHeldSlot(this.config.combatSlot);
     }
 
     isMeleeStepSafe(point) {
@@ -47,6 +77,7 @@ export class GenericSlayerBoss {
     }
 
     pause() {
+        this.gear.pending = null;
         this.meleeMovement?.reset();
         CombatBot.toggle(false, true);
     }

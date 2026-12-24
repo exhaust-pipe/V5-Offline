@@ -7,7 +7,7 @@ import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
 import { MeleeMovement } from '../../../utils/slayer/SlayerMovement';
-import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/VoidgloomItems';
+import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
 import { LaserMovement } from './LaserMovement';
 import { VoidgloomGear } from './VoidgloomGear';
@@ -54,12 +54,9 @@ function setSneak(pressed) {
 
 export class VoidgloomBoss extends GenericSlayerBoss {
     constructor(config) {
-        super({ ...config, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
-        this.controlsWeapon = true;
+        super({ ...config, gearClass: VoidgloomGear, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
         this.mechanic = null;
-        this.combatOptions.tickTarget = (target) => this.fightTarget(target);
         this.combatOptions.onPathFailure = () => (this.retryPathAt = Date.now() + PATH_RETRY_MS);
-        this.gear = new VoidgloomGear(config);
         if (config.shortbow) {
             this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isMeleeStepSafe(point));
         }
@@ -79,10 +76,6 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.recoverUntil = 0;
     }
 
-    readVitals(text) {
-        this.gear.readVitals(text);
-    }
-
     isMeleeStepSafe(point) {
         if (!super.isMeleeStepSafe(point)) return false;
         return !this.config.sneak || !this.target || this.movement.canSeeWhileSneaking(this.target.toMC(), point);
@@ -90,7 +83,6 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
     pause() {
         this.retryPathAt = 0;
-        this.gear.pending = null;
         this.setMechanic(null);
         setSneak(false);
         Client.setKey('sprint', false);

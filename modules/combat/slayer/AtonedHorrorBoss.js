@@ -5,8 +5,7 @@ import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { CombatBot } from '../CombatBot';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
-import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
-import { AtonedHorrorGear } from './AtonedHorrorGear';
+import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { AtonedHorrorMovement } from './AtonedHorrorMovement';
 import { AtonedHorrorTracker, DANGEROUS_BLOCKS, RECOVERY_MS } from './AtonedHorrorTracker';
 
@@ -23,9 +22,6 @@ const playerPosition = () => ({ x: Player.getX(), y: Player.getY(), z: Player.ge
 export class AtonedHorrorBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, boss: 'Atoned Horror', ...(config.survival ? { bossClass: ZombieEntity, bossLabelRange: 1.8, requireOwner: true } : {}) });
-        this.controlsWeapon = config.survival;
-        this.gear = new AtonedHorrorGear(config);
-        this.combatOptions.tickTarget = (target) => this.fightTarget(target);
         this.goal = null;
         this.pathToken = 0;
         this.nextSearchAt = 0;
@@ -58,11 +54,9 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         if (this.movement) {
             this.movement.reset();
             this.tracker.nextScan = 0;
-            if (Player.getPlayer() && Aote.originalSlot === -1 && Player.getHeldItemIndex() === this.gear.heldSlot) ensureHeldSlot(this.config.combatSlot);
             pauseMelee();
         }
         this.ground = null;
-        this.gear.reset();
         this.nextSearchAt = 0;
         this.dangerousSince = null;
         this.outOfReachSince = null;
@@ -144,8 +138,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             pauseMelee();
             return;
         }
-        if (this.gear.heal(now)) return;
-        this.gear.heldSlot = -1;
+        if (this.gear.support(now, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity)) return;
         if (
             !ensureHeldSlot(this.config.combatSlot) ||
             !position ||
@@ -233,6 +226,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
     fightLegacy(target) {
         const position = CombatBot.getTargetPosition(target);
         if (!position) {
+            this.gear.pending = null;
             this.cancelNavigation();
             this.dangerousSince = null;
             this.outOfReachSince = null;
@@ -240,7 +234,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         }
         const now = Date.now();
         CombatBot.trackTarget();
-        if (Aote.originalSlot === -1 && now >= CombatBot.nextAttackAt) CombatBot.clickMouse(now);
+        if (!super.fightTarget(target) && Aote.originalSlot === -1 && now >= CombatBot.nextAttackAt) CombatBot.clickMouse(now);
 
         const player = playerPosition();
         const dangerous = this.isNearDangerousBlocks();

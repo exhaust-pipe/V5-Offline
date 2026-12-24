@@ -5,6 +5,7 @@ import Pathfinder from '../pathfinder/PathFinder';
 import { GuiStability } from '../player/GuiStability';
 import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
+import { getLobbyId } from '../player/ServerInfo';
 import { getArea, resetAreaCache } from '../TabListUtils';
 import { Mouse } from '../Ungrab';
 import { CombatBot } from '../../modules/combat/CombatBot';
@@ -148,6 +149,17 @@ export class SlayerMacro extends ModuleBase {
         );
         this.mobRotation = this.addRotationSettings('Mob', false);
         this.config.bossRotation = this.addRotationSettings('Boss', true);
+        this.addBossMovementSettings();
+        this.option(
+            'deploy',
+            'Auto Deployable',
+            'Place a Power Orb or Flare when Mana and Vitality allow. With Auto Healing, save one sword heal below 85% HP.'
+        );
+        this.option(
+            'healing',
+            'Auto Healing',
+            'Use a healing wand or Zombie Sword when enough Vitality is visible. Wait half a random Click Delay after switching and again after use.'
+        );
 
         const slider = (title, field, min, max, initial, description) => {
             this[field] = initial;
@@ -178,16 +190,25 @@ export class SlayerMacro extends ModuleBase {
             { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } }
         );
 
-        this.on('tick', () => this.tick());
+        // Publish target changes before Combat Bot can click on the previous tick's target.
+        this.on('tick', () => this.tick())
+            .setPriority(Priority.HIGH)
+            .unregister();
         this.on('entityDamage', (entity) => {
             if (this.state !== STATES.MOBS || this.pendingBoss || !CombatBot.sameTarget(entity, CombatBot.target)) return;
             this.lastMobTarget = entity;
             this.mobProgress = null;
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
+        this.on('actionBar', (text) => this.bossModule.gear.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
+    }
+
+    option(key, title, description, initial = true) {
+        this.config[key] = initial;
+        this.addToggle(title, (value) => (this.config[key] = !!value), description, initial);
     }
 
     addRotationSettings(phase, defaultEnabled) {
@@ -217,9 +238,9 @@ export class SlayerMacro extends ModuleBase {
             'Extra Boss Movement',
             update,
             'React after Slayer Click Delay and move against boss movement, sidestepping obstacles. Applies on the next start.',
-            false
+            true
         );
-        this.config.movementRange = { low: 1, high: 2 };
+        this.config.movementRange = { low: 1.5, high: 3 };
         const range = this.addRangeSlider(
             'Boss Movement Range (blocks)',
             1,
@@ -246,12 +267,20 @@ export class SlayerMacro extends ModuleBase {
         this.questName = `${this.config.boss} ${tierName}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
-        this.bossModule = new BossModule({ ...this.config, tierName, combatSlot: this.combatSlot, clickDelay: () => this.randomDelay(true) });
+        this.bossModule = new BossModule({
+            ...this.config,
+            tierName,
+            combatSlot: this.combatSlot,
+            clickDelay: () => this.randomDelay(true),
+            actionDelay: () => this.randomDelay(),
+        });
         this.originalSlot = Player.getHeldItemIndex();
         activeSlayer = this;
         this.lobbyIntensity = 0;
         this.exitIntensity = 0;
         this.pendingFailsafe = null;
+        this.lobbyHop = null;
+        this.lobbyHops = 0;
         this.nextDecay = Date.now() + INTENSITY_DECAY_MS;
         this.phoneSwap = null;
         this.displacedItem = null;
@@ -363,6 +392,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     stopCombat() {
+        this.failsafeHopAt = null;
         this.pendingBoss = null;
         this.menuClickDelay = false;
         this.mobProgress = null;
@@ -544,7 +574,45 @@ export class SlayerMacro extends ModuleBase {
         return this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ());
     }
 
+    switchLobby(reason) {
+        if (this.pendingFailsafe === 'lobby') {
+            if (this.failsafeHopAt === null) {
+                this.stopCombat();
+                this.pathPending = false;
+                this.failsafeHopAt = Date.now() + this.randomDelay();
+            }
+            if (Date.now() < this.failsafeHopAt) return;
+            this.lobbyHops = 0;
+        }
+        this.switchIslandLobby(reason);
+    }
+
+    switchIslandLobby(reason) {
+        if (++this.lobbyHops > MAX_ATTEMPTS) return this.fail(`Could not find another ${this.config.island} lobby.`);
+        this.stopCombat();
+        this.questVerified = false;
+        this.warpAttempts = 0;
+        this.lobbyHop = { previous: getLobbyId(), returning: false };
+        this.message(`&e${reason} Switching ${this.config.island} lobbies (${this.lobbyHops}/${MAX_ATTEMPTS}).`);
+        this.warpTo('warp hub');
+    }
+
     checkIsland() {
+        if (this.lobbyHop) {
+            if (!this.lobbyHop.returning) {
+                if (getArea() === 'Hub') {
+                    this.lobbyHop.returning = true;
+                    this.warpTo(this.warpCommand());
+                } else if (Date.now() >= this.deadline) this.switchIslandLobby('Hub transfer timed out.');
+                return;
+            }
+            if (this.onIsland()) {
+                const current = getLobbyId();
+                if (this.lobbyHop.previous && !current && Date.now() < this.readyAt + 2000) return;
+                if (current && current === this.lobbyHop.previous) return this.switchIslandLobby('Returned to the same lobby.');
+                this.lobbyHop = null;
+            }
+        }
         if (!this.onIsland()) {
             if (Date.now() >= this.deadline) this.transition(STATES.WARP);
             return;
@@ -590,8 +658,7 @@ export class SlayerMacro extends ModuleBase {
                 if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
                 else {
                     const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
-                    if (this.pathAttempts >= MAX_ATTEMPTS && this.warpIfTrapped) this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
-                    else if (this.pathAttempts >= MAX_ATTEMPTS) this.fail(reason);
+                    if (this.pathAttempts >= MAX_ATTEMPTS) this.travelFailed(reason);
                     else {
                         this.message(`&e${reason} Retrying.`);
                         this.defer(1000);
@@ -604,6 +671,11 @@ export class SlayerMacro extends ModuleBase {
                 allowWarpStarts: !this.pathFromPlayer,
             }
         );
+    }
+
+    travelFailed(reason) {
+        if (this.warpIfTrapped) this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
+        else this.fail(reason);
     }
 
     isSlayerGui(name) {
@@ -734,7 +806,8 @@ export class SlayerMacro extends ModuleBase {
             this.startCombat(swap.phase, swap.newQuest);
             return;
         }
-        if (this.config.restoreDisplacedItem && swap.itemName) {
+        const { restoreDisplacedItem, deploy, healing } = this.bossModule.config;
+        if ((restoreDisplacedItem || deploy || healing) && swap.itemName) {
             this.displacedItem = { source: swap.target, target: swap.source, itemName: swap.itemName };
         }
         this.transition(STATES.CALL, 0, true);
@@ -920,6 +993,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     startCombat(phase, newQuest = false) {
+        this.lobbyHops = 0;
         this.questVerified = true;
         this.failedBoss = null;
         if (this.displacedItem) {
@@ -1072,10 +1146,8 @@ export class SlayerMacro extends ModuleBase {
             }
             return;
         }
-        const bossControlsSlot = this.state === STATES.BOSS && this.bossModule.controlsWeapon;
-        if (!bossControlsSlot && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
-            if (this.state === STATES.BOSS) this.bossModule.pause();
-            else CombatBot.toggle(false, true);
+        if (this.state === STATES.MOBS && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
+            CombatBot.toggle(false, true);
             ensureHeldSlot(this.combatSlot);
             this.defer();
             return;

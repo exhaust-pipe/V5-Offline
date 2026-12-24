@@ -17,7 +17,7 @@ export class HubSlayerMacro extends SlayerMacro {
         super({ ...config, island: 'Hub' });
         this.maxPlayers = 5;
         this.maxAreaPlayers = 1;
-        this.addSlider(
+        this.hubLimit = this.addSlider(
             'Slayer Hub Player Limit',
             0,
             60,
@@ -33,12 +33,11 @@ export class HubSlayerMacro extends SlayerMacro {
             (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
             'Maximum loaded players in the Slayer area, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
-        this.addBossMovementSettings();
     }
 
     overlayFields() {
         return {
-            'Hub Players': () => this.players ?? 'Unknown',
+            'Hub Players': () => (this.config.island === 'Hub' ? (this.players ?? 'Unknown') : '-'),
             'Area Players': () => this.areaPlayers ?? 'Unknown',
         };
     }
@@ -52,6 +51,11 @@ export class HubSlayerMacro extends SlayerMacro {
 
     warpCommand(force) {
         return force ? 'warp hub' : 'hub';
+    }
+
+    pathTo(...args) {
+        this.areaPlayers = null;
+        super.pathTo(...args);
     }
 
     readPopulation() {
@@ -68,6 +72,7 @@ export class HubSlayerMacro extends SlayerMacro {
     checkPopulation(stage) {
         if (!this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
         if (stage === 'area') return this.areaPlayers === null && this.checkAreaPopulation();
+        if (this.config.island !== 'Hub') return stage === 'completed' && this.checkAreaPopulation();
         const count = this.readPopulation();
         if (this.maxPlayers > 0 && stage === 'island') {
             if (count === null) {
@@ -98,6 +103,7 @@ export class HubSlayerMacro extends SlayerMacro {
     }
 
     switchLobby(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
+        if (this.config.island !== 'Hub') return super.switchLobby(reason);
         this.message(`${reason} Finding another Hub.`);
         this.questVerified = false;
         this.selectorClicks = 0;

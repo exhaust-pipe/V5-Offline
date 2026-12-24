@@ -1,0 +1,112 @@
+import { ensureHeldSlot } from '../../../utils/player/Inventory';
+import { GenericSlayerBoss, readSlayerHealth, slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
+import { pauseMelee } from '../../../utils/slayer/SlayerItems';
+import { CombatBot } from '../CombatBot';
+import { PackmasterTracker } from './PackmasterTracker';
+
+const DEMATERIALIZATION_HP = 40000000;
+const POLTERAGE_HP = 20000000;
+const ownerOf = (state) => (state?.owner ? slayerOwner(CombatBot.getCleanEntityName(state.owner)) : null);
+
+function grounded(boss) {
+    const feet = boss.getBoundingBox().move(0, -0.1, 0).deflate(0.05, 0, 0.05).setMaxY(boss.getY());
+    return !World.getWorld().noBlockCollision(boss, feet);
+}
+
+export class PackmasterBoss extends GenericSlayerBoss {
+    constructor(config) {
+        super({ ...config, boss: 'Packmaster Soul' });
+        this.tracker = new PackmasterTracker();
+        this.combatOptions.requireCrosshairTarget = true;
+    }
+
+    stop() {
+        super.stop();
+        this.tracker.reset();
+        this.soul = null;
+        this.status = null;
+    }
+
+    tick() {
+        // A windup or reaction delay is still a tracked fight.
+        return super.tick() || (!!this.soul && !this.target);
+    }
+
+    ownedSoul(now) {
+        const player = Player.getName().toLowerCase();
+        let previous = null;
+        let possessed = null;
+        for (const state of this.tracker.bosses.values()) {
+            const owner = ownerOf(state);
+            if (owner === player) return state;
+            if (owner) continue;
+            if (state === this.soul) previous = state;
+            if (state.lastOverlap === now && ownerOf(this.tracker.summons.get(state.riddenId)) === player) possessed = state;
+        }
+        return previous || possessed;
+    }
+
+    getTargets() {
+        const now = Date.now();
+        this.tracker.scan(World.getWorld(), Player.getPlayer(), now);
+        const soul = this.ownedSoul(now);
+        if (this.soul !== soul) {
+            this.soul = soul;
+            this.hp = null;
+            this.anchor = null;
+            this.windingUp = false;
+            this.attackAt = 0;
+        }
+        const wolf = soul && this.selectWolf(soul, now);
+        if (!soul) this.status = 'Finding your Packmaster Soul';
+        if (!CombatBot.sameTarget(this.target, wolf)) {
+            pauseMelee();
+            this.target = wolf ? Entity.fromMC(wolf) : null;
+        }
+        return this.target ? [this.target] : [];
+    }
+
+    selectWolf(soul, now) {
+        const { boss, label, riddenId, lastOverlap } = soul;
+        if (label) this.hp = readSlayerHealth(CombatBot.getCleanEntityName(label)) ?? this.hp;
+        // The helper keeps a marker through brief separations. Never hit a wolf on that grace period alone.
+        const canPossess = this.hp === null || this.hp > POLTERAGE_HP;
+        const summon = canPossess && lastOverlap === now ? this.tracker.summons.get(riddenId) : null;
+        const owner = ownerOf(summon);
+        const ridden = !owner || owner === Player.getName().toLowerCase() ? summon : null;
+        const position = CombatBot.getTargetPosition(boss);
+        const landed = grounded(boss);
+        const origin = this.anchor;
+        if (this.windingUp) {
+            if (!ridden && !landed) return null;
+            this.windingUp = false;
+            this.anchor = position;
+            if (this.hp > POLTERAGE_HP && this.hp <= DEMATERIALIZATION_HP) this.attackAt = now + this.config.actionDelay();
+        } else if (landed || ridden || !origin || position.y < origin.y || Math.hypot(position.x - origin.x, position.z - origin.z) > 0.05) {
+            this.anchor = position;
+        } else if (position.y - origin.y > 1.5) {
+            this.windingUp = true;
+            this.status = 'Waiting for possession';
+            return null;
+        }
+
+        if (now < this.attackAt) {
+            this.status = 'Waiting to attack';
+            return null;
+        }
+        if (ridden) {
+            this.status = 'Attacking possessed wolf';
+            return ridden.wolf;
+        }
+        this.status = 'Attacking Packmaster Soul';
+        return boss;
+    }
+
+    fightTarget(target) {
+        if (target || !this.soul) return super.fightTarget(target);
+        pauseMelee();
+        const distance = CombatBot.getDistanceToPlayer(CombatBot.getTargetPosition(this.soul.boss)).distance;
+        if (!this.gear.support(Date.now(), distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
+        return true;
+    }
+}

@@ -6,7 +6,7 @@ import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace, testPointNative } from '../../../utils/Raytrace';
 import { BLOCKED, JUMP, jumpArc, MAX_DROP, movementDirections, scanGround, stride, WALK } from '../../../utils/slayer/SlayerMovement';
-import { pauseMelee } from '../../../utils/slayer/VoidgloomItems';
+import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { clamp } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
 import { stopMovement } from './EndMovement';

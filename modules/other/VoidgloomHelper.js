@@ -3,7 +3,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { setItemSlot } from '../../utils/player/Inventory';
 import { slayerOwner } from '../../utils/slayer/GenericSlayerBoss';
 import { isSlayerRunning } from '../../utils/slayer/SlayerMacro';
-import { findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/VoidgloomItems';
+import { findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/SlayerItems';
 
 const ACTION = {
     IDLE: 'idle',

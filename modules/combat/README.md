@@ -4,11 +4,13 @@
 
 | 模块                 | 可选等级 | 刷怪地点                                                            |
 | -------------------- | -------- | ------------------------------------------------------------------- |
-| Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避、核爆撤离和治疗                     |
-| Auto Wolf Slayer     | I–IV     | Ruins                                                               |
+| Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避和核爆撤离                           |
+| Auto Wolf Slayer     | I–V      | 默认 Ruins，也可选 Moonglade Marsh 的 Restless Cave                 |
 | Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
 
-首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。Hub 人数和区域人数限制只用于 Zombie 和 Wolf。
+首次升级会把原 `Auto Slayer` 的通用设置带入尚未配置的新模块。旧快捷键只分配给上次选中的 Zombie 或 Wolf。之后各模块单独保存设置。下文的默认值不会覆盖已有选择。
+
+Zombie 和 Wolf 的 `Slayer Hub Player Limit` 仅在 Hub 生效。`Slayer Area Player Limit` 适用于 Crypts、Ruins 和 Restless Cave。
 
 浮窗中的 `Bosses Slain` 和 `Killed by Boss` 分别统计击杀 Boss 和被 Boss 击杀的次数。只有死亡消息或伤害来源能确认是当前 Boss 击杀时，才计入后者。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
 
@@ -20,9 +22,9 @@
 - 每次启动时，模块会从首次打开的 Slayer 菜单读取 `Auto-Slayer` 陶瓦的颜色。黄绿色（`lime`）在成功和失败后都自动续接，黄色（`yellow`）仅在成功后自动续接，红色（`red`）不自动续接。运行中修改此设置后，需重启模块才能生效。
 - 任务结束时，模块按上述设置直接恢复刷怪或呼叫 Maddox 接任务，不再等待续接消息。死亡后会先返回刷怪区域。如果启动时无法识别陶瓦，模块会提示并按红色处理。
 - `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
-- `Extra Boss Movement` 位于地区设置下方，默认关闭。开启后，距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 2 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
+- `Extra Boss Movement` 默认开启。距离小于 1.5 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 3 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
-- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话、Zombie V 治疗和末影人 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。末影人自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。Soulcry 的等待期间可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。等待 Soulcry 或 ME SMASH HEAD 就绪时可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 刷怪时，在同一优先级内先攻击准星下的有效目标。当前目标仍可近战时保持锁定，否则优先攻击近战范围内最近的可见目标，即使正在寻路也会切换。近战距离会检查玩家眼睛到目标碰撞箱的距离，避免隔着栅栏过早停止寻路。
 - 陷入四面受阻的 1×1 坑且无法直接攻击时，会根据跳跃提升、头顶空间和落脚点选择出口。卡住 1.5 秒或寻路失败时，会尝试跳上相邻平台、沿原路线绕开障碍，或在前后左右 3 格内寻找能走到的起跳点。
@@ -44,11 +46,16 @@
 
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
-Zombie 和 Wolf 通过 Hub Selector 换厅。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+在 Crypts 和 Ruins 通过 Hub Selector 换厅。在 Moonglade Marsh 则先执行 `/warp hub`，再用 `/warp galatea` 返回。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
-## 自动治疗与 Vitality
+## 自动部署、治疗与 Vitality
 
-末影人和 Zombie V 都从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
+三种 Slayer 的各等级 Boss 战都默认开启以下两项。请把要用的物品放进快捷栏。开启任一项时，模块会在接完任务后把电话临时换走的物品放回原槽。
+
+- `Auto Healing` 在血量低于 85% 时尝试使用治疗杖，低于 45% 时优先使用 Zombie Sword。
+- `Auto Deployable` 在距 Boss 12 格内使用 Power Orb 或 Flare。同时开启自动治疗、血量低于 85% 且快捷栏有 Zombie Sword 时，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
+
+各模块从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
 
 切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。百分比法力消耗按法力上限计算，溢出法力计入可用余额。
 
@@ -58,21 +65,28 @@ Zombie 和 Wolf 通过 Hub Selector 换厅。Enderman 满足换厅条件后会�
 
 在 Auto Zombie Slayer 中将 `Slayer Tier` 调到 V，以下设置在下次启动时生效。
 
-| 选项            | 默认 | 行为                                                                                                     |
-| --------------- | ---- | -------------------------------------------------------------------------------------------------------- |
-| T5 Survival     | 开   | 出 Boss 时立即停止刷小怪。独立处理 TNT 和核爆，关闭后沿用旧版 T5 走位。                                  |
-| T5 Auto Healing | 开   | 仅在开启 T5 Survival 时显示。使用快捷栏中的治疗杖和 Zombie Sword，电话临时换走的物品会在接完任务后放回。 |
-| T5 Diagnostics  | 关   | 为新旧策略记录本地战斗数据，浮窗显示本次启动以来的 T5 死亡场数和总场数。                                 |
+| 选项           | 默认 | 行为                                                                     |
+| -------------- | ---- | ------------------------------------------------------------------------ |
+| T5 Survival    | 开   | 出 Boss 时立即停止刷小怪。独立处理 TNT 和核爆，关闭后沿用旧版 T5 走位。  |
+| T5 Diagnostics | 关   | 为新旧策略记录本地战斗数据，浮窗显示本次启动以来的 T5 死亡场数和总场数。 |
 
 进入 Boss 阶段后，连续两次确认归属名牌再攻击。即使关闭 `Extra Boss Movement`，紧急避险仍会执行。遇到危险时先检查八个方向的落脚点和沿途风险，路被挡住时再寻路。短暂丢失目标期间继续避险。浮窗中 `DODGE` 表示闪避，`RETRY_ESCAPE` 表示寻路脱险，`BLOCKED` 表示暂未找到可走的路线。
 
 检测到对应 Boss 的 `Boom!`，或其附近出现多块新基岩且 Boss 停住时，锁定爆心并撤离（`EVACUATE`）。以 9.5 格为初始安全距离，留出额外余量后在圈外等待（`HOLD`）。圈外仍会躲避 TNT。浮窗按 5 秒估算倒计时，实际恢复追击还要检查预警和 Boss 移动。
 
-最近 2.5 秒内有血量读数时，低于 85% 血量尝试治疗杖，低于 45% 优先 Zombie Sword。10 tick 内下降至少 16 个百分点且低于 59% 时可提前用剑。治疗期间继续避险，切回近战武器后再攻击。
+V 级也使用通用的 `Auto Healing`，与 `T5 Survival` 分开设置。治疗期间继续避险，切回近战武器后再攻击。
 
 诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
 
 T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
+
+## Sven Packmaster
+
+`Farm Area` 默认选中 Ruins。选择 Moonglade Marsh 时，请在快捷栏备好 Superboom TNT 或 InfiniBoom™ TNT。模块会通过 `/warp galatea` 传送，走到 `(-629, 89, 44)` 附近。若通道封闭，会朝 +Z 方向用 TNT 右键点击墙面（X 为 −631 至 −629，Y 为 90 至 92，Z 为 46）。通道打开后继续前往 `(-684, 74, 64)` 附近的 [Restless Cave](https://hypixelskyblock.minecraft.wiki/w/Restless_Cave)，猎杀 Restless Spirit 和 Poochtergeist。
+
+`Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
+
+[V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间只攻击被附身的狼。本体的 X、Z 坐标不变且 Y 上升超过 1.5 格时，模块判定为附身前摇，暂停攻击，直到本体附身或脚下重新有地面。若本体血量高于 20M 且不超过 40M，前摇结束后还会等待一次 `Slayer Action Delay (s)` 再恢复攻击。
 
 ## Voidgloom Seraph
 
@@ -102,14 +116,12 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 | Bow Aim Offset (blocks) | 0    | 仅开启 Bow Hitshield 时显示。从碰撞箱可见下沿向上偏移 0–1 格，步长 0.01 格                |
 | Summon on Hitshield     | 开   | 每轮护盾开始时先站立召唤一次，需预先选好灵魂                                              |
 | Auto Soulcry            | 开   | 优先使用近战槽中带 Soulcry 的武士刀，其次查找快捷栏。技能冷却 4 秒                        |
-| Auto Deployable         | 开   | 在 Boss 附近使用 Power Orb 或 Flare                                                       |
-| Auto Healing            | 开   | 低于 85% 血量时尝试治疗杖，低于 45% 时优先 Zombie Sword，危急时短暂拉开距离               |
 | Damage Buffs            | 关   | 近战输出时，血量和法力允许才使用 Weird Tuba 或 Fire Veil Wand                             |
 | Final Destination       | 开   | 近战和短弓破盾期间保持潜行，使用技能、切换物品和持弓后撤时也保持潜行                      |
 | Etherwarp on Hitshield  | 关   | 持短弓破盾且 Boss 太近时，寻找有视线的安全落点拉开距离                                    |
 | Etherwarp to Glyph      | 开   | 远处或难以跳上的信标可使用瞬移，失败或超时后恢复步行和跳跃                                |
 
-同时开启 `Auto Healing` 和 `Auto Deployable` 时，血量低于 85% 且快捷栏有 Zombie Sword，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
+开启 `Auto Healing` 后，末影人战斗中血量危急时还会短暂拉开距离。
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
 
@@ -154,7 +166,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 ## 扩展其他 Slayer
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
-2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。新岛屿需实现 `switchLobby(reason)`，可按需覆盖 `onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
-3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需设置 `controlsWeapon`，并在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。默认经 Hub 返回目标岛屿换厅，可按需覆盖 `switchLobby(reason)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
+3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。通用部署和治疗由 [SlayerGear](../../utils/slayer/SlayerGear.js) 处理，可通过 `gearClass` 指定子类来增加武器技能。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 
 T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。
