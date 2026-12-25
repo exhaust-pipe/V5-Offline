@@ -27,7 +27,7 @@ class PathAote {
         this.MIN_GAIN_RELAX_IN_FLUID_DISTANCE = 4;
     }
 
-    onPathTick(rotations, flying = false) {
+    onPathTick(rotations, flying = false, pathFlags = null) {
         if (!rotations || !rotations.boxPositions || !rotations.rotationActive || rotations.complete) return;
 
         const player = Player.getPlayer();
@@ -46,6 +46,17 @@ class PathAote {
 
         if (!flying && this.getTotalPathLength(rotations) < this.MINIMUM_TOTAL_PATH_LENGTH) {
             return this.debug(`total path too short (<${this.MINIMUM_TOTAL_PATH_LENGTH})`);
+        }
+
+        if (!flying && pathFlags) {
+            const index = Jump.lastNearestIndex;
+            if (index < 0) return;
+            const lowWater = Jump.FLAG_FLUID_FEET | Jump.FLAG_LOW_HEADROOM;
+            for (let i = index; i <= index + this.AOTE_MIN_GAIN && i < pathFlags.length; i++) {
+                if ((pathFlags[i] & lowWater) !== lowWater) continue;
+                this.restoreOriginalSlot();
+                return this.debug('low bridge');
+            }
         }
 
         const slot = this.findAoteSlot();

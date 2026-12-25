@@ -39,7 +39,6 @@ export function beginMovement(inFluid = false, advance = true) {
     if (!player || backupTicks > 0) return;
     if (inFluid) {
         Client.setKey('sprint', false);
-        Client.setKey('space', true);
     } else if (!player.isSprinting()) {
         Client.setKey('sprint', true);
     }

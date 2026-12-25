@@ -296,13 +296,18 @@ class Finder {
                     this.recalculate('invalid_walk_look_points');
                     return;
                 }
-                Aote.onPathTick(Rotations);
+                Aote.onPathTick(Rotations, false, result.path_flags);
                 Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits);
                 this.applyPathRuntimeHints(result);
 
                 const inFluid = Jump.isPlayerInFluid();
                 const index = Jump.lastNearestIndex;
                 const enteringFluid = index >= 0 && result.path_flags.slice(index, index + 8).some((flags) => flags & Jump.FLAG_FLUID_FEET);
+                if (inFluid && index >= 0 && !enteringFluid && result.path[index].y >= Math.floor(Player.getY()) + 2) {
+                    // A teleport can land below the deck while the old route still follows its top.
+                    this.recalculate('below_walk_path');
+                    return;
+                }
                 if (inFluid || enteringFluid || NonChangeRecovery.fluidProgress) {
                     Recovery.stop();
                     if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid, Rotations.isNearPathEnd(1))) {
@@ -1013,7 +1018,6 @@ class Finder {
 
         const fluidFeet = result.path_flag_bits?.[0] ?? Jump.FLAG_FLUID_FEET;
         const water = result.path_flags.map((flags) => !!(flags & fluidFeet));
-        const hasWater = water.some(Boolean);
         const nodes = [];
         let keyIndex = 0;
         result.path.forEach((node, i) => {
@@ -1026,7 +1030,7 @@ class Finder {
             if (PathConfig.RENDER_KEY_NODES && nodes.length) {
                 Render3D.drawStyledBoxes(nodes, new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
             }
-            if (PathConfig.RENDER_FLOATING_SPLINE && !hasWater && !NonChangeRecovery.fluidProgress) Spline.drawFloatingSpline(splinePath);
+            if (PathConfig.RENDER_FLOATING_SPLINE) Spline.drawFloatingSpline(splinePath);
             if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints();
         });
     }

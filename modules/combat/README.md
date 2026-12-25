@@ -96,7 +96,9 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 前往洞口和洞内刷怪点时，通用寻路会把水面和陆地一起规划。游泳沿用陆地的视点选择和平滑转向，角色朝视线方向前进，在急转弯时先松开前进键转头。水中受阻时会先对准附近节点，仍无进展时沿来路后退，临时避开受阻点重新寻路。跨越深水需要带有水面寻路支持的 V5Loader。
 
-在 `Settings → Pathfinding` 中打开 `Render Key Nodes` 可查看蓝色关键节点和出入水位置，打开 `Render Look Points` 可查看紫色视点。跨水路线即使开启 `Render Floating Spline` 也不会画线。
+水面上只有一格空气时，角色会降低浮水高度，游出桥底再上岸。若传送到紧贴水面的桥板下，寻路会尝试从连续的两格深水中游到有空气的位置。低桥通行需要同时更新脚本和 V5Loader，并重启客户端。
+
+水陆路线共用 `Settings → Pathfinding` 中的渲染开关。`Render Key Nodes` 显示蓝色关键节点和出入水位置，`Render Floating Spline` 用青色直线段连接路径点，`Render Look Points` 显示紫色视点。
 
 `Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
 
