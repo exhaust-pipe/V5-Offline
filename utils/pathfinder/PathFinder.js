@@ -303,14 +303,13 @@ class Finder {
                 const inFluid = Jump.isPlayerInFluid();
                 const index = Jump.lastNearestIndex;
                 const enteringFluid = index >= 0 && result.path_flags.slice(index, index + 8).some((flags) => flags & Jump.FLAG_FLUID_FEET);
-                if (inFluid || enteringFluid || Rotations.swimTarget) {
+                if (inFluid || enteringFluid || NonChangeRecovery.fluidProgress) {
                     Recovery.stop();
-                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid)) {
+                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid, Rotations.isNearPathEnd(1))) {
                         this.recalculate('fluid_stall');
                         return;
                     }
-                    Rotations.swimTarget = NonChangeRecovery.getFluidTarget(Rotations);
-                    Movement.beginMovement(Rotations.swimTarget, inFluid);
+                    Movement.beginMovement(inFluid, Rotations.advance);
                     return;
                 }
 
@@ -987,9 +986,7 @@ class Finder {
     createSplinePath(path) {
         if (!path) return null;
         const nodes = path.path_between_key_nodes?.length ? path.path_between_key_nodes : path.keynodes;
-        const fluidFeet = path.path_flag_bits?.[0] ?? Jump.FLAG_FLUID_FEET;
-        const isFluid = this.isFly ? null : (i) => path.path_flags[i] & fluidFeet;
-        return nodes?.length ? Spline.generateSpline(nodes, 1, isFluid) : null;
+        return nodes?.length ? Spline.generateSpline(nodes, 1) : null;
     }
 
     getCachedWalkSplinePath(result) {
@@ -1029,8 +1026,8 @@ class Finder {
             if (PathConfig.RENDER_KEY_NODES && nodes.length) {
                 Render3D.drawStyledBoxes(nodes, new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
             }
-            if (PathConfig.RENDER_FLOATING_SPLINE) Spline.drawFloatingSpline(splinePath, !hasWater);
-            if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints(Rotations.swimTarget, hasWater);
+            if (PathConfig.RENDER_FLOATING_SPLINE && !hasWater && !NonChangeRecovery.fluidProgress) Spline.drawFloatingSpline(splinePath);
+            if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints();
         });
     }
 

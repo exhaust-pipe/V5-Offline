@@ -130,7 +130,7 @@ class PathNonChangeRecovery {
         this.resetTracking();
     }
 
-    trackFluidProgress(path, nearestIndex, inFluid) {
+    trackFluidProgress(path, nearestIndex, inFluid, onLastSegment) {
         const player = Player.getPlayer();
         if (!player) return false;
 
@@ -144,7 +144,9 @@ class PathNonChangeRecovery {
 
         // A jump can briefly leave the fluid and touch the lip before falling back in.
         this.fluidExitTicks = !inFluid && player.onGround() ? this.fluidExitTicks + 1 : 0;
-        if (this.fluidExitTicks >= this.FLUID_EXIT_TICKS) {
+        // Switching to the last land look point can finish rotations before we reach the bank goal.
+        const finishing = onLastSegment && this.nonChangeTicks < this.FLUID_EXIT_TICKS;
+        if (this.fluidExitTicks >= this.FLUID_EXIT_TICKS && !finishing) {
             this.resetTracking();
             return false;
         }
@@ -169,6 +171,7 @@ class PathNonChangeRecovery {
         const distance = Math.hypot(node.x + 0.5 - x, node.z + 0.5 - z);
         if (!previous || index > previous.index || distance < previous.distance - this.FLUID_PROGRESS_DELTA) {
             this.fluidProgress = {
+                path,
                 index,
                 distance,
                 maxY: y,
@@ -215,12 +218,6 @@ class PathNonChangeRecovery {
         }
 
         return false;
-    }
-
-    getFluidTarget(rotations) {
-        if (!this.fluidProgress) return null;
-        const { index, target } = this.fluidProgress;
-        return index <= this.preciseUntil ? target : (rotations.getSwimLookahead(target) ?? target);
     }
 
     resetTracking() {

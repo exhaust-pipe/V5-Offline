@@ -94,9 +94,9 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 `Farm Area` 默认选中 Ruins。选择 Moonglade Marsh 时，请在快捷栏备好 Superboom TNT 或 InfiniBoom™ TNT。模块会通过 `/warp galatea` 传送，走到 `(-629, 89, 44)` 附近。若通道封闭，会朝 +Z 方向用 TNT 右键点击墙面（X 为 −631 至 −629，Y 为 90 至 92，Z 为 46）。通道打开后继续前往 `(-615, 73, 71)` 附近的 [Restless Cave](https://hypixelskyblock.minecraft.wiki/w/Restless_Cave)，猎杀 Restless Spirit 和 Poochtergeist。
 
-前往洞口和洞内刷怪点时，通用寻路会把水面和陆地一起规划。角色会沿平滑曲线游向目标岸，在墙角缩短前瞻距离。水中受阻时会先沿原始节点尝试通过，仍无进展时沿来路后退，临时避开受阻点重新寻路。跨越深水需要带有水面寻路支持的 V5Loader。
+前往洞口和洞内刷怪点时，通用寻路会把水面和陆地一起规划。游泳沿用陆地的视点选择和平滑转向，角色朝视线方向前进，在急转弯时先松开前进键转头。水中受阻时会先对准附近节点，仍无进展时沿来路后退，临时避开受阻点重新寻路。跨越深水需要带有水面寻路支持的 V5Loader。
 
-在 `Settings → Pathfinding` 中可分别打开 `Render Key Nodes`、`Render Floating Spline` 和 `Render Look Points`。蓝框标记关键节点和出入水位置，青线表示拟合路线，紫色标记表示视点，黄色标记表示当前游泳的引导点。
+在 `Settings → Pathfinding` 中打开 `Render Key Nodes` 可查看蓝色关键节点和出入水位置，打开 `Render Look Points` 可查看紫色视点。跨水路线即使开启 `Render Floating Spline` 也不会画线。
 
 `Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
 

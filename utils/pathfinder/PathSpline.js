@@ -9,21 +9,14 @@ let cachedLookPoints = [];
 let renderedPath = null;
 let renderedPoints = [];
 
-export function generateSpline(nodes, tolerance = 10, isFluid = null) {
+export function generateSpline(nodes, tolerance = 10) {
     if (!nodes || nodes.length < 2) return [];
     const raw = nodes.map((node) => ({ x: node.x ?? node[0], y: node.y ?? node[1], z: node.z ?? node[2] }));
-    if (isFluid) {
-        for (let i = 0; i < raw.length; i++) {
-            if (!isFluid(i)) continue;
-            // Keep the approach and landing intact so smoothing cannot skip a narrow entrance.
-            for (let j = Math.max(0, i - 7); j <= Math.min(raw.length - 1, i + 3); j++) raw[j].swim = true;
-        }
-    }
     const simplified = [raw[0]];
     for (let i = 1; i < raw.length - 1; i++) {
         const previous = simplified[simplified.length - 1];
         const point = raw[i];
-        if (point.swim || Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z) > tolerance) simplified.push(point);
+        if (Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z) > tolerance) simplified.push(point);
     }
     simplified.push(raw[raw.length - 1]);
 
@@ -34,25 +27,9 @@ export function generateSpline(nodes, tolerance = 10, isFluid = null) {
         const dx = end.x - start.x;
         const dy = end.y - start.y;
         const dz = end.z - start.z;
-        const swim = start.swim && end.swim;
-        const steps = swim ? 4 : Math.ceil(Math.hypot(dx, dy, dz) / 0.4);
+        const steps = Math.ceil(Math.hypot(dx, dy, dz) / 0.4);
         for (let step = 0; step < steps; step++) {
-            const t = step / steps;
-            const point = { x: start.x + dx * t, y: start.y + dy * t, z: start.z + dz * t };
-            if (swim) {
-                point.swim = true;
-                const corner = t < 0.5 ? i : i + 1;
-                const a = simplified[corner - 1];
-                const b = simplified[corner];
-                const c = simplified[corner + 1];
-                // Quadratic B-spline on level stretches only. Keep the exact entry and exit heights.
-                if (a?.swim && c?.swim && a.y === b.y && b.y === c.y) {
-                    const weight = 0.5 * (t - 0.5) ** 2;
-                    point.x += (a.x + c.x - 2 * b.x) * weight;
-                    point.z += (a.z + c.z - 2 * b.z) * weight;
-                }
-            }
-            path.push(point);
+            path.push({ x: start.x + (dx * step) / steps, y: start.y + (dy * step) / steps, z: start.z + (dz * step) / steps });
         }
     }
     path.push(simplified[simplified.length - 1]);
@@ -86,31 +63,18 @@ const appendLookPoint = (points, point) => {
     else points.push(point);
 };
 
-const lookPoint = (point) => {
-    const offset = point.swim ? 0.5 : 0;
-    return { x: point.x + offset, y: point.y + 2.62, z: point.z + offset };
-};
-
 export function createLookPoints(path, minInterval = 1.2, maxInterval = 8) {
     if (!path || path.length < 2) return [];
     if (path === lastPath) return cachedLookPoints;
     lastPath = path;
 
-    const points = [lookPoint(path[0])];
+    const points = [{ x: path[0].x, y: path[0].y + 2.62, z: path[0].z }];
     let lastPlaced = path[0];
     let lastDirection = null;
 
     for (let i = 1; i < path.length - 1; i++) {
         const current = path[i];
         const distance = Math.hypot(current.x - lastPlaced.x, current.y - lastPlaced.y, current.z - lastPlaced.z);
-        if (current.swim) {
-            if (distance >= 0.7 || !lastPlaced.swim) {
-                points.push(lookPoint(current));
-                lastPlaced = current;
-                lastDirection = null;
-            }
-            continue;
-        }
         const previous = path[Math.max(0, i - 4)];
         const next = path[Math.min(path.length - 1, i + 4)];
         const before = { x: current.x - previous.x, z: current.z - previous.z };
@@ -147,36 +111,28 @@ export function createLookPoints(path, minInterval = 1.2, maxInterval = 8) {
     }
 
     const end = path[path.length - 1];
-    if (end.swim && points.length === 1) points.push(lookPoint(end));
-    else appendLookPoint(points, lookPoint(end));
+    appendLookPoint(points, { x: end.x, y: end.y + 2.62, z: end.z });
     cachedLookPoints = points;
     return points;
 }
 
-export function drawLookPoints(swimTarget = null, hasWater = false) {
+export function drawLookPoints() {
     if (!cachedLookPoints.length || !Player.getPlayer()) return;
     const playerX = Player.getX();
     const playerZ = Player.getZ();
-    const size = hasWater ? 0.11 : 0.4;
     const positions = cachedLookPoints
         .filter((point) => Math.abs(point.x - playerX) < 64 && Math.abs(point.z - playerZ) < 64)
-        .filter(
-            (point) => !swimTarget || (Math.hypot(point.x - playerX, point.z - playerZ) > 1 && Math.hypot(point.x - swimTarget.x, point.z - swimTarget.z) > 0.2)
-        )
-        .map((point) => new Vec3d(point.x, point.y + (hasWater ? -size / 2 : 0.2), point.z));
-    Render3D.drawSizedBoxes(positions, size, size, size, new RenderColor(255, 0, 255, 180), true, 1, !hasWater);
-    if (swimTarget && Math.hypot(swimTarget.x - playerX, swimTarget.z - playerZ) > 0.45) {
-        Render3D.drawSizedBox(new Vec3d(swimTarget.x, swimTarget.y - 0.08, swimTarget.z), 0.16, 0.16, 0.16, new RenderColor(255, 192, 32, 200), true, 1, false);
-    }
+        .map((point) => new Vec3d(point.x, point.y + 0.2, point.z));
+    Render3D.drawSizedBoxes(positions, 0.4, 0.4, 0.4, new RenderColor(255, 0, 255, 180), true, 1, true);
 }
 
-export function drawFloatingSpline(path, depth = true) {
+export function drawFloatingSpline(path) {
     if (!path || path.length < 2) return;
     if (renderedPath !== path) {
         renderedPoints = path.map((point) => new Vec3d(point.x + 0.5, point.y + 2.62, point.z + 0.5));
         renderedPath = path;
     }
-    Render3D.drawLines(renderedPoints, new RenderColor(0, 255, 255, 255), 3, depth);
+    Render3D.drawLines(renderedPoints, new RenderColor(0, 255, 255, 255), 3, true);
 }
 
 export function clearSplineCache() {
