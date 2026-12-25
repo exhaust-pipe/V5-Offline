@@ -155,9 +155,13 @@ class PathNonChangeRecovery {
         if (index < 0) return false;
 
         let node = path[index];
-        if (index + 1 < path.length && Math.hypot(node.x + 0.5 - x, node.z + 0.5 - z) < this.FLUID_NODE_RADIUS) {
+        const next = path[index + 1];
+        const dx = x - node.x - 0.5;
+        const dz = z - node.z - 0.5;
+        // A drop into water can leave the nearest node behind the swimmer on the bank.
+        if (next && (Math.hypot(dx, dz) < this.FLUID_NODE_RADIUS || dx * (next.x - node.x) + dz * (next.z - node.z) > 0)) {
             index++;
-            node = path[index];
+            node = next;
         }
 
         const distance = Math.hypot(node.x + 0.5 - x, node.z + 0.5 - z);

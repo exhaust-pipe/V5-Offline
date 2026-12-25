@@ -1,9 +1,11 @@
 import { finiteNumber } from '../../Math';
+import { setKeysForStraightLineCoords } from '../../player/Movement';
 import { onPathTick } from '../PathExecutor';
 
 let forceJumpTicks = 0;
 let backupTicks = 0;
 let backupCallback = null;
+let swimming = false;
 
 onPathTick(() => {
     if (forceJumpTicks > 0) {
@@ -24,13 +26,23 @@ onPathTick(() => {
     }
 });
 
-export function beginMovement() {
+export function beginMovement(swimTarget = null, inFluid = false) {
     const player = Player.getPlayer();
-    if (!player) return;
-    if (backupTicks <= 0) {
-        if (!player.isSprinting()) Client.setKey('sprint', true);
-        Client.setKey('w', true);
+    if (!player || backupTicks > 0) return;
+    if (swimTarget) {
+        swimming = true;
+        Client.setKey('sprint', false);
+        const jump = inFluid || Client.isKeyDown('space');
+        setKeysForStraightLineCoords(swimTarget.x, Player.getY(), swimTarget.z, false, false);
+        Client.setKey('space', jump);
+        return;
     }
+    if (swimming) {
+        for (const key of ['a', 's', 'd']) Client.setKey(key, false);
+        swimming = false;
+    }
+    if (!player.isSprinting()) Client.setKey('sprint', true);
+    Client.setKey('w', true);
 }
 
 export const forceJump = (ticks = 4) => (forceJumpTicks = Math.max(0, Math.floor(finiteNumber(ticks))));
@@ -48,6 +60,7 @@ export function backup(ticks, onComplete) {
 export const isRecovering = () => forceJumpTicks > 0 || backupTicks > 0;
 
 export function stopMovement() {
+    swimming = false;
     forceJumpTicks = 0;
     backupTicks = 0;
     backupCallback = null;

@@ -299,17 +299,22 @@ class Finder {
                 Aote.onPathTick(Rotations);
                 Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits);
                 this.applyPathRuntimeHints(result);
-                Movement.beginMovement();
 
                 const inFluid = Jump.isPlayerInFluid();
-                if (inFluid || NonChangeRecovery.getFluidTarget()) {
+                const index = Jump.lastNearestIndex;
+                // Follow the raw approach around walls before the smoothed path cuts across the bank.
+                const enteringFluid = index >= 0 && result.path_flags.slice(index, index + 8).some((flags) => flags & Jump.FLAG_FLUID_FEET);
+                if (inFluid || enteringFluid || NonChangeRecovery.getFluidTarget()) {
                     Recovery.stop();
-                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, Jump.lastNearestIndex, inFluid)) {
+                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid)) {
                         this.recalculate('fluid_stall');
+                        return;
                     }
+                    Movement.beginMovement(NonChangeRecovery.getFluidTarget(), inFluid);
                     return;
                 }
 
+                Movement.beginMovement();
                 if (this.recalculateAttempts > 0 && Recovery.hasMadeProgress()) {
                     if (PathConfig.PATHFINDING_DEBUG) {
                         Chat.messagePathfinder('§aUnstuck!');
@@ -654,8 +659,13 @@ class Finder {
                 if (dy < -(this.walkArrivalHeightTolerance ?? 0.1) || dy > (this.walkArrivalHeightTolerance ?? 5.5)) continue;
             }
 
-            if (this.isFly || player.onGround()) {
-                return true;
+            if (this.isFly || player.onGround()) return true;
+            if (player.isInWater() && Math.floor(pY) === Math.floor(destY) + 1) {
+                const path = this.cachedPathResult?.path;
+                const last = path?.[path.length - 1];
+                if (last && last.x === Math.floor(destX) && last.y === Math.floor(destY) && last.z === Math.floor(destZ)) {
+                    return !!(this.cachedPathResult.path_flags[path.length - 1] & Jump.FLAG_FLUID_FEET);
+                }
             }
         }
         return false;
@@ -791,7 +801,7 @@ class Finder {
 
         const playerPoint = [start.x, start.y, start.z];
 
-        if (!this.isFly) {
+        if (!this.isFly && !Player.getPlayer().isInWater()) {
             const variantPoint = this.getVariantWalkStart(playerPoint, this.pathVariantSeed);
             if (variantPoint) {
                 points.push(variantPoint);
