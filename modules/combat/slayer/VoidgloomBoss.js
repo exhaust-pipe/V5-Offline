@@ -1,11 +1,11 @@
 import { ClipContext } from '../../../utils/Constants';
 import { angleToPlayer } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
+import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { MeleeMovement } from '../../../utils/slayer/SlayerMovement';
 import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
@@ -16,7 +16,6 @@ import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
-const PATH_RETRY_MS = 750;
 
 function bowAim(boss, offset) {
     const player = Player.getPlayer();
@@ -45,20 +44,12 @@ function bowAim(boss, offset) {
     return visible(aim) ? aim : high;
 }
 
-function setSneak(pressed) {
-    // With toggle sneak, another press flips the state and releasing the key alone does nothing.
-    if (pressed && Client.isKeyDown('shift')) return;
-    Client.setKey('shift', pressed);
-    if (!pressed && Client.isKeyDown('shift')) Client.getMinecraft().options.keyShift.setDown(true);
-}
-
 export class VoidgloomBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, gearClass: VoidgloomGear, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
         this.mechanic = null;
-        this.combatOptions.onPathFailure = () => (this.retryPathAt = Date.now() + PATH_RETRY_MS);
         if (config.shortbow) {
-            this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isMeleeStepSafe(point));
+            this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isSpacingStepSafe(point));
         }
     }
 
@@ -71,18 +62,11 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
         this.bowProgressAt = 0;
-        this.retryPathAt = 0;
         this.nextRecoveryAt = 0;
         this.recoverUntil = 0;
     }
 
-    isMeleeStepSafe(point) {
-        if (!super.isMeleeStepSafe(point)) return false;
-        return !this.config.sneak || !this.target || this.movement.canSeeWhileSneaking(this.target.toMC(), point);
-    }
-
     pause() {
-        this.retryPathAt = 0;
         this.setMechanic(null);
         setSneak(false);
         Client.setKey('sprint', false);
@@ -103,6 +87,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowProgressAt = 0;
             this.bowMovement.reset();
         }
+        this.terrain.reset();
         this.movement?.stop();
         if (name && name !== 'HITSHIELD') setSneak(false);
         this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
@@ -119,7 +104,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         // A confirmed beacon remains urgent even if the boss briefly falls out of the target list.
         const glyph = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
         if (!this.tracker || this.tracker.ownerMismatch || (!position && !glyph)) {
-            this.retryPathAt = 0;
+            this.terrain.reset();
             this.gear.pending = null;
             if (this.tracker && this.tracker.ownerMismatch) {
                 this.target = null;
@@ -154,7 +139,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
                 Rotations.lookAtVector(head, { ...this.config.bossRotation, precision: 1 });
             } else CombatBot.trackTarget();
             if (radiation) this.laserMovement.move(position, this.lasers, jump, now);
-            else this.movement.keepDistance(position, distance.distanceFlat, 2.5);
+            else this.terrain.keepDistance(position, distance.distanceFlat, 2.5);
             return this.defend(now, distance.distance);
         }
 
@@ -167,7 +152,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.setMechanic('RECOVERY');
             this.status = 'Recovering health';
             CombatBot.trackTarget();
-            this.movement.keepDistance(position, distance.distanceFlat, 5);
+            this.terrain.keepDistance(position, distance.distanceFlat, 5);
             return this.defend(now, distance.distance);
         }
 
@@ -184,78 +169,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
         this.setMechanic(null);
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
-        if (Pathfinder.isPathing()) {
-            setSneak(false);
-            this.gear.pending = null;
-            return Aote.originalSlot === -1 && !ensureHeldSlot(this.config.combatSlot);
-        }
-        if (this.gear.support(now, distance.distance, this.tracker)) {
-            setSneak(this.config.sneak);
-            Client.stopMovement();
-            CombatBot.trackTarget();
-            return true;
-        }
-        if (!ensureHeldSlot(this.config.combatSlot)) {
-            setSneak(this.config.sneak);
-            return true;
-        }
-        if (this.movement.stepOffPane(position)) {
-            setSneak(false);
-            CombatBot.trackTarget();
-            CombatBot.tryAttack(distance.distance);
-            return true;
-        }
-
-        const detour = CombatBot.needsDetour(position, distance);
-        const needsPath = detour || CombatBot.needsPath(distance);
-        const crouchBlocked = this.config.sneak && !detour && !this.movement.canSeeWhileSneaking(boss);
-        if (!detour && distance.distanceFlat <= CombatBot.attackRange + 1) {
-            const box = boss.getBoundingBox();
-            const checkBody = needsPath || crouchBlocked || !World.getWorld().noBlockCollision(boss, box);
-            if (checkBody && this.attackExposed(target, box, position, distance)) return true;
-        }
-        // Starting a path stands us up, which can restore eye contact and immediately cancel the path.
-        if (crouchBlocked && distance.distance <= CombatBot.attackRange + 0.35) {
-            const moving = this.movement.stepIntoView(boss);
-            setSneak(moving);
-            CombatBot.trackTarget();
-            if (moving || Player.isSneaking()) return true;
-        }
-        if (needsPath) {
-            setSneak(false);
-            if (now >= this.retryPathAt) return false;
-            CombatBot.trackTarget();
-            this.movement.approachAfterPathFailure(position);
-            return true;
-        }
-        this.retryPathAt = 0;
-        const spacing = this.meleeMovement && this.meleeMovement.observe(target, distance.distance);
-        setSneak(this.config.sneak && !crouchBlocked && (spacing || !this.movement.shouldStepDown(boss, distance.distanceFlat)));
-        CombatBot.engage(position, distance);
-        return true;
-    }
-
-    attackExposed(target, box, position, distance) {
-        const player = Player.getPlayer();
-        const reach = Math.min(CombatBot.attackRange + 0.5, player.entityInteractionRange());
-        const hit = Raytrace.isLookingAtEntity(target, reach, true);
-        const crouched = this.config.sneak && this.movement.meleeAim(box, reach, true);
-        if (hit) {
-            setSneak(this.config.sneak && (Player.isSneaking() || !!crouched));
-            CombatBot.engage(position, { ...distance, distance: Math.sqrt(box.distanceToSqr(player.getEyePosition())) });
-            return true;
-        }
-        const aim = crouched || this.movement.meleeAim(box, reach, false);
-        if (!aim) return false;
-        setSneak(!!crouched);
-        Client.stopMovement();
-        Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
-        return true;
-    }
-
-    defend(now, distance) {
-        if (!this.gear.support(now, distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
-        return true;
+        return this.fightMelee(target, position, distance, now);
     }
 
     tryBow(target, position, distance, now) {
@@ -266,7 +180,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const { hits, shieldRound } = this.tracker;
         if (this.bowStalledRound === shieldRound || distance.distance > 16) return false;
         const boss = target.toMC();
-        const visible = this.config.sneak ? this.movement.canSeeWhileSneaking(boss) : CombatBot.canSeeTarget(target);
+        const visible = this.config.sneak ? this.terrain.canSeeWhileSneaking(boss) : CombatBot.canSeeTarget(target);
         if (!visible) return false;
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
@@ -281,8 +195,8 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const aim = bowAim(boss, this.config.bowAimOffset);
         if (!aim) return false;
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
-        const backingUp = this.bowMovement.observe(target, distanceFlat) || this.movement.paneExit;
-        const steppingDown = backingUp && this.movement.stepOffPane(position, boss);
+        const backingUp = this.bowMovement.observe(target, distanceFlat) || this.terrain.paneExit;
+        const steppingDown = backingUp && this.terrain.stepOffPane(position, boss);
         setSneak(this.config.sneak && !steppingDown);
         if (!steppingDown && !this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
         if (this.gear.support(now, distance.distance, this.tracker)) {

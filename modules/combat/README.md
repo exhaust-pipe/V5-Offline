@@ -34,6 +34,16 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
+## Boss 战的地形处理
+
+所有 Slayer 的各等级 Boss 战默认检查地形。关闭 `Extra Boss Movement` 只会关闭主动拉开距离的近战走位，仍会检查攻击视线、台阶和落脚点。
+
+- 攻击距离按玩家眼睛到 Boss 碰撞箱的距离判断，走位距离按双方脚下坐标判断。Boss 被台阶或墙角挡住时，先找射程内露出的身体部位。没有可命中的位置时，尝试向周围八个方向小步移动，恢复视线。
+- 直接追击时检查前方的碰撞箱、头顶空间和落差。能迈过的台阶直接走，遇到需要跳跃且能跳过的障碍才起跳。近战已经可以命中时，Boss 腾空或玩家贴墙都不会单独触发跳跃。
+- 站在普通或染色玻璃板上且 Boss 在下方时，先检查下方的支撑和停步空间，安全时才走下去。下撤最多下降 5 格。
+- 主动拉开距离时会检查实际位移。撞墙或连续几刻走不动时，暂时避开受阻方向，尝试短步和绕行。需要先靠近 Boss 才能绕开障碍时，会预先检查拐点和后续退路。未潜行时也会检查朝低处后撤的路线。
+- 常规追击寻路失败后，保留仍然有效的目标，先尝试绕障或跨过台阶。0.75 秒后仍需寻路时，按 Boss 的当前位置重试。追击途中一旦可以命中，便交回近战。Zombie V 追击和撤离时另行检查危险区域和整条路线。
+
 ## Failsafe 处理
 
 三种 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
@@ -86,7 +96,7 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 `Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
 
-[V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间只攻击被附身的狼。
+[V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间只攻击被附身的狼。另一只狼持续挡住准星时，模块会等待一次 `Slayer Click Delay (ms)`，再尝试小步移动到能直接命中目标的位置。
 
 本体的 X、Z 坐标不变且 Y 上升超过 1.5 格时，模块判定为附身前摇并暂停攻击。每次前摇开始时，若本体可见，模块会等概率选择持续注视本体或看向本体四周的一个随机位置。若本体隐身或被遮挡，模块会看向附近的随机位置，本次前摇内不再追踪本体。
 
@@ -112,8 +122,6 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
 
-追击 Boss 寻路失败时，只要目标仍然有效，模块就会保持锁定，先尝试绕开障碍或跳上台阶。若 0.75 秒后仍需寻路，再按 Boss 的当前位置重试。追击途中恢复视线且能直接接近时会立即恢复战斗。
-
 | 选项                    | 默认 | 生效条件与行为                                                                            |
 | ----------------------- | ---- | ----------------------------------------------------------------------------------------- |
 | Bow Hitshield           | 关   | 用 Terminator 或 Juju Shortbow 瞄准 Boss 碰撞箱可见下沿，距离过近时持弓后撤并尝试绕开障碍 |
@@ -129,19 +137,13 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 开启召唤后，每轮护盾开始时先站立使用 Reaper Scythe、Summoning Ring 或 Necromancer Sword，避免潜行右键打开灵魂管理菜单。缺少召唤物品或法力不足时跳过本轮召唤。启用 `Final Destination` 时，进入近战或短弓破盾就按住潜行。
 
-Boss 陷入地板时，近战会检查实际攻击距离内露出的身体部位。即使 Boss 的眼睛被方块挡住，仍会转向能命中的位置。开启 `Final Destination` 时优先选择潜行也能命中的位置。
-
 短弓默认瞄准碰撞箱与地面的交界处。调高 `Bow Aim Offset (blocks)` 可让准星上移。若偏移后的位置被挡住，仍瞄准可见下沿。准星与碰撞箱之间有方块遮挡时不会射击。
 
 短弓破盾会独立使用 `Extra Boss Movement` 的走位逻辑，无需开启近战走位。水平距离小于 3 格时开始后撤，超过 6 格时停止，中间保持原状态。瞬移未开启、冷却中或找不到落点时会步行拉开距离。缺弓、看不到目标或超过 16 格时会改用近战。持弓就绪后，若连续 2 秒护盾数没有变化，本轮改用近战。近距离后撤时，每拉开至少 0.5 格会重新计时，困在台沿时也能切回近战。
 
-近战走位和短弓后撤都会检查实际位移。撞墙或连续几刻走不动时，模块会暂时避开受阻方向。后方和两侧都受阻时，会先检查拐点和转向后的退路。确认沿途能安全落脚后，才会短暂靠近 Boss，绕到空旷的一侧再拉开距离。关闭 `Final Destination` 时，若 Boss 站在低处且同层无路可退，也会检查可下行的退路，最多下降 5 格，且不会主动退到 Boss 脚下高度以下。
-
-启用 `Final Destination` 后，走位会预先检查潜行时的视线。墙角遮住 Boss 的眼睛时，只要仍能命中身体就继续攻击。无法命中时会尝试小步移动恢复视线。若没有可走的位置且只有站立才能看到 Boss，近战会保持站立，直到可以潜行攻击。
+启用 `Final Destination` 后，近战优先使用潜行也能命中的位置。只有站立时才能命中 Boss 时，模块会松开潜行，直到可以恢复潜行攻击。短弓后撤也会检查受阻方向和玻璃板下的落脚点。
 
 追击超出近战范围的 Boss 时，若潜行会卡在边缘，模块会检查前方落脚点。确认落差不超过 5 格且有足够的停步空间时，会临时松开潜行，离开边缘后恢复。回血或单独注视头颅时，优先在同一高度后撤，无路时再检查低处的落脚点。
-
-近战或短弓后撤时，若脚下是普通或染色玻璃板且 Boss 在低处，模块会检查周围 8 个方向。找到落差不超过 5 格且能安全停步的路线后，会短暂松开潜行走下玻璃板。中途踩到下方凸块的边缘时，会沿原方向重新检查落脚点。此处理无需开启 `Extra Boss Movement`。
 
 Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
 
@@ -171,6 +173,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
 2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。默认经 Hub 返回目标岛屿换厅，可按需覆盖 `switchLobby(reason)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
-3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。通用部署和治疗由 [SlayerGear](../../utils/slayer/SlayerGear.js) 处理，可通过 `gearClass` 指定子类来增加武器技能。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
+3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。默认近战由 `fightMelee()` 调用 [SlayerTerrain](../../utils/slayer/SlayerTerrain.js) 检查视线和落脚点。专属机制结束后可回到默认近战。需要独立寻路时，参照 [AtonedHorrorBoss](slayer/AtonedHorrorBoss.js) 复用 `meleeHit()`、`moveOnTerrain()` 和 `trackForAttack()`，并通过 `isMeleeStepSafe()` 排除危险位置。
+4. 通用部署和治疗由 [SlayerGear](../../utils/slayer/SlayerGear.js) 处理，可通过 `gearClass` 指定子类来增加武器技能。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 
 T4 战斗机制参考 [tiger3123/AutoVoidgloom-Hypixel-Skyblock](https://github.com/tiger3123/AutoVoidgloom-Hypixel-Skyblock)，按 V5 的 Combat Bot、Pathfinder、FastEtherwarp 和 Rotations 接口实现。[上游 MIT 许可](slayer/AutoVoidgloom.LICENSE) 随包保留。

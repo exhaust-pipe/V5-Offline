@@ -1,8 +1,7 @@
-import { BP, ClipContext, System, Vec3d, ZombieEntity } from '../../../utils/Constants';
+import { BP, System, ZombieEntity } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
-import { Rotations } from '../../../utils/player/Rotations';
 import { CombatBot } from '../CombatBot';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
@@ -46,7 +45,11 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
     }
 
     isMeleeStepSafe(point) {
-        return super.isMeleeStepSafe(point) && !this.isNearDangerousBlocks(point);
+        if (!super.isMeleeStepSafe(point) || this.isNearDangerousBlocks(point)) return false;
+        if (!this.movement) return true;
+        // A safe landing can still take us through a blast at the height of the ledge.
+        const y = Player.getY();
+        return point.y === y || !this.tracker.risk({ x: point.x, y, z: point.z });
     }
 
     pause() {
@@ -106,11 +109,12 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
                 position = null;
                 target = null;
             }
-            const state = this.move(target, position, player, risk, now);
+            const hit = position && !this.tracker.center && this.meleeHit(target);
+            const state = this.move(target, position, player, risk, now, hit);
             CombatBot.setState(state);
             this.status = state;
             if (this.tracker.center) this.status += ' ' + (Math.max(0, this.tracker.deadline - now) / 1000).toFixed(1) + 's';
-            this.useWeapon(target, position, state, now);
+            this.useWeapon(target, position, state, now, hit);
         }
         if (stats) {
             stats.sample(
@@ -128,8 +132,8 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         return true;
     }
 
-    useWeapon(target, position, state, now) {
-        if (position && !this.goal) CombatBot.trackTarget();
+    useWeapon(target, position, state, now, hit) {
+        const aimed = position && !this.goal && this.trackForAttack(target, hit);
         const pathOwnsSlot = this.goal && (!Pathfinder.validatedPathResult || CombatBot.getDistanceToPlayer(this.goal).distance > 15);
         if (Aote.originalSlot !== -1 || pathOwnsSlot) {
             this.gear.pending = null;
@@ -139,18 +143,11 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return;
         }
         if (this.gear.support(now, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity)) return;
-        if (
-            !ensureHeldSlot(this.config.combatSlot) ||
-            !position ||
-            this.tracker.center ||
-            this.goal ||
-            state === 'BLOCKED' ||
-            !Player.getPlayer().isWithinEntityInteractionRange(target.toMC(), 0)
-        ) {
+        if (!ensureHeldSlot(this.config.combatSlot) || !aimed || state === 'BLOCKED' || !Player.getPlayer().isWithinEntityInteractionRange(target.toMC(), 0)) {
             pauseMelee();
             return;
         }
-        CombatBot.tryAttack(CombatBot.getDistanceToPlayer(position).distance);
+        CombatBot.tryAttack(hit.distance);
     }
 
     keepPath(player, mode, target, now) {
@@ -160,7 +157,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             if (goal.mode !== mode || goal.center !== this.tracker.center) return false;
         } else {
             if (mode || !target) return false;
-            if (this.canAttackFrom(goal, target)) goal.outOfReachSince = null;
+            if (this.meleeHit(target, goal)) goal.outOfReachSince = null;
             else goal.outOfReachSince ??= now;
             if (goal.outOfReachSince && now - goal.outOfReachSince >= OUT_OF_REACH_GRACE_MS) return false;
         }
@@ -172,10 +169,10 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         return !path || this.movement.checkRoute(player, path);
     }
 
-    move(target, position, player, risk, now) {
+    move(target, position, player, risk, now, hit) {
         const mode = this.movement.mode(player, risk);
         const escape = mode === 'EVACUATE' || mode === 'DODGE';
-        const inReach = !mode && position && this.canAttackFrom(player, target);
+        const inReach = !mode && !!hit;
         if (inReach || !position) this.outOfReachSince = null;
         else this.outOfReachSince ??= now;
 
@@ -212,7 +209,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return mode || 'SEARCHING';
         }
         if (this.goal) return 'PATHING';
-        if (inReach && this.meleeMovement && this.meleeMovement.move(target, position, CombatBot.getDistanceToPlayer(position))) return 'FIGHTING';
+        if (this.moveOnTerrain(target, position, inReach)) return 'FIGHTING';
         this.cancelNavigation();
         if (inReach || now - this.outOfReachSince < OUT_OF_REACH_GRACE_MS) return 'FIGHTING';
         if (now < this.nextSearchAt) return 'BLOCKED';
@@ -233,21 +230,19 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return;
         }
         const now = Date.now();
-        CombatBot.trackTarget();
-        if (!super.fightTarget(target) && Aote.originalSlot === -1 && now >= CombatBot.nextAttackAt) CombatBot.clickMouse(now);
-
+        const hit = this.meleeHit(target);
+        const ready = this.prepareWeapon(CombatBot.getDistanceToPlayer(position).distance, now);
+        if (!this.goal && ready && this.trackForAttack(target, hit)) CombatBot.tryAttack(hit.distance);
         const player = playerPosition();
         const dangerous = this.isNearDangerousBlocks();
-        const canAttack = this.canAttackFrom(player, target);
+        const canAttack = !!hit;
         this.dangerousSince = dangerous ? (this.dangerousSince ?? now) : null;
         this.outOfReachSince = canAttack ? null : (this.outOfReachSince ?? now);
         const leaveDanger = dangerous && now - this.dangerousSince >= DANGEROUS_GROUND_GRACE_MS;
-        if (this.meleeMovement && !this.goal && !dangerous && CombatBot.canSeeTarget(target)) {
-            if (this.meleeMovement.move(target, position, CombatBot.getDistanceToPlayer(position))) {
-                this.hasSafeGoal = true;
-                CombatBot.setState('FIGHTING');
-                return;
-            }
+        if (!this.goal && !dangerous && ready && this.moveOnTerrain(target, position, canAttack)) {
+            this.hasSafeGoal = true;
+            CombatBot.setState('FIGHTING');
+            return;
         }
         const holdPosition = !this.goal && !leaveDanger && (dangerous || canAttack || now - this.outOfReachSince < OUT_OF_REACH_GRACE_MS);
         const reachedFightPosition = Player.getPlayer().onGround() && this.isSafePosition(player) && (canAttack || this.goal?.escape);
@@ -260,7 +255,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
 
         if (this.goal) {
             const safe = this.isSafePosition(this.goal);
-            this.goal.outOfReachSince = this.goal.escape || this.canAttackFrom(this.goal, target) ? null : (this.goal.outOfReachSince ?? now);
+            this.goal.outOfReachSince = this.goal.escape || this.meleeHit(target, this.goal) ? null : (this.goal.outOfReachSince ?? now);
             const bossMovedAway = this.goal.outOfReachSince !== null && now - this.goal.outOfReachSince >= OUT_OF_REACH_GRACE_MS;
             if (safe && !bossMovedAway && Pathfinder.isPathing() && now - this.pathStartedAt < PATH_TIMEOUT_MS) return;
             if (safe && !bossMovedAway) this.failedGoals.set(this.goal.key, now + FAILED_GOAL_RETRY_MS);
@@ -335,7 +330,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
                     const key = `${x},${y},${z}`;
                     if (this.failedGoals.has(key)) continue;
                     const goal = this.getStandingPosition(x, y, z);
-                    if (!goal || (!escape && !this.canAttackFrom(goal, target)) || !this.isSafePosition(goal)) continue;
+                    if (!goal || (!escape && !this.meleeHit(target, goal)) || !this.isSafePosition(goal)) continue;
                     goals.push({ ...goal, key, escape });
                 }
             }
@@ -452,17 +447,5 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             }
         }
         return supported;
-    }
-
-    canAttackFrom(position, target) {
-        const player = Player.getPlayer();
-        const point = Rotations.getAimPoint(target);
-        const targetPosition = CombatBot.getTargetPosition(target);
-        if (!point || !targetPosition || CombatBot.getDistanceBetween(position, targetPosition).distance > CombatBot.attackRange) return false;
-        const eye = new Vec3d(position.x, position.y + player.getEyeHeight(), position.z);
-        const aim = new Vec3d(point.x, point.y, point.z);
-        if (eye.distanceTo(aim) > Math.min(CombatBot.attackRange, player.entityInteractionRange()) - 0.15) return false;
-        const hit = World.getWorld().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return !!hit && String(hit.getType()) === 'MISS';
     }
 }

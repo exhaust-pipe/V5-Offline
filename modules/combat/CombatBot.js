@@ -336,6 +336,7 @@ class Combat extends ModuleBase {
         if (this.state === STATES.PATHING) {
             if (
                 !preferMelee &&
+                !this.externalTargetOptions.useInteractionRange &&
                 !detour &&
                 distance.distanceFlat <= PATH_HANDOFF_DISTANCE &&
                 Math.abs(distance.distanceY) <= 2.5 &&
@@ -455,12 +456,17 @@ class Combat extends ModuleBase {
         return progress.stalledMs >= PURSUIT_STALL_TIMEOUT_MS;
     }
 
+    getMeleeReach() {
+        if (this.externalTargetOptions.useInteractionRange) return Math.min(this.attackRange + 0.35, Player.getPlayer().entityInteractionRange());
+        return this.attackRange + 0.5;
+    }
+
     trackTarget() {
         if (!this.target || (this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target))) return;
         const rotationSpeed = this.externalTargetOptions.rotation?.rotationSpeed ?? (this.overrideRotationSpeed ? this.combatRotationSpeed : null);
         const options = rotationSpeed ? { rotationSpeed } : { speedMultiplier: 0.9 };
         options.entityJitter = this.targetLockJitter;
-        options.meleeReach = this.attackRange + 0.5;
+        options.meleeReach = this.getMeleeReach();
         if (Rotations.trackEntity(this.target, options)) this.trackedTarget = this.target;
     }
 
@@ -489,7 +495,7 @@ class Combat extends ModuleBase {
         });
     }
 
-    engage(position, distance) {
+    engage(position, distance, attackDistance = distance.distance) {
         this.setState(STATES.FIGHTING);
         this.trackTarget();
 
@@ -502,10 +508,10 @@ class Combat extends ModuleBase {
             if (distance.distanceY < -1.5) Client.setKey('space', true);
         }
 
-        if (distance.distance > this.attackRange + 0.35) this.tryTravelClicks(distance.distance);
+        if (attackDistance > this.attackRange + 0.35) this.tryTravelClicks(attackDistance);
         else {
             this.resetTravelClicks();
-            this.tryAttack(distance.distance);
+            this.tryAttack(attackDistance);
         }
     }
 
@@ -513,7 +519,7 @@ class Combat extends ModuleBase {
         const now = Date.now();
         if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
         if (this.externalTargetOptions.requireCrosshairTarget && !this.sameTarget(this.target, Player.lookingAt())) return;
-        if (!Raytrace.isLookingAtEntity(this.target, this.attackRange + 0.5, true)) return;
+        if (!Raytrace.isLookingAtEntity(this.target, this.getMeleeReach(), true)) return;
 
         this.clickMouse(now);
     }
@@ -587,7 +593,7 @@ class Combat extends ModuleBase {
         });
         let target = this.target;
         const token = ++this.pathToken;
-        const followPath = this.externalTargetOptions.preferMelee || this.crossesAvoidPoint(position);
+        const followPath = this.externalTargetOptions.preferMelee || this.externalTargetOptions.useInteractionRange || this.crossesAvoidPoint(position);
         Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, target, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,

@@ -1,0 +1,178 @@
+import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../Constants';
+import { Movement } from '../player/Movement';
+import { Raytrace } from '../Raytrace';
+import { clamp } from '../Utils';
+import { BLOCKED, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
+
+const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
+const STANDING = net.minecraft.world.entity.Pose.STANDING;
+
+export function setSneak(pressed) {
+    // With toggle sneak, another press flips the state and releasing the key alone does nothing.
+    if (pressed && Client.isKeyDown('shift')) return;
+    Client.setKey('shift', pressed);
+    if (!pressed && Client.isKeyDown('shift')) Client.getMinecraft().options.keyShift.setDown(true);
+}
+
+export class SlayerTerrain {
+    constructor(safeStep) {
+        this.safeStep = safeStep;
+        this.reset();
+    }
+
+    reset() {
+        this.paneExit = null;
+        this.retryPathAt = 0;
+        this.airborneSince = null;
+    }
+
+    hold() {
+        this.airborneSince = null;
+        Client.stopMovement();
+        Client.setKey('sprint', false);
+    }
+
+    eye(sneak, point = { x: Player.getX(), y: Player.getY(), z: Player.getZ() }) {
+        return new Vec3d(point.x, point.y + Player.getPlayer().getEyeHeight(sneak ? CROUCHING : STANDING), point.z);
+    }
+
+    canSeeWhileSneaking(boss, point) {
+        const player = Player.getPlayer();
+        const eye = this.eye(true, point);
+        const hit = World.getWorld().clip(new ClipContext(eye, boss.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return String(hit.getType()) === 'MISS';
+    }
+
+    hit(target, reach, eye, current = false) {
+        const boss = target.toMC();
+        const box = boss.getBoundingBox();
+        const distance = Math.sqrt(box.distanceToSqr(eye));
+        if (distance > reach) return null;
+        if (current && Raytrace.isLookingAtEntity(target, reach, true)) return { distance };
+        const player = Player.getPlayer();
+        const world = World.getWorld();
+        const head = boss.getEyePosition();
+        if (eye.distanceTo(head) <= reach) {
+            const block = world.clip(new ClipContext(eye, head, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+            if (String(block.getType()) === 'MISS') return world.noBlockCollision(boss, box) ? { distance } : { distance, aim: head };
+        }
+        const x = clamp(eye.x(), box.minX + 0.06, box.maxX - 0.06);
+        const z = clamp(eye.z(), box.minZ + 0.06, box.maxZ - 0.06);
+        // The feet and even the eyes can be inside blocks while part of the near face is still exposed.
+        for (let y = box.maxY - 0.06; y > box.minY; y -= 0.3) {
+            const point = new Vec3d(x, y, z);
+            if (eye.distanceTo(point) > reach) continue;
+            const hit = world.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+            if (String(hit.getType()) === 'MISS') return { distance, aim: point };
+        }
+        return null;
+    }
+
+    stepIntoView(target, sneak, reach, blocker = null) {
+        const player = Player.getPlayer();
+        const box = target.toMC().getBoundingBox();
+        if (!player.onGround() || box.distanceToSqr(player.getEyePosition()) > reach * reach) return false;
+        const options = movementDirections();
+        for (const distance of [0.15, 0.35, 0.65, 1.2]) {
+            for (const dir of options) {
+                const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
+                const eye = this.eye(sneak, point);
+                const hit = this.hit(target, reach, eye);
+                if (!hit) continue;
+                if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || target.toMC().getEyePosition()).isPresent())) continue;
+                if (stride(player, dir.x, dir.z, distance, 0.65, false, this.safeStep) !== WALK) continue;
+                Client.setKey('sprint', false);
+                Movement.setKeysForStraightLine(dir.turn, false, false);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    approach(position, sneak, recovering) {
+        const player = Player.getPlayer();
+        Client.setKey('space', false);
+        if (!player.onGround()) {
+            this.airborneSince ??= Date.now();
+            return Date.now() - this.airborneSince < 1500;
+        }
+        this.airborneSince = null;
+        const dx = position.x - player.getX();
+        const dz = position.z - player.getZ();
+        const toward = (dir) => dir.x * dx + dir.z * dz;
+        const drop = Math.min(MAX_DROP, Math.max(0, player.getY() - position.y));
+        for (const dir of movementDirections().sort((a, b) => toward(b) - toward(a))) {
+            if (toward(dir) < (recovering ? -0.01 : 0.01)) break;
+            const step = stride(player, dir.x, dir.z, 1.2, 0.65, true, this.safeStep);
+            if (step === BLOCKED && (drop <= 0.65 || !scanGround(dir, 1.2, this.safeStep, drop))) continue;
+            if (sneak) setSneak(step === WALK && !this.shouldStepDown(player, dir));
+            Movement.setKeysForStraightLine(dir.turn, false, false);
+            Client.setKey('sprint', !recovering && step === WALK);
+            Client.setKey('space', step === JUMP);
+            return true;
+        }
+        this.hold();
+        return false;
+    }
+
+    shouldStepDown(player, dir) {
+        const ahead = player
+            .getBoundingBox()
+            .move(dir.x * 0.5, 0, dir.z * 0.5)
+            .setMaxY(player.getY() + 1.8);
+        if (!World.getWorld().noBlockCollision(player, ahead.expandTowards(0, -player.maxUpStep(), 0))) return false;
+        return scanGround(dir, 1.2, this.safeStep);
+    }
+
+    stepOffPane(position, bowTarget = null) {
+        const player = Player.getPlayer();
+        const y = player.getY();
+        const height = y - position.y;
+        if (!player.onGround()) return false;
+        const previous = this.paneExit;
+        this.paneExit = null;
+        if (height < 0.65) return false;
+        // A toe can catch the pedestal for a tick before reaching the checked landing.
+        const continuing = previous && player.tickCount < previous.until && y > previous.y && y <= previous.y + MAX_DROP;
+        if (!continuing) {
+            const block = World.getWorld().getBlockState(player.getOnPos()).getBlock();
+            if (!Blocks.GLASS_PANE.equals(block) && !(block instanceof StainedGlassPaneBlock)) return false;
+        }
+
+        const dx = player.getX() - position.x;
+        const dz = player.getZ() - position.z;
+        const cost = (dir) => {
+            if (continuing) return -(dir.x * previous.x + dir.z * previous.z);
+            const gap = Math.hypot(dx + dir.x * 1.2, dz + dir.z * 1.2);
+            return bowTarget ? -gap : Math.abs(gap - 2);
+        };
+        const drop = continuing ? y - previous.y : Math.min(MAX_DROP, Math.ceil(height));
+        let landing;
+        const lower = (point, x, z) => {
+            if (point.dy > -0.65) return false;
+            landing = y + point.dy;
+            return !bowTarget || this.canSeeWhileSneaking(bowTarget, { x: player.getX() + x, y: landing, z: player.getZ() + z });
+        };
+        const step = movementDirections()
+            .sort((a, b) => cost(a) - cost(b))
+            .find((dir) => scanGround(dir, 1.2, this.safeStep, drop, lower));
+        if (!step) return false;
+        this.paneExit = { x: step.x, z: step.z, y: landing, until: continuing ? previous.until : player.tickCount + 12 };
+        Client.setKey('sprint', false);
+        Movement.setKeysForStraightLine(step.turn, false, false);
+        return true;
+    }
+
+    keepDistance(target, distance, minimum) {
+        this.hold();
+        if (distance >= minimum || !Player.getPlayer().onGround()) return;
+        const dx = Player.getX() - target.x;
+        const dz = Player.getZ() - target.z;
+        const away = (dir) => dir.x * dx + dir.z * dz;
+        const options = movementDirections()
+            .filter((dir) => away(dir) >= -0.01)
+            .sort((a, b) => away(b) - away(a));
+        const step = options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || options.find((dir) => scanGround(dir, 1.6, this.safeStep));
+        if (step) Movement.setKeysForStraightLine(step.turn, false, false);
+    }
+}

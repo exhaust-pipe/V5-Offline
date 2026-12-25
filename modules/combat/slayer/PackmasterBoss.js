@@ -1,6 +1,6 @@
-import { Vec3d } from '../../../utils/Constants';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
+import { Vec3d, WolfEntity } from '../../../utils/Constants';
 import { Rotations } from '../../../utils/player/Rotations';
+import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss, readSlayerHealth, slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
@@ -36,6 +36,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
 
     stop() {
         this.endWindup();
+        this.blockedBy = null;
         super.stop();
         this.tracker.reset();
         this.soul = null;
@@ -76,6 +77,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
         if (!soul) this.status = 'Finding your Packmaster Soul';
         if (!CombatBot.sameTarget(this.target, wolf)) {
             pauseMelee();
+            this.blockedBy = null;
             this.target = wolf ? Entity.fromMC(wolf) : null;
         }
         return this.target ? [this.target] : [];
@@ -134,12 +136,26 @@ export class PackmasterBoss extends GenericSlayerBoss {
         this.windup = null;
     }
 
+    moveOnTerrain(target, position, canHit, distance) {
+        const aimed = canHit && Player.lookingAt();
+        const blocker = aimed instanceof Entity && !CombatBot.sameTarget(aimed, target) && aimed.toMC();
+        if (blocker instanceof WolfEntity && Raytrace.isLookingAtEntity(target, CombatBot.getMeleeReach(), true)) {
+            const now = Date.now();
+            if (this.blockedBy !== blocker.getId()) {
+                this.blockedBy = blocker.getId();
+                this.sidesteppingAt = now + this.config.clickDelay();
+            }
+            if (now >= this.sidesteppingAt && this.terrain.stepIntoView(target, false, CombatBot.getMeleeReach(), blocker.getBoundingBox())) return true;
+        } else this.blockedBy = null;
+        return super.moveOnTerrain(target, position, canHit, distance);
+    }
+
     fightTarget(target) {
         if (target || !this.soul) return super.fightTarget(target);
         pauseMelee();
+        this.terrain.hold();
         if (this.windup) this.watchWindup(this.soul.boss);
         const distance = CombatBot.getDistanceToPlayer(CombatBot.getTargetPosition(this.soul.boss)).distance;
-        if (!this.gear.support(Date.now(), distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
-        return true;
+        return this.defend(Date.now(), distance);
     }
 }

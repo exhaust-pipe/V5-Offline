@@ -206,8 +206,7 @@ export class MeleeMovement {
         this.startDistance = config.movementRange.low;
         this.stopDistance = config.movementRange.high;
         this.safeStep = safeStep;
-        this.retryBlocked = config.type === 'Enderman';
-        this.canDescend = this.retryBlocked && !config.sneak;
+        this.canDescend = !config.sneak;
         this.reset();
     }
 
@@ -319,7 +318,7 @@ export class MeleeMovement {
             this.detour = null;
             return true;
         }
-        if (this.retryBlocked) this.checkProgress(player, tick);
+        this.checkProgress(player, tick);
         const gap = Math.max(0.01, distance.distanceFlat);
         const awayX = (Player.getX() - position.x) / gap;
         const awayZ = (Player.getZ() - position.z) / gap;
@@ -328,7 +327,7 @@ export class MeleeMovement {
             dir.away = dir.x * awayX + dir.z * awayZ;
             const counter = dir.x * this.direction.x + dir.z * this.direction.z;
             const alignment = this.previous ? dir.x * this.previous.x + dir.z * this.previous.z : 0;
-            dir.score = counter + (this.retryBlocked ? 1.4 : 0.6) * dir.away + 0.2 * alignment;
+            dir.score = counter + 1.4 * dir.away + 0.2 * alignment;
         }
         options.sort((a, b) => b.score - a.score);
         // Short sideways steps on a ledge can alternate forever without increasing the gap.
@@ -337,12 +336,13 @@ export class MeleeMovement {
         if (!step) {
             this.detour = null;
             step = findStep(1.2);
-            if (!step && this.canDescend && player.getY() - position.y > 0.65) {
-                const drop = Math.min(MAX_DROP, player.getY() - position.y);
+            const y = player.getY();
+            if (!step && this.canDescend && !Player.isSneaking() && y - position.y > 0.65) {
+                const drop = Math.min(MAX_DROP, y - position.y);
                 step = options.find((dir) => dir.away > 0.1 && scanGround(dir, 1.2, this.safeStep, drop));
             }
-            if (!step && this.retryBlocked) step = findStep(0.65);
-            if (!step && this.retryBlocked) {
+            if (!step) step = findStep(0.65);
+            if (!step) {
                 this.detour = this.findDetour(player, position, options, tick);
                 step = this.detour?.entry || findStep(0.35);
             }
@@ -353,7 +353,7 @@ export class MeleeMovement {
             return true;
         }
         const dir = this.progress?.dir;
-        if (this.retryBlocked && (!dir || dir.x * step.x + dir.z * step.z < 0.85)) {
+        if (!dir || dir.x * step.x + dir.z * step.z < 0.85) {
             this.progress = { x: player.getX(), z: player.getZ(), tick, dir: step };
         }
         Movement.setKeysForStraightLine(step.turn, false, false);
