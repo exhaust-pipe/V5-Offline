@@ -94,6 +94,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 `Farm Area` 默认选中 Ruins。选择 Moonglade Marsh 时，请在快捷栏备好 Superboom TNT 或 InfiniBoom™ TNT。模块会通过 `/warp galatea` 传送，走到 `(-629, 89, 44)` 附近。若通道封闭，会朝 +Z 方向用 TNT 右键点击墙面（X 为 −631 至 −629，Y 为 90 至 92，Z 为 46）。通道打开后继续前往 `(-615, 73, 71)` 附近的 [Restless Cave](https://hypixelskyblock.minecraft.wiki/w/Restless_Cave)，猎杀 Restless Spirit 和 Poochtergeist。
 
+前往洞口或洞内刷怪点时，若在水中失去路径，浮窗的 `Route` 会显示 `Swimming to shore`。模块会浮出水面，沿连通的水域寻找可站立的岸边。上岸后从当前位置继续同一段路线，尽量绕开刚才受困的位置。每段最多尝试上岸 4 次，每次最长 12 秒。
+
 `Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
 
 [V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间优先瞄准被附身的狼，准星对准本体或这只狼都可以攻击。
