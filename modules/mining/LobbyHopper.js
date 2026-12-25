@@ -23,7 +23,8 @@ class LobbyHopper extends ModuleBase {
 
         this.on('step', () => {
             if (!this.enabled) return;
-            let isInCh = area() === 'Crystal Hollows';
+            const isInCh = area() === 'Crystal Hollows';
+            if (this.serverRestartHandled || (isInCh && this.serverRestartPending)) return;
 
             if (this.said && !this.cooldown.hasPassed(3000)) return;
 
@@ -36,7 +37,6 @@ class LobbyHopper extends ModuleBase {
                 if (getDay() > this.maxDay) {
                     this.message('Crystal Hollows day is too high! Warping to new lobby.');
                     ChatLib.command('is');
-
                     this.reset();
                 } else {
                     this.message('&aFound a lobby!');
@@ -44,6 +44,12 @@ class LobbyHopper extends ModuleBase {
                 }
             }
         }).setDelay(1);
+    }
+
+    onServerRestart() {
+        if (area() !== 'Crystal Hollows') return false;
+        this.reset();
+        return 'is';
     }
 
     reset() {

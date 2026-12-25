@@ -439,6 +439,20 @@ export class SlayerMacro extends ModuleBase {
         return (this.scoreboardPhase(true) || this.questPhase) === STATES.BOSS;
     }
 
+    canSwitchLobby() {
+        const travelingToFarm = this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL;
+        if (!travelingToFarm && ![STATES.MOBS, STATES.CALL].includes(this.state)) return false;
+        return !this.restartQuestPending && !Client.isInGui() && this.onIsland();
+    }
+
+    onServerRestart() {
+        if (this.pendingFailsafe || this.lobbyHop || !this.canSwitchLobby() || this.inBossPhase()) return false;
+        this.lobbyHops = 0;
+        this.switchLobby('Server restarting.');
+        // A boss can spawn on the way to the Hub Selector and interrupt the transfer.
+        if (this.config.island === 'Hub') return false;
+    }
+
     handleFailsafe() {
         if (!this.pendingFailsafe || this.inBossPhase()) return false;
         if (this.pendingFailsafe === 'exit') {
@@ -446,9 +460,7 @@ export class SlayerMacro extends ModuleBase {
             this.toggle(false, this.isParentManaged, 'failsafe');
             return true;
         }
-        const travelingToFarm = this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL;
-        if (!travelingToFarm && ![STATES.MOBS, STATES.CALL].includes(this.state)) return false;
-        if (this.restartQuestPending || Client.isInGui() || !this.onIsland()) return false;
+        if (!this.canSwitchLobby()) return false;
         this.switchLobby('Lobby failsafe threshold reached.');
         return true;
     }

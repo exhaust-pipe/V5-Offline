@@ -188,8 +188,16 @@ class GlaciteCommissionMacro extends ModuleBase {
         this.delay(delay);
     }
 
+    onServerRestart() {
+        if (area() !== 'Dwarven Mines') return false;
+        this.resetState();
+        this.commissionClaimer.reset();
+        if (Client.isInGui()) closeInventory();
+        return 'warp hub';
+    }
+
     runLogic() {
-        if (!this.enabled) return;
+        if (!this.enabled || this.serverRestartHandled) return;
         if (!Player.getPlayer()) return;
 
         const cold = getDebuff('cold');

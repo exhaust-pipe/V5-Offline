@@ -30,9 +30,13 @@ const INCLUDE_CHECKS = {
 };
 
 const CALLBACKS = new Map();
+const RESTART_NOTICE = /^\s*\[Important\]\s+This server will restart soon:\s*.+$/im;
+const WARP_COUNTDOWN = /^\s*You have \d+ seconds? to warp out!(?:\s+CLICK to warp now!)?\s*$/im;
 
 const getEventName = (event) => {
     const msg = event.message.getUnformattedText();
+    const plain = msg.includes('§') ? ChatLib.removeFormatting(msg) : msg;
+    if (RESTART_NOTICE.test(plain) || WARP_COUNTDOWN.test(plain)) return 'serverrestart';
     const lower = msg.toLowerCase();
 
     for (const phrase in STARTSWITH_CHECKS) {

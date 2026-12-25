@@ -4,7 +4,7 @@ import { getModuleActiveHours } from '../../utils/MacroState';
 import { fastDistance, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
@@ -303,10 +303,7 @@ class SunGecko extends ModuleBase {
         } else if (closestPoint == 'Boss Enter') {
             if (Player.getXPLevel() < this.minimumRiftTime) {
                 if (Date.now() < this.actionCooldownUntil) return;
-                ChatLib.command('warp wizard');
-                this.actionCooldownUntil = Date.now() + 40 * 50;
-                this.scheduleState(States.DETERMIN, 40);
-                return;
+                return this.warpToWizard();
             }
 
             if (getGuiName() !== null) {
@@ -321,6 +318,18 @@ class SunGecko extends ModuleBase {
         } else if (closestPoint == 'Hub Tower') {
             this.startPathfind(this.buildPathGoals(HUB_TOWER_WAYPOINT.x, HUB_TOWER_WAYPOINT.y, HUB_TOWER_WAYPOINT.z));
         }
+    }
+
+    onServerRestart() {
+        this.stopActions();
+        if (Client.isInGui()) closeInventory();
+        this.warpToWizard();
+    }
+
+    warpToWizard() {
+        ChatLib.command('warp wizard');
+        this.actionCooldownUntil = Date.now() + 40 * 50;
+        this.scheduleState(States.DETERMIN, 40);
     }
 
     handleRiftSpawn() {
@@ -442,15 +451,20 @@ class SunGecko extends ModuleBase {
         this.message('&aEnabled');
     }
 
-    onDisable() {
+    stopActions() {
         this.pathRequestActive = false;
+        this.rotationToken++;
         Client.unpressKeys();
         Pathfinder.resetPath();
         Rotations.stop();
         this.terracottaClickCooldownUntil = 0;
         CombatBot.clearExternalTargets();
         if (CombatBot.enabled) CombatBot.toggle(false, true);
-        this.state = States.WAITING;
+        this.setState(States.WAITING);
+    }
+
+    onDisable() {
+        this.stopActions();
         regrab();
         this.message('&cDisabled');
     }

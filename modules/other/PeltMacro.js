@@ -198,7 +198,7 @@ class PeltMacro extends ModuleBase {
         this.on('chat', ({ message }) => {
             this.trackPelts(message);
             const target = this.getTrevorTarget(message);
-            if (!target || !this.enabled) return;
+            if (!target || !this.enabled || this.restartActive) return;
             this.pendingTrevorTarget = target;
         });
     }
@@ -220,7 +220,7 @@ class PeltMacro extends ModuleBase {
         PeltQOLModule.ensureForceEnabled();
         const areaName = area();
         this.syncMobJumpHold(this.enabled && this.shouldHoldMobJump());
-        if (!this.enabled || !areaName) return;
+        if (!this.enabled || this.restartActive || !areaName) return;
         if (areaName != 'The Farming Islands') {
             this.restartTrevorHunt();
             return;
@@ -287,6 +287,7 @@ class PeltMacro extends ModuleBase {
         const pelts = parseInt(match[1].replace(/,/g, ''), 10);
         if (!Number.isFinite(pelts) || pelts <= 0) return;
         OverlayManager.incrementTrackedValue(this.oid, 'pelts', pelts);
+        if (this.restartActive) return;
         this.pendingTrevorTarget = null;
         this.cancelTravelSequence();
         this.cancelRestartSequence();
@@ -891,7 +892,6 @@ class PeltMacro extends ModuleBase {
             this.mobRepositionUntil = 0;
             this.syncMobJumpHold(false);
             if (!this.mobTrackedAt) this.mobTrackedAt = Date.now();
-            this.restartActive = false;
             return;
         }
 
@@ -908,10 +908,13 @@ class PeltMacro extends ModuleBase {
         if (this.restartActive || !this.mobTrackedAt) return false;
         if (Date.now() - this.mobTrackedAt < this.mobKillTimeoutMs) return false;
 
-        ChatLib.command('warp hub');
-
-        this.restartTrevorHunt();
+        this.restartTrevorHunt(true);
         return true;
+    }
+
+    onServerRestart() {
+        if (this.restartActive || area() !== 'The Farming Islands') return false;
+        this.restartTrevorHunt(true);
     }
 
     cancelRestartSequence() {
@@ -919,7 +922,7 @@ class PeltMacro extends ModuleBase {
         this.restartToken++;
     }
 
-    restartTrevorHunt() {
+    restartTrevorHunt(viaHub = false) {
         if (this.restartActive) return;
 
         this.restartActive = true;
@@ -933,28 +936,26 @@ class PeltMacro extends ModuleBase {
         this.resetMobTracking();
         this.lastShotAt = 0;
         this.status = 'Restarting Hunt';
+        if (viaHub) ChatLib.command('warp hub');
 
+        const returnToTrapper = () => {
+            if (!this.enabled || token !== this.restartToken) return;
+            ChatLib.command('warp trapper');
+            const deadline = Date.now() + 10000;
+            const callTrevor = () => {
+                if (!this.enabled || token !== this.restartToken) return;
+                const arrived = area() === 'The Farming Islands';
+                if (!arrived && Date.now() < deadline) return ScheduleTask(10, callTrevor);
+                this.restartActive = false;
+                if (arrived) PeltQOLModule.callTrevor();
+            };
+            ScheduleTask(30, callTrevor);
+        };
         ScheduleTask(120, () => {
             if (!this.enabled || token !== this.restartToken) return;
-            const areaName = area();
-            if (areaName == 'unknown') {
-                ChatLib.command('play skyblock');
-                ScheduleTask(120, () => {
-                    if (!this.enabled || token !== this.restartToken) return;
-                    ChatLib.command('warp trapper');
-                    ScheduleTask(30, () => {
-                        if (!this.enabled || token !== this.restartToken) return;
-                        PeltQOLModule.callTrevor();
-                    });
-                });
-            } else {
-                ChatLib.command('warp trapper');
-                ScheduleTask(30, () => {
-                    if (!this.enabled || token !== this.restartToken) return;
-
-                    PeltQOLModule.callTrevor();
-                });
-            }
+            if (area() !== 'unknown') return returnToTrapper();
+            ChatLib.command('play skyblock');
+            ScheduleTask(120, returnToTrapper);
         });
     }
 

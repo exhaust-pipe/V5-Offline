@@ -752,16 +752,21 @@ class ScathaMacro extends ModuleBase {
         if (this.state !== 'WARP' && this.state !== 'HOP') this.switchLobby('Unexpected world change');
     }
 
-    switchLobby(reason) {
+    onServerRestart() {
+        if (this.refueling || this.state === 'WARP') return false;
+        this.switchLobby('Server restarting', 0);
+    }
+
+    switchLobby(reason, delay = this.actionDelay) {
         if (this.refueling) return this.stop(`Refueling interrupted: ${reason}.`);
         if (this.state === 'HOP') return;
         this.message(`&eSwitching Crystal Hollows lobby: ${reason}`);
         this.previousServer = this.lobbyId || getLobbyId() || this.previousServer;
         this.generation++;
-        if (this.state === 'LOADOUT') closeInventory();
+        if (this.state === 'LOADOUT' || this.hotmRequest) closeInventory();
         this.resetLobby();
         this.lobbyIntensity = 0;
-        this.setState('HOP');
+        this.setState('HOP', delay);
     }
 
     tick() {
