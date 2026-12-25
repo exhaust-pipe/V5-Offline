@@ -123,8 +123,8 @@ class PathNonChangeRecovery {
         this.NON_CHANGE_TICKS_RECALC = 35;
         this.FLUID_NODE_RADIUS = 0.45;
         this.FLUID_PROGRESS_DELTA = 0.5;
-        this.FLUID_COLLISION_TICKS_RECALC = 20;
-        this.FLUID_NON_CHANGE_TICKS_RECALC = 80;
+        this.FLUID_COLLISION_TICKS_RECALC = 28;
+        this.FLUID_NON_CHANGE_TICKS_RECALC = 64;
         this.FLUID_EXIT_TICKS = 10;
 
         this.resetTracking();
@@ -149,7 +149,7 @@ class PathNonChangeRecovery {
             return false;
         }
 
-        // A smoothed turn can cut through a bank. Keep the next block as the target even if bobbing changes the nearest node.
+        // Measure progress against fixed nodes, not the moving lookahead or surface bobbing.
         const previous = this.fluidProgress;
         let index = Math.max(nearestIndex, previous?.index ?? -1);
         if (index < 0) return false;
@@ -158,8 +158,10 @@ class PathNonChangeRecovery {
         const next = path[index + 1];
         const dx = x - node.x - 0.5;
         const dz = z - node.z - 0.5;
-        // A drop into water can leave the nearest node behind the swimmer on the bank.
-        if (next && (Math.hypot(dx, dz) < this.FLUID_NODE_RADIUS || dx * (next.x - node.x) + dz * (next.z - node.z) > 0)) {
+        const radius = index <= this.preciseUntil ? 0.22 : this.FLUID_NODE_RADIUS;
+        // After a drop the nearest point can be behind us. Don't skip a corner when off to its side.
+        const passed = next && dx * (next.x - node.x) + dz * (next.z - node.z) > 0 && Math.abs(dx * (next.z - node.z) - dz * (next.x - node.x)) < radius;
+        if (next && (Math.hypot(dx, dz) < radius || passed)) {
             index++;
             node = next;
         }
@@ -169,16 +171,18 @@ class PathNonChangeRecovery {
             this.fluidProgress = {
                 index,
                 distance,
-                minY: y,
                 maxY: y,
                 target: { x: node.x + 0.5, y: node.y + 2.62, z: node.z + 0.5 },
             };
-        } else if (inFluid && (y > previous.maxY + this.FLUID_PROGRESS_DELTA || y < previous.minY - this.FLUID_PROGRESS_DELTA)) {
-            previous.minY = Math.min(previous.minY, y);
-            previous.maxY = Math.max(previous.maxY, y);
+        } else if (inFluid && y > previous.maxY + this.FLUID_PROGRESS_DELTA) {
+            previous.maxY = y;
         } else {
             if (player.horizontalCollision) this.fluidCollisionTicks++;
             this.nonChangeTicks++;
+            if ((this.fluidCollisionTicks >= 8 || this.nonChangeTicks >= 20) && index > this.preciseUntil) {
+                this.preciseUntil = index + 2;
+                if (PathConfig.PATHFINDING_DEBUG) chatPathfinder('§eFluid recovery: following nearby nodes');
+            }
             return this.fluidCollisionTicks >= this.FLUID_COLLISION_TICKS_RECALC || this.nonChangeTicks >= this.FLUID_NON_CHANGE_TICKS_RECALC;
         }
 
@@ -213,14 +217,17 @@ class PathNonChangeRecovery {
         return false;
     }
 
-    getFluidTarget() {
-        return this.fluidProgress?.target ?? null;
+    getFluidTarget(rotations) {
+        if (!this.fluidProgress) return null;
+        const { index, target } = this.fluidProgress;
+        return index <= this.preciseUntil ? target : (rotations.getSwimLookahead(target) ?? target);
     }
 
     resetTracking() {
         this.bestPathPosition = null;
         this.nonChangeTicks = 0;
         this.fluidProgress = null;
+        this.preciseUntil = -1;
         this.fluidExitTicks = 0;
         this.fluidCollisionTicks = 0;
     }

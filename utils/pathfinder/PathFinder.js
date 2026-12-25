@@ -302,15 +302,15 @@ class Finder {
 
                 const inFluid = Jump.isPlayerInFluid();
                 const index = Jump.lastNearestIndex;
-                // Follow the raw approach around walls before the smoothed path cuts across the bank.
                 const enteringFluid = index >= 0 && result.path_flags.slice(index, index + 8).some((flags) => flags & Jump.FLAG_FLUID_FEET);
-                if (inFluid || enteringFluid || NonChangeRecovery.getFluidTarget()) {
+                if (inFluid || enteringFluid || Rotations.swimTarget) {
                     Recovery.stop();
                     if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid)) {
                         this.recalculate('fluid_stall');
                         return;
                     }
-                    Movement.beginMovement(NonChangeRecovery.getFluidTarget(), inFluid);
+                    Rotations.swimTarget = NonChangeRecovery.getFluidTarget(Rotations);
+                    Movement.beginMovement(Rotations.swimTarget, inFluid);
                     return;
                 }
 
@@ -422,7 +422,7 @@ class Finder {
         if (!this.isFly) {
             const intensity = this.samePathSignatureCount >= 2 ? 2 : 1;
             this.pathVariantSeed += intensity;
-            this.addTransientAvoidAtPlayer(2 + Math.min(1, intensity), 34 + intensity * 8, 2);
+            if (reason !== 'fluid_stall') this.addTransientAvoidAtPlayer(2 + Math.min(1, intensity), 34 + intensity * 8, 2);
         }
 
         this.recalculateAttempts++;
@@ -444,9 +444,15 @@ class Finder {
 
         if (reason === 'fluid_stall') {
             if (PathConfig.PATHFINDING_DEBUG) Chat.messagePathfinder('§6Recovery: Backing away from a fluid obstruction');
+            const { index, target } = NonChangeRecovery.fluidProgress;
+            const path = this.cachedPathResult.path;
+            let previous = path[index - 1];
+            if (previous && Math.hypot(previous.x + 0.5 - Player.getX(), previous.z + 0.5 - Player.getZ()) < 0.45) previous = path[index - 2];
+            const retreat = previous ? { x: previous.x + 0.5, z: previous.z + 0.5 } : { x: 2 * Player.getX() - target.x, z: 2 * Player.getZ() - target.z };
+            Swift.addTransientAvoidPoint(path[index].x, path[index].y + 1, path[index].z, 1, 90, 2);
             Rotations.resetRotations();
             Movement.stopMovement();
-            Movement.backup(12, () => this.schedulePathRetry(3));
+            Movement.backup(12, () => this.schedulePathRetry(3), retreat);
         } else {
             this.schedulePathRetry(3);
         }
@@ -981,7 +987,9 @@ class Finder {
     createSplinePath(path) {
         if (!path) return null;
         const nodes = path.path_between_key_nodes?.length ? path.path_between_key_nodes : path.keynodes;
-        return nodes?.length ? Spline.generateSpline(nodes, 1) : null;
+        const fluidFeet = path.path_flag_bits?.[0] ?? Jump.FLAG_FLUID_FEET;
+        const isFluid = this.isFly ? null : (i) => path.path_flags[i] & fluidFeet;
+        return nodes?.length ? Spline.generateSpline(nodes, 1, isFluid) : null;
     }
 
     getCachedWalkSplinePath(result) {
@@ -1006,14 +1014,23 @@ class Finder {
     startRender(result, splinePath) {
         if (this.render) return;
 
+        const fluidFeet = result.path_flag_bits?.[0] ?? Jump.FLAG_FLUID_FEET;
+        const water = result.path_flags.map((flags) => !!(flags & fluidFeet));
+        const hasWater = water.some(Boolean);
+        const nodes = [];
+        let keyIndex = 0;
+        result.path.forEach((node, i) => {
+            const key = result.keynodes[keyIndex];
+            const isKey = key && node.x === key.x && node.y === key.y && node.z === key.z;
+            if (isKey) keyIndex++;
+            if (isKey || (water[i] && (!water[i - 1] || !water[i + 1]))) nodes.push(new Vec3d(node.x, node.y + (water[i] ? 1 : 0), node.z));
+        });
         this.render = register('postRenderWorld', () => {
-            if (PathConfig.RENDER_KEY_NODES && result.keynodes?.length >= 2) {
-                result.keynodes.forEach((node) => {
-                    Render3D.drawStyledBox(new Vec3d(node.x, node.y, node.z), new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
-                });
+            if (PathConfig.RENDER_KEY_NODES && nodes.length) {
+                Render3D.drawStyledBoxes(nodes, new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
             }
-            if (PathConfig.RENDER_FLOATING_SPLINE) Spline.drawFloatingSpline(splinePath);
-            if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints();
+            if (PathConfig.RENDER_FLOATING_SPLINE) Spline.drawFloatingSpline(splinePath, !hasWater);
+            if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints(Rotations.swimTarget, hasWater);
         });
     }
 
