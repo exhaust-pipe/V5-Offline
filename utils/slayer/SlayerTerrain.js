@@ -1,6 +1,6 @@
+import { CombatBot } from '../../modules/combat/CombatBot';
 import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../Constants';
 import { Movement } from '../player/Movement';
-import { Raytrace } from '../Raytrace';
 import { clamp } from '../Utils';
 import { BLOCKED, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
 
@@ -48,7 +48,7 @@ export class SlayerTerrain {
         const box = boss.getBoundingBox();
         const distance = Math.sqrt(box.distanceToSqr(eye));
         if (distance > reach) return null;
-        if (current && Raytrace.isLookingAtEntity(target, reach, true)) return { distance };
+        if (current && CombatBot.isAimedAt(target, reach)) return { distance };
         const player = Player.getPlayer();
         const world = World.getWorld();
         const head = boss.getEyePosition();

@@ -31,12 +31,16 @@ export class PackmasterBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, boss: 'Packmaster Soul' });
         this.tracker = new PackmasterTracker();
-        this.combatOptions.requireCrosshairTarget = true;
+        this.combatOptions.checkAim = (target, reach) => this.checkAim(target, reach);
+    }
+
+    pause() {
+        this.aim = null;
+        super.pause();
     }
 
     stop() {
         this.endWindup();
-        this.blockedBy = null;
         super.stop();
         this.tracker.reset();
         this.soul = null;
@@ -64,10 +68,12 @@ export class PackmasterBoss extends GenericSlayerBoss {
 
     getTargets() {
         const now = Date.now();
+        this.scanAt = now;
         this.tracker.scan(World.getWorld(), Player.getPlayer(), now);
         const soul = this.ownedSoul(now);
         if (this.soul !== soul) {
             this.endWindup();
+            this.aim = null;
             this.soul = soul;
             this.hp = null;
             this.anchor = null;
@@ -77,7 +83,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
         if (!soul) this.status = 'Finding your Packmaster Soul';
         if (!CombatBot.sameTarget(this.target, wolf)) {
             pauseMelee();
-            this.blockedBy = null;
+            this.aim = null;
             this.target = wolf ? Entity.fromMC(wolf) : null;
         }
         return this.target ? [this.target] : [];
@@ -86,20 +92,20 @@ export class PackmasterBoss extends GenericSlayerBoss {
     selectWolf(soul, now) {
         const { boss, label, riddenId, lastOverlap } = soul;
         if (label) this.hp = readSlayerHealth(CombatBot.getCleanEntityName(label)) ?? this.hp;
-        // The helper keeps a marker through brief separations. Never hit a wolf on that grace period alone.
         const canPossess = this.hp === null || this.hp > POLTERAGE_HP;
-        const summon = canPossess && lastOverlap === now ? this.tracker.summons.get(riddenId) : null;
+        const summon = canPossess ? this.tracker.summons.get(riddenId) : null;
         const owner = ownerOf(summon);
-        const ridden = !owner || owner === Player.getName().toLowerCase() ? summon : null;
+        const ridden = !owner || owner === Player.getName().toLowerCase() ? summon?.wolf : null;
+        const possessing = ridden && lastOverlap === now;
         const position = CombatBot.getTargetPosition(boss);
         const landed = grounded(boss);
         const origin = this.anchor;
         if (this.windup) {
-            if (!ridden && !landed) return null;
+            if (!possessing && !landed) return null;
             this.endWindup();
             this.anchor = position;
             if (this.hp > POLTERAGE_HP && this.hp <= DEMATERIALIZATION_HP) this.attackAt = now + this.config.actionDelay();
-        } else if (landed || ridden || !origin || position.y < origin.y || Math.hypot(position.x - origin.x, position.z - origin.z) > 0.05) {
+        } else if (landed || possessing || !origin || position.y < origin.y || Math.hypot(position.x - origin.x, position.z - origin.z) > 0.05) {
             this.anchor = position;
         } else if (position.y - origin.y > 1.5) {
             this.windup = { point: Math.random() < 0.5 ? null : pointAroundSoul(boss) };
@@ -111,9 +117,11 @@ export class PackmasterBoss extends GenericSlayerBoss {
             this.status = 'Waiting to attack';
             return null;
         }
-        if (ridden) {
+        // A brief separation can keep the current target until the next check, but cannot end a windup.
+        const keepRidden = this.aim && now < this.aim.until && this.aim.targetId === riddenId;
+        if (ridden && (possessing || keepRidden)) {
             this.status = 'Attacking possessed wolf';
-            return ridden.wolf;
+            return ridden;
         }
         this.status = 'Attacking Packmaster Soul';
         return boss;
@@ -136,22 +144,30 @@ export class PackmasterBoss extends GenericSlayerBoss {
         this.windup = null;
     }
 
+    checkAim(target, reach) {
+        const now = this.scanAt;
+        if (this.aim && (now < this.aim.until || now === this.aim.checkedAt)) return this.aim.allowed;
+
+        const aimed = Player.lookingAt();
+        const wolf = aimed instanceof Entity && aimed.toMC();
+        const matches = wolf instanceof WolfEntity && (CombatBot.sameTarget(wolf, target) || CombatBot.sameTarget(wolf, this.soul.boss));
+        const allowed = matches && Raytrace.isLookingAtEntity(wolf, reach, true);
+        const blocker = !matches && wolf instanceof WolfEntity && Raytrace.isLookingAtEntity(target, reach, true) ? wolf : null;
+        const sidestep = blocker && blocker.getId() === this.aim?.blocker?.getId();
+        const until = allowed ? now + this.config.clickDelay() : 0;
+        this.aim = { checkedAt: now, until, targetId: target.toMC().getId(), allowed, blocker, sidestep };
+        return allowed;
+    }
+
     moveOnTerrain(target, position, canHit, distance) {
-        const aimed = canHit && Player.lookingAt();
-        const blocker = aimed instanceof Entity && !CombatBot.sameTarget(aimed, target) && aimed.toMC();
-        if (blocker instanceof WolfEntity && Raytrace.isLookingAtEntity(target, CombatBot.getMeleeReach(), true)) {
-            const now = Date.now();
-            if (this.blockedBy !== blocker.getId()) {
-                this.blockedBy = blocker.getId();
-                this.sidesteppingAt = now + this.config.clickDelay();
-            }
-            if (now >= this.sidesteppingAt && this.terrain.stepIntoView(target, false, CombatBot.getMeleeReach(), blocker.getBoundingBox())) return true;
-        } else this.blockedBy = null;
+        const blocker = canHit && this.aim?.sidestep && this.aim.blocker;
+        if (blocker && blocker.isAlive() && this.terrain.stepIntoView(target, false, CombatBot.getMeleeReach(), blocker.getBoundingBox())) return true;
         return super.moveOnTerrain(target, position, canHit, distance);
     }
 
     fightTarget(target) {
         if (target || !this.soul) return super.fightTarget(target);
+        this.aim = null;
         pauseMelee();
         this.terrain.hold();
         if (this.windup) this.watchWindup(this.soul.boss);

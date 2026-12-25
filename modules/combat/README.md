@@ -96,7 +96,9 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 `Auto ME SMASH HEAD` 默认开启，适用于各等级 Boss 战。将 `Slayer Weapon Slot` 设为 [Edible Mace](https://hypixelskyblock.minecraft.wiki/w/Edible_Mace)、Shaman Sword 或 Pooch Sword（含碎片升级版）所在的槽位。每次右键后，模块从聊天中的 `Removed N Bloodfrenzy!` 读取移除层数。基础冷却为 2 秒，每移除一层再加 2 秒。`No Wolf Slayer Boss found!` 按 0 层处理。冷却结束后还会等待一次 `Slayer Click Delay (ms)` 再右键。
 
-[V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间只攻击被附身的狼。另一只狼持续挡住准星时，模块会等待一次 `Slayer Click Delay (ms)`，再尝试小步移动到能直接命中目标的位置。
+[V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间优先瞄准被附身的狼，准星对准本体或这只狼都可以攻击。
+
+近战时，模块每刻检查准星，直到对准有效目标。只有检查通过后才抽取一次 `Slayer Click Delay (ms)`，期间按 Combat Bot 的 `Attack CPS` 持续攻击。延迟结束后立即重新检查，若未通过则停手并继续每刻检查。若连续两次检查都发现同一只狼挡在目标前方，模块会尝试小步侧移。
 
 本体的 X、Z 坐标不变且 Y 上升超过 1.5 格时，模块判定为附身前摇并暂停攻击。每次前摇开始时，若本体可见，模块会等概率选择持续注视本体或看向本体四周的一个随机位置。若本体隐身或被遮挡，模块会看向附近的随机位置，本次前摇内不再追踪本体。
 

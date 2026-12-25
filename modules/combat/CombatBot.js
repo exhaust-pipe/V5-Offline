@@ -515,11 +515,15 @@ class Combat extends ModuleBase {
         }
     }
 
+    isAimedAt(target, reach) {
+        const checkAim = this.externalTargetOptions.checkAim;
+        return checkAim ? checkAim(target, reach) : Raytrace.isLookingAtEntity(target, reach, true);
+    }
+
     tryAttack(distance) {
         const now = Date.now();
         if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
-        if (this.externalTargetOptions.requireCrosshairTarget && !this.sameTarget(this.target, Player.lookingAt())) return;
-        if (!Raytrace.isLookingAtEntity(this.target, this.getMeleeReach(), true)) return;
+        if (!this.isAimedAt(this.target, this.getMeleeReach())) return;
 
         this.clickMouse(now);
     }
