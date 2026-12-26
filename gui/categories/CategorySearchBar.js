@@ -22,7 +22,7 @@ import {
 } from '../Utils';
 import { GuiState } from '../core/GuiState';
 
-const SEARCH_ICON = globalAssetsDir.getPath() + '/search.svg';
+const SEARCH_ICON = globalAssetsDir.getPath() + '/search.png';
 
 register('guiKey', (char, keyCode, gui, event) => {
     if (SearchBar.isFocused) {
@@ -140,8 +140,7 @@ export const SearchBar = {
         const visibleTextWidth = Math.max(0, currentWidth - (this.alignLeft ? this.collapsedWidth + 10 : 35));
 
         if (visibleTextWidth > 0) {
-            Render2D.save();
-            Render2D.scissor(this.textX, y, visibleTextWidth, this.height);
+            Render2D.pushScissor(this.textX, y, visibleTextWidth, this.height);
 
             if (this.query === '') {
                 drawText('Search...', this.textX, textY, fontSize, THEME.TEXT_MUTED);
@@ -162,7 +161,7 @@ export const SearchBar = {
                 });
             }
 
-            Render2D.restore();
+            Render2D.popScissor();
         }
     },
 
@@ -211,7 +210,7 @@ export const SearchBar = {
         }
 
         if (this.isFocused || this.isExpanded) {
-            this.isExpanded = this.query !== '';
+            this.isExpanded = false;
             this.isFocused = false;
             TypingState.isTyping = false;
             stopTextInput(GuiState.myGui);
@@ -224,7 +223,7 @@ export const SearchBar = {
         if (!this.isFocused) return false;
 
         if (keyCode === ScriptKey.ESCAPE || keyCode === ScriptKey.ENTER) {
-            this.isExpanded = this.query !== '';
+            this.isExpanded = false;
             this.isFocused = false;
             TypingState.isTyping = false;
             stopTextInput(GuiState.myGui);

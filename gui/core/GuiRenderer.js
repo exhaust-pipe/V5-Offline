@@ -14,15 +14,12 @@ import { GuiTooltip } from './GuiTooltip';
 import { macroToggleGui } from '../MacroToggleGui';
 
 export const drawGUI = (mouseX, mouseY) => {
-    // Keep the 5.2 interaction/layout logic, but avoid renderer-specific blur and
-    // opening transforms. The NanoVG backend only needs the stable GUI scale.
     GuiState.isOpening = false;
 
     const targetBackground = GuiRectangles.Background;
 
+    Render2D.save();
     try {
-        Render2D.save();
-
         const guiScale = GuiState.getEffectiveGuiScale();
         Render2D.scale(guiScale, guiScale);
 
@@ -42,8 +39,6 @@ export const drawGUI = (mouseX, mouseY) => {
             });
             drawLeftPanelBackgrounds(mouseX, mouseY);
             drawLeftPanelIcons(mouseX, mouseY);
-
-            SearchBar.draw(mouseX, mouseY, GuiRectangles.ModuleSearch, GuiRectangles.LeftPanel.y + PADDING, true);
 
             const panel = GuiRectangles.RightPanel;
             const drawCategoryNav = (category, xOffset, drawBackground = true) => {
@@ -72,6 +67,7 @@ export const drawGUI = (mouseX, mouseY) => {
                 drawCategoryNav(selectedCategory, 0);
             }
             resetScissor();
+            SearchBar.draw(mouseX, mouseY, GuiRectangles.ModuleSearch, GuiRectangles.LeftPanel.y + PADDING, true);
 
             const contentY =
                 Categories.currentPage === 'categories' && Categories.transitionDirection === 0 && selectedCategory?.subcategories.length > 0
@@ -86,9 +82,9 @@ export const drawGUI = (mouseX, mouseY) => {
 
         GuiTooltip.update();
         GuiTooltip.draw(mouseX, mouseY);
-
-        Render2D.restore();
     } catch (e) {
         console.error(e);
+    } finally {
+        Render2D.restore();
     }
 };

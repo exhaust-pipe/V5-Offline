@@ -243,7 +243,7 @@ export class Popup {
         const visibleTop = windowRect.y + this.headerHeight;
         const visibleBottom = windowRect.y + windowRect.height - this.windowPadding;
 
-        Render2D.scissor(windowRect.x, windowRect.y + this.headerHeight + 1, windowRect.width, contentHeight + this.windowPadding);
+        Render2D.pushScissor(windowRect.x, windowRect.y + this.headerHeight + 1, windowRect.width, contentHeight + this.windowPadding);
 
         const maxScroll = Math.max(0, this.getContentHeight() - contentHeight);
         this.contentScrollY = Math.max(0, Math.min(this.contentScrollY, maxScroll));
@@ -326,7 +326,7 @@ export class Popup {
             currentY += componentHeight;
         });
 
-        Render2D.resetScissor();
+        Render2D.popScissor();
         Render2D.restore();
     }
 

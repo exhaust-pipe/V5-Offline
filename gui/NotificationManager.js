@@ -269,8 +269,7 @@ class Notification {
             const progressColor = colorWithAlpha(THEME.NOTIF_PROGRESS, alpha);
 
             if (progressBarWidth > 0.5) {
-                Render2D.save();
-                Render2D.scissor(this.x, this.y + this.height - 4, progressBarWidth, 4);
+                Render2D.pushScissor(this.x, this.y + this.height - 4, progressBarWidth, 4);
 
                 drawRoundedRectangle({
                     x: this.x,
@@ -281,8 +280,7 @@ class Notification {
                     color: progressColor,
                 });
 
-                Render2D.resetScissor();
-                Render2D.restore();
+                Render2D.popScissor();
             }
         }
     }
@@ -309,18 +307,15 @@ class Notification {
 class NotificationManager {
     constructor() {
         this.notifications = [];
-        this.registered = false;
-        this.renderCallback = () => this.render();
+        this.renderRegistration = null;
         this.clickTrigger = null;
         this.tickTrigger = null;
         register('gameUnload', () => this.resetAll());
     }
 
     registerEvents() {
-        if (this.registered) return;
-        this.registered = true;
-
-        Render2D.registerV5Render(this.renderCallback);
+        if (this.renderRegistration) return;
+        this.renderRegistration = Render2D.registerV5Render(() => this.render());
 
         if (!this.clickTrigger) {
             this.clickTrigger = register('guiMouseClick', (mouseX, mouseY, button) => {
@@ -332,15 +327,15 @@ class NotificationManager {
         } else this.tickTrigger.register();
     }
     unregisterEvents() {
-        if (!this.registered) return;
-        this.registered = false;
-        Render2D.unregisterV5Render(this.renderCallback);
+        if (!this.renderRegistration) return;
+        Render2D.unregisterV5Render(this.renderRegistration);
+        this.renderRegistration = null;
         this.clickTrigger?.unregister();
         this.tickTrigger?.unregister();
     }
 
     add(title, description, type = 'SUCCESS', duration = DEFAULT_NOTIFICATION_DURATION) {
-        if (!this.registered) this.registerEvents();
+        this.registerEvents();
         const notification = new Notification(title, description, type, duration);
         this.notifications.unshift(notification);
         this.updatePositions();

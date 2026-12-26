@@ -6,7 +6,6 @@ export const CLIENT_VERSION = JSON.parse(FileLib.read('V5', 'metadata.json')).ve
 export const IS_MC_26_3 = java.lang.System.getProperty('v5.minecraft_version') === '26.3';
 export const ScriptKey = { SPACE: 32, V: 86, ESCAPE: 256, ENTER: 257, BACKSPACE: 259, RIGHT: 262, LEFT: 263 };
 
-export const UMatrixStack = Java.type('gg.essential.universal.UMatrixStack').Compat.INSTANCE;
 export const ConcurrentLinkedQueue = java.util.concurrent.ConcurrentLinkedQueue;
 export const AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean;
 export const AtomicInteger = java.util.concurrent.atomic.AtomicInteger;
@@ -93,6 +92,5 @@ export const ScreenshotRecorder = net.minecraft.client.Screenshot;
 export const ImageIO = Java.type('javax.imageio.ImageIO');
 export const BufferedImage = Java.type('java.awt.image.BufferedImage');
 export const AlphaComposite = Java.type('java.awt.AlphaComposite');
-export const Matrix = UMatrixStack.get();
 export const modulesDir = new File('./config/ChatTriggers/modules');
 export const V5ConfigFile = new File(`${modulesDir}/V5Config/config.json`);

@@ -212,11 +212,11 @@ export const drawCircularImage = (path, x, y, size, alpha = 1) => {
 };
 
 export const scissor = (x, y, w, h) => {
-    Render2D.scissor(x, y, w, h);
+    Render2D.pushScissor(x, y, w, h);
 };
 
 export const resetScissor = () => {
-    Render2D.resetScissor();
+    Render2D.popScissor();
 };
 
 export const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);

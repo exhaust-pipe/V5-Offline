@@ -33,11 +33,11 @@ import { Categories, getVisibleDirectComponents } from './CategorySystem';
 import { globalAssetsDir } from '../../utils/Constants';
 
 const ASSETS_PATH = globalAssetsDir.getPath() + '/';
-const MODULE_ICON_PATH = ASSETS_PATH + 'folder.svg';
-const THEME_ICON_PATH = ASSETS_PATH + 'colorpalette.svg';
-const SETTINGS_ICON_PATH = ASSETS_PATH + 'settings.svg';
-const DASHBOARD_ICON_PATH = ASSETS_PATH + 'dashboard.svg';
-const EDIT_ICON_PATH = ASSETS_PATH + 'edit.svg';
+const MODULE_ICON_PATH = ASSETS_PATH + 'folder.png';
+const THEME_ICON_PATH = ASSETS_PATH + 'colorpalette.png';
+const SETTINGS_ICON_PATH = ASSETS_PATH + 'settings.png';
+const DASHBOARD_ICON_PATH = ASSETS_PATH + 'dashboard.png';
+const EDIT_ICON_PATH = ASSETS_PATH + 'edit.png';
 const SCRIPT_VERSION = JSON.parse(FileLib.read('V5', 'metadata.json')).version;
 
 export const getModuleBorderColor = (moduleType) =>
@@ -144,8 +144,7 @@ export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, draw
     const navRect = getModuleNavRect(xOffset, padding);
     const viewportWidth = Math.max(0, navRect.width - rightInset);
     if (rightInset) {
-        Render2D.save();
-        Render2D.scissor(navRect.x, navRect.y, viewportWidth, navRect.height);
+        Render2D.pushScissor(navRect.x, navRect.y, viewportWidth, navRect.height);
     }
 
     const drawSelectedButton = (rect, color = THEME.ACCENT_DIM) => {
@@ -203,7 +202,7 @@ export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, draw
             textColor
         );
     });
-    if (rightInset) Render2D.restore();
+    if (rightInset) Render2D.popScissor();
 };
 
 export const drawDirectComponents = (panel, panelX, yOffset, mouseX, mouseY, scrollY, categoryName) => {

@@ -28,31 +28,31 @@ interface RegisterTypes {
   renderWorld(partialTicks: number): com.chattriggers.ctjs.api.triggers.Trigger;
   preRenderWorld(partialTicks: number): com.chattriggers.ctjs.api.triggers.Trigger;
   postRenderWorld(partialTicks: number): com.chattriggers.ctjs.api.triggers.Trigger;
-  renderOverlay(): com.chattriggers.ctjs.api.triggers.Trigger;
+  renderOverlay(context: net.minecraft.client.gui.GuiGraphicsExtractor): com.chattriggers.ctjs.api.triggers.Trigger;
   renderPlayerList(event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
   drawBlockHighlight(position: BlockPos, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
   gameLoad(): com.chattriggers.ctjs.api.triggers.Trigger;
   gameUnload(): com.chattriggers.ctjs.api.triggers.Trigger;
   command(...args: string[]): com.chattriggers.ctjs.api.triggers.CommandTrigger;
-  guiOpened(screen: net.minecraft.client.gui.screen.Screen, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
-  guiClosed(screen: net.minecraft.client.gui.screen.Screen): com.chattriggers.ctjs.api.triggers.Trigger;
+  guiOpened(screen: net.minecraft.client.gui.screens.Screen, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
+  guiClosed(screen: net.minecraft.client.gui.screens.Screen): com.chattriggers.ctjs.api.triggers.Trigger;
   dropItem(item: Item, entireStack: boolean, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
   messageSent(message: string, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
   itemTooltip(lore: TextComponent[], item: Item, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
   playerInteract(interaction: com.chattriggers.ctjs.api.entity.PlayerInteraction, interactionTarget: Entity | Block | Item, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
   entityDamage(entity: Entity, attacker: PlayerMP): com.chattriggers.ctjs.api.triggers.Trigger;
   entityDeath(entity: Entity): com.chattriggers.ctjs.api.triggers.Trigger;
-  guiRender(mouseX: number, mouseY: number, screen: net.minecraft.client.gui.screen.Screen): com.chattriggers.ctjs.api.triggers.Trigger;
-  guiKey(char: String, keyCode: number, screen: net.minecraft.client.gui.screen.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
-  guiMouseClick(mouseX: number, mouseY: number, mouseButton: number, isPressed: boolean, screen: net.minecraft.client.gui.screen.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
-  guiMouseDrag(mouseXDelta: number, mouseYDelta: number, mouseX: number, mouseY: number, mouseButton: number, screen: net.minecraft.client.gui.screen.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
+  guiRender(mouseX: number, mouseY: number, screen: net.minecraft.client.gui.screens.Screen): com.chattriggers.ctjs.api.triggers.Trigger;
+  guiKey(char: string | null, keyCode: number, screen: net.minecraft.client.gui.screens.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
+  guiMouseClick(mouseX: number, mouseY: number, mouseButton: number, isPressed: boolean, screen: net.minecraft.client.gui.screens.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
+  guiMouseDrag(mouseXDelta: number, mouseYDelta: number, mouseX: number, mouseY: number, mouseButton: number, screen: net.minecraft.client.gui.screens.Screen, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.EventTrigger;
   packetSent(packet: net.minecraft.network.packet.Packet<unknown>, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.PacketTrigger;
   packetReceived(packet: net.minecraft.network.packet.Packet<unknown>, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.PacketTrigger;
   serverConnect(): com.chattriggers.ctjs.api.triggers.Trigger;
   serverDisconnect(): com.chattriggers.ctjs.api.triggers.Trigger;
   renderEntity(entity: Entity, partialTicks: number, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.RenderEntityTrigger;
   renderBlockEntity(blockEntity: BlockEntity, partialTicks: number, event: CancellableEvent): com.chattriggers.ctjs.api.triggers.RenderBlockEntityTrigger;
-  postGuiRender(mouseX: number, mouseY: number, screen: net.minecraft.client.gui.screen.Screen): com.chattriggers.ctjs.api.triggers.Trigger;
+  postGuiRender(mouseX: number, mouseY: number, screen: net.minecraft.client.gui.screens.Screen, partialTicks: number): com.chattriggers.ctjs.api.triggers.Trigger;
   spawnParticle(particle: Particle, event: org.spongepowered.asm.mixin.injection.callback.CallbackInfo): com.chattriggers.ctjs.api.triggers.EventTrigger;
 }
 
@@ -88,8 +88,8 @@ declare global {
   const HashMap: typeof java.util.HashMap;
   interface HashMap<K, V> extends java.util.HashMap<K, V> {}
   
-  const Keyboard: typeof gg.essential.universal.UKeyboard;
-  interface Keyboard extends gg.essential.universal.UKeyboard {}
+  const Keyboard: typeof com.chattriggers.ctjs.api.client.Keyboard & { readonly INSTANCE: com.chattriggers.ctjs.api.client.Keyboard };
+  interface Keyboard extends com.chattriggers.ctjs.api.client.Keyboard {}
   const Client: typeof com.chattriggers.ctjs.api.client.Client;
   interface Client extends com.chattriggers.ctjs.api.client.Client {}
   const FileLib: typeof com.chattriggers.ctjs.api.client.FileLib;
@@ -158,7 +158,7 @@ declare global {
   interface Image extends com.chattriggers.ctjs.api.render.Image {}
   const Rectangle: typeof com.chattriggers.ctjs.api.render.Rectangle;
   interface Rectangle extends com.chattriggers.ctjs.api.render.Rectangle {}
-  const Render2D: typeof com.chattriggers.ctjs.api.render.Render2D;
+  const Render2D: typeof com.chattriggers.ctjs.api.render.Render2D & com.chattriggers.ctjs.api.render.GuiRendererBackend;
   interface Render2D extends com.chattriggers.ctjs.api.render.Render2D {}
   const Text: typeof com.chattriggers.ctjs.api.render.Text;
   interface Text extends com.chattriggers.ctjs.api.render.Text {}
@@ -219,6 +219,7 @@ declare global {
   const Console: typeof com.chattriggers.ctjs.engine.Console;
   interface Console extends com.chattriggers.ctjs.engine.Console {}
   
+  const NVG: typeof Render2D;
 
   /**
    * Registers a new trigger and returns it.
@@ -5182,21 +5183,6 @@ declare global {
         pop(): E;
         descendingIterator(): kotlin.collections.MutableIterator<E>;
       }
-      const Observable: {
-        new(): java.util.Observable;
-      }
-      interface Observable { 
-        addObserver(p0: java.util.Observer): void;
-        deleteObserver(p0: java.util.Observer): void;
-        notifyObservers(): void;
-        notifyObservers(p0: any): void;
-        deleteObservers(): void;
-        hasChanged(): boolean;
-        countObservers(): number;
-      }
-      interface Observer { 
-        update(p0: java.util.Observable, p1: any): void;
-      }
       const EventObject: {
         new(p0: any): java.util.EventObject;
       }
@@ -9269,11 +9255,11 @@ declare global {
       interface KClass<T> extends kotlin.reflect.KDeclarationContainer, kotlin.reflect.KAnnotatedElement, kotlin.reflect.KClassifier { 
         getSimpleName(): string | null | undefined;
         getQualifiedName(): string | null | undefined;
-        getConstructors(): Array<kotlin.reflect.KFunction<T>>;
+        getConstructors(): Array<unknown>;
         getNestedClasses(): Array<kotlin.reflect.KClass<any>>;
         getObjectInstance(): T;
         getTypeParameters(): Array<unknown>;
-        getSupertypes(): Array<kotlin.reflect.KType>;
+        getSupertypes(): Array<unknown>;
         getSealedSubclasses(): Array<kotlin.reflect.KClass<T>>;
         getVisibility(): kotlin.reflect.KVisibility | null | undefined;
         isFinal(): boolean;
@@ -9288,7 +9274,7 @@ declare global {
         isInstance(value: any | null | undefined): boolean;
       }
       interface KDeclarationContainer { 
-        getMembers(): Array<kotlin.reflect.KCallable<any>>;
+        getMembers(): Array<unknown>;
       }
       interface KAnnotatedElement { 
         getAnnotations(): Array<kotlin.Annotation>;
@@ -9305,56 +9291,6 @@ declare global {
         valueOf(value: string): kotlin.reflect.KVisibility;
       }
       interface KVisibility extends kotlin.Enum<kotlin.reflect.KVisibility> { 
-      }
-      interface KProperty<V> extends kotlin.reflect.KCallable<V> { 
-        isLateinit(): boolean;
-        isConst(): boolean;
-        getGetter(): kotlin.reflect.KProperty$Getter<V>;
-      }
-      interface KCallable<R> extends kotlin.reflect.KAnnotatedElement { 
-        getName(): string;
-        getParameters(): Array<unknown>;
-        getReturnType(): kotlin.reflect.KType;
-        getTypeParameters(): Array<unknown>;
-        getVisibility(): kotlin.reflect.KVisibility | null | undefined;
-        isFinal(): boolean;
-        isOpen(): boolean;
-        isAbstract(): boolean;
-        isSuspend(): boolean;
-        call(args: any | null | undefined): R;
-        callBy(args: Map<unknown, any | null | undefined>): R;
-      }
-      interface KType extends kotlin.reflect.KAnnotatedElement { 
-        getClassifier(): kotlin.reflect.KClassifier | null | undefined;
-        getArguments(): Array<unknown>;
-        isMarkedNullable(): boolean;
-      }
-      interface KProperty$Getter<V> extends kotlin.reflect.KProperty$Accessor<V>, kotlin.reflect.KFunction<V> { 
-      }
-      interface KProperty$Accessor<V> { 
-        getProperty(): kotlin.reflect.KProperty<V>;
-      }
-      interface KFunction<R> extends kotlin.reflect.KCallable<R>, kotlin.Function<R> { 
-        isInline(): boolean;
-        isExternal(): boolean;
-        isOperator(): boolean;
-        isInfix(): boolean;
-      }
-      interface KMutableProperty0<V> extends kotlin.reflect.KProperty0<V>, kotlin.reflect.KMutableProperty<V> { 
-        set(value: V): void;
-      }
-      interface KProperty0<V> extends kotlin.reflect.KProperty<V>, kotlin.Function0<V> { 
-        get(): V;
-        getDelegate(): any | null | undefined;
-      }
-      interface KProperty0$Getter<V> extends kotlin.reflect.KProperty$Getter<V>, kotlin.Function0<V> { 
-      }
-      interface KMutableProperty<V> extends kotlin.reflect.KProperty<V> { 
-        getSetter(): kotlin.reflect.KMutableProperty$Setter<V>;
-      }
-      interface KMutableProperty$Setter<V> extends kotlin.reflect.KProperty$Accessor<V>, kotlin.reflect.KFunction<void> { 
-      }
-      interface KMutableProperty0$Setter<V> extends kotlin.reflect.KMutableProperty$Setter<V>, kotlin.Function1<V, void> { 
       }
     }
     const Any: {
@@ -9673,59 +9609,113 @@ declare global {
     }
     interface String$Companion { 
     }
+    const Char$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      MIN_HIGH_SURROGATE: number;
+      MAX_HIGH_SURROGATE: number;
+      MIN_LOW_SURROGATE: number;
+      MAX_LOW_SURROGATE: number;
+      MIN_SURROGATE: number;
+      MAX_SURROGATE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
     interface Char$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getMIN_HIGH_SURROGATE(): number;
-      getMAX_HIGH_SURROGATE(): number;
-      getMIN_LOW_SURROGATE(): number;
-      getMAX_LOW_SURROGATE(): number;
-      getMIN_SURROGATE(): number;
-      getMAX_SURROGATE(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      MIN_HIGH_SURROGATE: number;
+      MAX_HIGH_SURROGATE: number;
+      MIN_LOW_SURROGATE: number;
+      MAX_LOW_SURROGATE: number;
+      MIN_SURROGATE: number;
+      MAX_SURROGATE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Float$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      POSITIVE_INFINITY: number;
+      NEGATIVE_INFINITY: number;
+      NaN: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Float$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getPOSITIVE_INFINITY(): number;
-      getNEGATIVE_INFINITY(): number;
-      getNaN(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      POSITIVE_INFINITY: number;
+      NEGATIVE_INFINITY: number;
+      NaN: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Long$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Long$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Short$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Short$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Byte$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Byte$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Double$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      POSITIVE_INFINITY: number;
+      NEGATIVE_INFINITY: number;
+      NaN: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Double$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getPOSITIVE_INFINITY(): number;
-      getNEGATIVE_INFINITY(): number;
-      getNaN(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      POSITIVE_INFINITY: number;
+      NEGATIVE_INFINITY: number;
+      NaN: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
+    }
+    const Int$Companion: {
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Int$Companion { 
-      getMIN_VALUE(): number;
-      getMAX_VALUE(): number;
-      getSIZE_BYTES(): number;
-      getSIZE_BITS(): number;
+      MIN_VALUE: number;
+      MAX_VALUE: number;
+      SIZE_BYTES: number;
+      SIZE_BITS: number;
     }
     interface Boolean$Companion { 
     }
@@ -9854,1226 +9844,6 @@ declare global {
     interface Function0<R> extends kotlin.Function<R> { 
       invoke(): R;
       (): R;
-    }
-    interface Function2<P1, P2, R> extends kotlin.Function<R> { 
-      invoke(p1: P1, p2: P2): R;
-      (p1: P1, p2: P2): R;
-    }
-    const Pair: {
-      new<A, B>(first: A, second: B): kotlin.Pair<any, any>;
-    }
-    interface Pair<A, B> extends java.io.Serializable { 
-      getFirst(): A;
-      getSecond(): B;
-      component1(): A;
-      component2(): B;
-      copy(first: A, second: B): kotlin.Pair<A, B>;
-    }
-    interface Function3<P1, P2, P3, R> extends kotlin.Function<R> { 
-      invoke(p1: P1, p2: P2, p3: P3): R;
-      (p1: P1, p2: P2, p3: P3): R;
-    }
-    interface Function4<P1, P2, P3, P4, R> extends kotlin.Function<R> { 
-      invoke(p1: P1, p2: P2, p3: P3, p4: P4): R;
-      (p1: P1, p2: P2, p3: P3, p4: P4): R;
-    }
-  }
-  namespace gg {
-    namespace essential {
-      namespace universal {
-        namespace render {
-          interface UGpuTextureView extends java.io.Closeable { 
-            getBaseMipLevel(): number;
-            isClosed(): boolean;
-            getMipLevels(): number;
-            getTexture(): gg.essential.universal.render.UGpuTexture;
-          }
-          const UGpuTexture: {
-            Usage: typeof gg.essential.universal.render.UGpuTexture$Usage;
-          }
-          interface UGpuTexture extends java.io.Closeable { 
-            getHeight(): number;
-            isClosed(): boolean;
-            getMipLevels(): number;
-            getWidth(): number;
-          }
-          const UGpuTexture$Usage: {
-            new(bits: number): gg.essential.universal.render.UGpuTexture$Usage;
-          }
-          interface UGpuTexture$Usage { 
-            getBits(): number;
-            component1(): number;
-            contains(other: gg.essential.universal.render.UGpuTexture$Usage): boolean;
-            copy(bits: number): gg.essential.universal.render.UGpuTexture$Usage;
-            plus(other: gg.essential.universal.render.UGpuTexture$Usage): gg.essential.universal.render.UGpuTexture$Usage;
-          }
-          interface UGpuTexture$Usage$Companion { 
-            getCOPY_DST(): gg.essential.universal.render.UGpuTexture$Usage;
-            getCOPY_SRC(): gg.essential.universal.render.UGpuTexture$Usage;
-            getRENDER_ATTACHMENT(): gg.essential.universal.render.UGpuTexture$Usage;
-            getTEXTURE_BINDING(): gg.essential.universal.render.UGpuTexture$Usage;
-          }
-        }
-        const UKeyboard: {
-          Modifiers: typeof gg.essential.universal.UKeyboard$Modifiers;
-          KEY_0: number;
-          KEY_1: number;
-          KEY_2: number;
-          KEY_3: number;
-          KEY_4: number;
-          KEY_5: number;
-          KEY_6: number;
-          KEY_7: number;
-          KEY_8: number;
-          KEY_9: number;
-          KEY_A: number;
-          KEY_ADD: number;
-          KEY_APOSTROPHE: number;
-          KEY_B: number;
-          KEY_BACKSLASH: number;
-          KEY_BACKSPACE: number;
-          KEY_C: number;
-          KEY_CAPITAL: number;
-          KEY_COMMA: number;
-          KEY_D: number;
-          KEY_DECIMAL: number;
-          KEY_DELETE: number;
-          KEY_DIVIDE: number;
-          KEY_DOWN: number;
-          KEY_E: number;
-          KEY_END: number;
-          KEY_ENTER: number;
-          KEY_EQUALS: number;
-          KEY_ESCAPE: number;
-          KEY_F: number;
-          KEY_F1: number;
-          KEY_F10: number;
-          KEY_F11: number;
-          KEY_F12: number;
-          KEY_F13: number;
-          KEY_F14: number;
-          KEY_F15: number;
-          KEY_F16: number;
-          KEY_F17: number;
-          KEY_F18: number;
-          KEY_F19: number;
-          KEY_F2: number;
-          KEY_F3: number;
-          KEY_F4: number;
-          KEY_F5: number;
-          KEY_F6: number;
-          KEY_F7: number;
-          KEY_F8: number;
-          KEY_F9: number;
-          KEY_G: number;
-          KEY_GRAVE: number;
-          KEY_H: number;
-          KEY_HOME: number;
-          KEY_I: number;
-          KEY_J: number;
-          KEY_K: number;
-          KEY_L: number;
-          KEY_LBRACKET: number;
-          KEY_LCONTROL: number;
-          KEY_LEFT: number;
-          KEY_LMENU: number;
-          KEY_LMETA: number;
-          KEY_LSHIFT: number;
-          KEY_M: number;
-          KEY_MENU: number;
-          KEY_MINUS: number;
-          KEY_MULTIPLY: number;
-          KEY_N: number;
-          KEY_NONE: number;
-          KEY_NUMLOCK: number;
-          KEY_NUMPAD0: number;
-          KEY_NUMPAD1: number;
-          KEY_NUMPAD2: number;
-          KEY_NUMPAD3: number;
-          KEY_NUMPAD4: number;
-          KEY_NUMPAD5: number;
-          KEY_NUMPAD6: number;
-          KEY_NUMPAD7: number;
-          KEY_NUMPAD8: number;
-          KEY_NUMPAD9: number;
-          KEY_NUMPADENTER: number;
-          KEY_O: number;
-          KEY_P: number;
-          KEY_PERIOD: number;
-          KEY_Q: number;
-          KEY_R: number;
-          KEY_RBRACKET: number;
-          KEY_RCONTROL: number;
-          KEY_RIGHT: number;
-          KEY_RMENU: number;
-          KEY_RMETA: number;
-          KEY_RSHIFT: number;
-          KEY_S: number;
-          KEY_SCROLL: number;
-          KEY_SEMICOLON: number;
-          KEY_SLASH: number;
-          KEY_SPACE: number;
-          KEY_SUBTRACT: number;
-          KEY_T: number;
-          KEY_TAB: number;
-          KEY_U: number;
-          KEY_UP: number;
-          KEY_V: number;
-          KEY_W: number;
-          KEY_X: number;
-          KEY_Y: number;
-          KEY_Z: number;
-          allowRepeatEvents(enabled: boolean): void;
-          getKeyName(keyCode: number): string | null | undefined;
-          getKeyName(keyCode: number, scanCode: number): string | null | undefined;
-          getKeyName(keyBinding: net.minecraft.client.KeyMapping): string | null | undefined;
-          getModifiers(): gg.essential.universal.UKeyboard$Modifiers;
-          isAltKeyDown(): boolean;
-          isCtrlKeyDown(): boolean;
-          isEnterKey(key: number): boolean;
-          isKeyComboCtrlA(key: number): boolean;
-          isKeyComboCtrlC(key: number): boolean;
-          isKeyComboCtrlShiftZ(key: number): boolean;
-          isKeyComboCtrlV(key: number): boolean;
-          isKeyComboCtrlX(key: number): boolean;
-          isKeyComboCtrlY(key: number): boolean;
-          isKeyComboCtrlZ(key: number): boolean;
-          isKeyDown(key: number): boolean;
-          isShiftKeyDown(): boolean;
-        }
-        interface UKeyboard { 
-          KEY_0: number;
-          KEY_1: number;
-          KEY_2: number;
-          KEY_3: number;
-          KEY_4: number;
-          KEY_5: number;
-          KEY_6: number;
-          KEY_7: number;
-          KEY_8: number;
-          KEY_9: number;
-          KEY_A: number;
-          KEY_ADD: number;
-          KEY_APOSTROPHE: number;
-          KEY_B: number;
-          KEY_BACKSLASH: number;
-          KEY_BACKSPACE: number;
-          KEY_C: number;
-          KEY_CAPITAL: number;
-          KEY_COMMA: number;
-          KEY_D: number;
-          KEY_DECIMAL: number;
-          KEY_DELETE: number;
-          KEY_DIVIDE: number;
-          KEY_DOWN: number;
-          KEY_E: number;
-          KEY_END: number;
-          KEY_ENTER: number;
-          KEY_EQUALS: number;
-          KEY_ESCAPE: number;
-          KEY_F: number;
-          KEY_F1: number;
-          KEY_F10: number;
-          KEY_F11: number;
-          KEY_F12: number;
-          KEY_F13: number;
-          KEY_F14: number;
-          KEY_F15: number;
-          KEY_F16: number;
-          KEY_F17: number;
-          KEY_F18: number;
-          KEY_F19: number;
-          KEY_F2: number;
-          KEY_F3: number;
-          KEY_F4: number;
-          KEY_F5: number;
-          KEY_F6: number;
-          KEY_F7: number;
-          KEY_F8: number;
-          KEY_F9: number;
-          KEY_G: number;
-          KEY_GRAVE: number;
-          KEY_H: number;
-          KEY_HOME: number;
-          KEY_I: number;
-          KEY_J: number;
-          KEY_K: number;
-          KEY_L: number;
-          KEY_LBRACKET: number;
-          KEY_LCONTROL: number;
-          KEY_LEFT: number;
-          KEY_LMENU: number;
-          KEY_LMETA: number;
-          KEY_LSHIFT: number;
-          KEY_M: number;
-          KEY_MENU: number;
-          KEY_MINUS: number;
-          KEY_MULTIPLY: number;
-          KEY_N: number;
-          KEY_NONE: number;
-          KEY_NUMLOCK: number;
-          KEY_NUMPAD0: number;
-          KEY_NUMPAD1: number;
-          KEY_NUMPAD2: number;
-          KEY_NUMPAD3: number;
-          KEY_NUMPAD4: number;
-          KEY_NUMPAD5: number;
-          KEY_NUMPAD6: number;
-          KEY_NUMPAD7: number;
-          KEY_NUMPAD8: number;
-          KEY_NUMPAD9: number;
-          KEY_NUMPADENTER: number;
-          KEY_O: number;
-          KEY_P: number;
-          KEY_PERIOD: number;
-          KEY_Q: number;
-          KEY_R: number;
-          KEY_RBRACKET: number;
-          KEY_RCONTROL: number;
-          KEY_RIGHT: number;
-          KEY_RMENU: number;
-          KEY_RMETA: number;
-          KEY_RSHIFT: number;
-          KEY_S: number;
-          KEY_SCROLL: number;
-          KEY_SEMICOLON: number;
-          KEY_SLASH: number;
-          KEY_SPACE: number;
-          KEY_SUBTRACT: number;
-          KEY_T: number;
-          KEY_TAB: number;
-          KEY_U: number;
-          KEY_UP: number;
-          KEY_V: number;
-          KEY_W: number;
-          KEY_X: number;
-          KEY_Y: number;
-          KEY_Z: number;
-          allowRepeatEvents(enabled: boolean): void;
-          getKeyName(keyCode: number): string | null | undefined;
-          getKeyName(keyCode: number, scanCode: number): string | null | undefined;
-          getKeyName(keyBinding: net.minecraft.client.KeyMapping): string | null | undefined;
-          getModifiers(): gg.essential.universal.UKeyboard$Modifiers;
-          isAltKeyDown(): boolean;
-          isCtrlKeyDown(): boolean;
-          isEnterKey(key: number): boolean;
-          isKeyComboCtrlA(key: number): boolean;
-          isKeyComboCtrlC(key: number): boolean;
-          isKeyComboCtrlShiftZ(key: number): boolean;
-          isKeyComboCtrlV(key: number): boolean;
-          isKeyComboCtrlX(key: number): boolean;
-          isKeyComboCtrlY(key: number): boolean;
-          isKeyComboCtrlZ(key: number): boolean;
-          isKeyDown(key: number): boolean;
-          isShiftKeyDown(): boolean;
-          setTextInputArea(x1: number, y1: number, x2: number, y2: number): void;
-          startTextInput(owner: any): void;
-          stopTextInput(): void;
-          stopTextInput(owner: any): void;
-        }
-        const UKeyboard$Modifiers: {
-          new(isCtrl: boolean, isShift: boolean, isAlt: boolean): gg.essential.universal.UKeyboard$Modifiers;
-        }
-        interface UKeyboard$Modifiers { 
-          isAlt(): boolean;
-          isCtrl(): boolean;
-          isShift(): boolean;
-          component1(): boolean;
-          component2(): boolean;
-          component3(): boolean;
-          copy(isCtrl: boolean, isShift: boolean, isAlt: boolean): gg.essential.universal.UKeyboard$Modifiers;
-        }
-        const UScreen: {
-          new(): gg.essential.universal.UScreen;
-          new(restoreCurrentGuiOnClose: boolean): gg.essential.universal.UScreen;
-          new(restoreCurrentGuiOnClose: boolean, newGuiScale: number): gg.essential.universal.UScreen;
-          new(restoreCurrentGuiOnClose: boolean, newGuiScale: gg.essential.universal.GuiScale): gg.essential.universal.UScreen;
-          new(restoreCurrentGuiOnClose: boolean, newGuiScale: number, unlocalizedName: string | null | undefined): gg.essential.universal.UScreen;
-        }
-        interface UScreen extends net.minecraft.client.gui.screens.Screen { 
-          getNewGuiScale(): number;
-          setNewGuiScale(value: number): void;
-          getRestoreCurrentGuiOnClose(): boolean;
-          getUnlocalizedName(): string | null | undefined;
-          setUnlocalizedName(value: string | null | undefined): void;
-          initScreen(width: number, height: number): void;
-          onDrawBackground(matrixStack: gg.essential.universal.UMatrixStack, tint: number): void;
-          onDrawBackground(tint: number): void;
-          onDrawBackgroundCompat(matrixStack: gg.essential.universal.UMatrixStack, tint: number): void;
-          onDrawScreen(matrixStack: gg.essential.universal.UMatrixStack, mouseX: number, mouseY: number, partialTicks: number): void;
-          onDrawScreen(mouseX: number, mouseY: number, partialTicks: number): void;
-          onKeyPressed(keyCode: number, typedChar: number, modifiers: gg.essential.universal.UKeyboard$Modifiers | null | undefined): void;
-          onKeyReleased(keyCode: number, typedChar: number, modifiers: gg.essential.universal.UKeyboard$Modifiers | null | undefined): void;
-          onMouseClicked(mouseX: number, mouseY: number, mouseButton: number): void;
-          onMouseDragged(x: number, y: number, clickedButton: number, timeSinceLastClick: number): void;
-          onMouseReleased(mouseX: number, mouseY: number, state: number): void;
-          onMouseScrolled(delta: number): void;
-          onMouseScrolled(mouseX: number, mouseY: number, deltaHorizontal: number, deltaVertical: number): void;
-          onScreenClose(): void;
-          onTick(): void;
-          restorePreviousScreen(): void;
-          uCreateRenderer(): gg.essential.universal.UScreen$Renderer | null | undefined;
-          uExtractRenderState(mouseX: number, mouseY: number, partialTicks: number): gg.essential.universal.UScreen$RenderState;
-          updateGuiScale(): void;
-        }
-        const UMatrixStack: {
-          Entry: typeof gg.essential.universal.UMatrixStack$Entry;
-          new(): gg.essential.universal.UMatrixStack;
-          new(mc: com.mojang.blaze3d.vertex.PoseStack): gg.essential.universal.UMatrixStack;
-          new(mc: com.mojang.blaze3d.vertex.PoseStack$Pose): gg.essential.universal.UMatrixStack;
-          new(mc: org.joml.Matrix3x2f): gg.essential.universal.UMatrixStack;
-        }
-        interface UMatrixStack { 
-          applyToGlobalState(): void;
-          fork(): gg.essential.universal.UMatrixStack;
-          isEmpty(): boolean;
-          multiply(quaternion: org.joml.Quaternionf): void;
-          peek(): gg.essential.universal.UMatrixStack$Entry;
-          pop(): void;
-          push(): void;
-          replaceGlobalState(): void;
-          rotate(angle: number, x: number, y: number, z: number): void;
-          rotate(angle: number, x: number, y: number, z: number, degrees: boolean): void;
-          runReplacingGlobalState<R>(block: kotlin.Function0<R>): R;
-          runReplacingGlobalState(block: java.lang.Runnable): void;
-          runWithGlobalState<R>(block: kotlin.Function0<R>): R;
-          runWithGlobalState(block: java.lang.Runnable): void;
-          scale(x: number, y: number, z: number): void;
-          scale(x: number, y: number, z: number): void;
-          to3x2Joml(dst: org.joml.Matrix3x2f): org.joml.Matrix3x2f;
-          toMC(): com.mojang.blaze3d.vertex.PoseStack;
-          translate(x: number, y: number, z: number): void;
-          translate(x: number, y: number, z: number): void;
-        }
-        const UMatrixStack$Entry: {
-          new(model: org.joml.Matrix4f, normal: org.joml.Matrix3f): gg.essential.universal.UMatrixStack$Entry;
-        }
-        interface UMatrixStack$Entry { 
-          getModel(): org.joml.Matrix4f;
-          getModelAsArray(): kotlin.FloatArray;
-          getNormal(): org.joml.Matrix3f;
-          component1(): org.joml.Matrix4f;
-          component2(): org.joml.Matrix3f;
-          copy(model: org.joml.Matrix4f, normal: org.joml.Matrix3f): gg.essential.universal.UMatrixStack$Entry;
-          deepCopy(): gg.essential.universal.UMatrixStack$Entry;
-          toMCStack(): com.mojang.blaze3d.vertex.PoseStack;
-        }
-        const UMatrixStack$Companion: {
-          UNIT: gg.essential.universal.UMatrixStack;
-        }
-        interface UMatrixStack$Companion { 
-          UNIT: gg.essential.universal.UMatrixStack;
-        }
-        interface UMatrixStack$Compat { 
-          getDEPRECATED(): string;
-          get(): gg.essential.universal.UMatrixStack;
-          runLegacyMethod<R>(matrixStack: gg.essential.universal.UMatrixStack, block: kotlin.Function0<R>): R;
-        }
-        interface UScreen$Renderer extends java.lang.AutoCloseable { 
-          render(state: gg.essential.universal.UScreen$RenderState): gg.essential.universal.render.UGpuTextureView;
-        }
-        interface UScreen$RenderState { 
-          getBackground(): boolean;
-        }
-        const GuiScale: {
-          Auto: gg.essential.universal.GuiScale;
-          Small: gg.essential.universal.GuiScale;
-          Medium: gg.essential.universal.GuiScale;
-          Large: gg.essential.universal.GuiScale;
-          VeryLarge: gg.essential.universal.GuiScale;
-          getEntries(): kotlin.enums.EnumEntries<gg.essential.universal.GuiScale>;
-          values(): Array<gg.essential.universal.GuiScale>;
-          valueOf(value: string): gg.essential.universal.GuiScale;
-        }
-        interface GuiScale extends kotlin.Enum<gg.essential.universal.GuiScale> { 
-        }
-        const GuiScale$Companion: {
-          fromNumber(number: number): gg.essential.universal.GuiScale;
-          scaleForScreenSize(): gg.essential.universal.GuiScale;
-          scaleForScreenSize(step: number): gg.essential.universal.GuiScale;
-        }
-        interface GuiScale$Companion { 
-          fromNumber(number: number): gg.essential.universal.GuiScale;
-          scaleForScreenSize(): gg.essential.universal.GuiScale;
-          scaleForScreenSize(step: number): gg.essential.universal.GuiScale;
-        }
-        const UScreen$Companion: {
-          getCurrentScreen(): net.minecraft.client.gui.screens.Screen | null | undefined;
-          displayScreen(screen: net.minecraft.client.gui.screens.Screen | null | undefined): void;
-        }
-        interface UScreen$Companion { 
-          getCurrentScreen(): net.minecraft.client.gui.screens.Screen | null | undefined;
-          displayScreen(screen: net.minecraft.client.gui.screens.Screen | null | undefined): void;
-          isRendererRequired(): boolean;
-        }
-      }
-      namespace vigilance {
-        namespace data {
-          const Category: {
-            new(name: string, items: Array<unknown>, description: string | null | undefined): gg.essential.vigilance.data.Category;
-          }
-          interface Category { 
-            getDescription(): string | null | undefined;
-            getItems(): Array<unknown>;
-            getName(): string;
-          }
-          const PropertyData: {
-            new(attributesExt: gg.essential.vigilance.data.PropertyAttributesExt, value: gg.essential.vigilance.data.PropertyValue, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-            new(attributes: gg.essential.vigilance.data.PropertyAttributes, value: gg.essential.vigilance.data.PropertyValue, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-          }
-          interface PropertyData { 
-            getAction(): kotlin.Function1<any | null | undefined, void> | null | undefined;
-            setAction(value: kotlin.Function1<any | null | undefined, void> | null | undefined): void;
-            getAttributes(): gg.essential.vigilance.data.PropertyAttributes;
-            getAttributesExt(): gg.essential.vigilance.data.PropertyAttributesExt;
-            getDependencyPredicate(): kotlin.Function1<any | null | undefined, boolean> | null | undefined;
-            setDependencyPredicate(value: kotlin.Function1<any | null | undefined, boolean> | null | undefined): void;
-            getDependsOn(): gg.essential.vigilance.data.PropertyData | null | undefined;
-            setDependsOn(value: gg.essential.vigilance.data.PropertyData | null | undefined): void;
-            getHasDependants(): boolean;
-            setHasDependants(value: boolean): void;
-            getInstance(): gg.essential.vigilance.Vigilant;
-            getInverseDependency(): boolean;
-            setInverseDependency(value: boolean): void;
-            getValue(): gg.essential.vigilance.data.PropertyValue;
-            component1(): gg.essential.vigilance.data.PropertyAttributes;
-            component2(): gg.essential.vigilance.data.PropertyValue;
-            component3(): gg.essential.vigilance.Vigilant;
-            copy(attributes: gg.essential.vigilance.data.PropertyAttributes, value: gg.essential.vigilance.data.PropertyValue, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-            getAs<T>(clazz: java.lang.Class<T>): T;
-            getAsAny(): any | null | undefined;
-            getAsBoolean(): boolean;
-            getDataType(): gg.essential.vigilance.data.PropertyType;
-            getValue<T>(): T;
-            isHidden(): boolean;
-            setCallbackConsumer(callback: unknown): void;
-            setValue(value: any | null | undefined): void;
-          }
-          const PropertyAttributes: {
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean): gg.essential.vigilance.data.PropertyAttributes;
-          }
-          interface PropertyAttributes { 
-            getAllowAlpha(): boolean;
-            getCategory(): string;
-            getDecimalPlaces(): number;
-            getDescription(): string;
-            getHidden(): boolean;
-            setHidden(value: boolean): void;
-            getIncrement(): number;
-            getMax(): number;
-            getMaxF(): number;
-            getMin(): number;
-            getMinF(): number;
-            getName(): string;
-            getOptions(): Array<string>;
-            getPlaceholder(): string;
-            getProtected(): boolean;
-            getSubcategory(): string;
-            getTriggerActionOnInitialization(): boolean;
-            getType(): gg.essential.vigilance.data.PropertyType;
-            component1(): gg.essential.vigilance.data.PropertyType;
-            component10(): number;
-            component11(): number;
-            component12(): Array<string>;
-            component13(): boolean;
-            component14(): string;
-            component15(): boolean;
-            component16(): boolean;
-            component17(): boolean;
-            component2(): string;
-            component3(): string;
-            component4(): string;
-            component5(): string;
-            component6(): number;
-            component7(): number;
-            component8(): number;
-            component9(): number;
-            copy(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean): gg.essential.vigilance.data.PropertyAttributes;
-          }
-          const PropertyType: {
-            SWITCH: gg.essential.vigilance.data.PropertyType;
-            CHECKBOX: gg.essential.vigilance.data.PropertyType;
-            TEXT: gg.essential.vigilance.data.PropertyType;
-            PARAGRAPH: gg.essential.vigilance.data.PropertyType;
-            PERCENT_SLIDER: gg.essential.vigilance.data.PropertyType;
-            SLIDER: gg.essential.vigilance.data.PropertyType;
-            DECIMAL_SLIDER: gg.essential.vigilance.data.PropertyType;
-            NUMBER: gg.essential.vigilance.data.PropertyType;
-            COLOR: gg.essential.vigilance.data.PropertyType;
-            SELECTOR: gg.essential.vigilance.data.PropertyType;
-            BUTTON: gg.essential.vigilance.data.PropertyType;
-            CUSTOM: gg.essential.vigilance.data.PropertyType;
-            getEntries(): kotlin.enums.EnumEntries<gg.essential.vigilance.data.PropertyType>;
-            values(): Array<gg.essential.vigilance.data.PropertyType>;
-            valueOf(value: string): gg.essential.vigilance.data.PropertyType;
-          }
-          interface PropertyType extends kotlin.Enum<gg.essential.vigilance.data.PropertyType> { 
-            getType(): java.lang.Class<any>;
-            isFieldValid(field: java.lang.reflect.Field): boolean;
-          }
-          interface PropertyAttributes$Companion { 
-            fromPropertyAnnotation(property: gg.essential.vigilance.data.Property): gg.essential.vigilance.data.PropertyAttributes;
-          }
-          const Property: {
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, i18nName: string, category: string, i18nCategory: string, subcategory: string, i18nSubcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protectedText: boolean, triggerActionOnInitialization: boolean, hidden: boolean, searchTags: Array<string>, customPropertyInfo: kotlin.reflect.KClass<unknown>): gg.essential.vigilance.data.Property;
-          }
-          interface Property extends kotlin.Annotation { 
-            allowAlpha(): boolean;
-            category(): string;
-            customPropertyInfo(): kotlin.reflect.KClass<unknown>;
-            decimalPlaces(): number;
-            description(): string;
-            hidden(): boolean;
-            i18nCategory(): string;
-            i18nName(): string;
-            i18nSubcategory(): string;
-            increment(): number;
-            max(): number;
-            maxF(): number;
-            min(): number;
-            minF(): number;
-            name(): string;
-            options(): Array<string>;
-            placeholder(): string;
-            protectedText(): boolean;
-            searchTags(): Array<string>;
-            subcategory(): string;
-            triggerActionOnInitialization(): boolean;
-            type(): gg.essential.vigilance.data.PropertyType;
-          }
-          const PropertyValue: {
-            new(): gg.essential.vigilance.data.PropertyValue;
-          }
-          interface PropertyValue { 
-            getInitialized(): boolean;
-            setInitialized(value: boolean): void;
-            getWriteDataToFile(): boolean;
-            getValue(instance: gg.essential.vigilance.Vigilant): any | null | undefined;
-            setValue(value: any | null | undefined, instance: gg.essential.vigilance.Vigilant): void;
-          }
-          const PropertyAttributesExt: {
-            new(propertyAttributes: gg.essential.vigilance.data.PropertyAttributes): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean, searchTags: Array<string>): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean, searchTags: Array<string>, i18nName: string, i18nCategory: string, i18nSubcategory: string): gg.essential.vigilance.data.PropertyAttributesExt;
-            new(type: gg.essential.vigilance.data.PropertyType, name: string, category: string, subcategory: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, protected: boolean, triggerActionOnInitialization: boolean, hidden: boolean, searchTags: Array<string>, i18nName: string, i18nCategory: string, i18nSubcategory: string, customPropertyInfo: java.lang.Class<unknown>): gg.essential.vigilance.data.PropertyAttributesExt;
-          }
-          interface PropertyAttributesExt { 
-            getAllowAlpha(): boolean;
-            getCategory(): string;
-            getCustomPropertyInfo(): java.lang.Class<unknown>;
-            getDecimalPlaces(): number;
-            getDescription(): string;
-            getHidden(): boolean;
-            setHidden(value: boolean): void;
-            getIncrement(): number;
-            getMax(): number;
-            getMaxF(): number;
-            getMin(): number;
-            getMinF(): number;
-            getName(): string;
-            getOptions(): Array<string>;
-            getPlaceholder(): string;
-            getProtected(): boolean;
-            getSearchTags(): Array<string>;
-            getSubcategory(): string;
-            getTriggerActionOnInitialization(): boolean;
-            getType(): gg.essential.vigilance.data.PropertyType;
-          }
-          interface PropertyAttributesExt$Companion { 
-            fromPropertyAnnotation(property: gg.essential.vigilance.data.Property): gg.essential.vigilance.data.PropertyAttributesExt;
-          }
-          interface PropertyData$Companion { 
-            fromField(property: gg.essential.vigilance.data.Property, field: java.lang.reflect.Field, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-            fromField(propertyAttributes: gg.essential.vigilance.data.PropertyAttributes, field: java.lang.reflect.Field, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-            fromMethod(property: gg.essential.vigilance.data.Property, method: java.lang.reflect.Method, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-            withValue(property: gg.essential.vigilance.data.Property, obj: any | null | undefined, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.data.PropertyData;
-          }
-          const SortingBehavior: {
-            new(): gg.essential.vigilance.data.SortingBehavior;
-          }
-          interface SortingBehavior { 
-            getCategoryComparator(): java.util.Comparator<T>;
-            getPropertyComparator(): java.util.Comparator<T>;
-            getSubcategoryComparator(): java.util.Comparator<T>;
-          }
-          const PropertyCollector: {
-            new(): gg.essential.vigilance.data.PropertyCollector;
-          }
-          interface PropertyCollector { 
-            addProperty(propertyData: gg.essential.vigilance.data.PropertyData): void;
-            getProperties(): Array<gg.essential.vigilance.data.PropertyData>;
-            initialize(instance: gg.essential.vigilance.Vigilant): void;
-          }
-        }
-        namespace gui {
-          const SettingsGui: {
-            new(config: gg.essential.vigilance.Vigilant): gg.essential.vigilance.gui.SettingsGui;
-          }
-          interface SettingsGui extends gg.essential.elementa.WindowScreen { 
-            selectCategory(category: gg.essential.vigilance.data.Category): void;
-          }
-          interface SettingsGui$Companion { 
-            getAnimTime(): number;
-          }
-        }
-        const Vigilant: {
-          CategoryDescription: typeof gg.essential.vigilance.Vigilant$CategoryDescription;
-          CategoryPropertyBuilder: typeof gg.essential.vigilance.Vigilant$CategoryPropertyBuilder;
-          new(file: java.io.File): gg.essential.vigilance.Vigilant;
-          new(file: java.io.File, guiTitle: string): gg.essential.vigilance.Vigilant;
-          new(file: java.io.File, guiTitle: string, propertyCollector: gg.essential.vigilance.data.PropertyCollector): gg.essential.vigilance.Vigilant;
-          new(file: java.io.File, guiTitle: string, propertyCollector: gg.essential.vigilance.data.PropertyCollector, sortingBehavior: gg.essential.vigilance.data.SortingBehavior): gg.essential.vigilance.Vigilant;
-        }
-        interface Vigilant { 
-          getGuiTitle(): string;
-          getSortingBehavior(): gg.essential.vigilance.data.SortingBehavior;
-          addDependency(field: java.lang.reflect.Field, dependency: java.lang.reflect.Field): void;
-          addDependency<T>(field: java.lang.reflect.Field, dependency: java.lang.reflect.Field, predicate: kotlin.Function1<T, boolean>): void;
-          addDependency(propertyName: string, dependencyName: string): void;
-          addDependency<T>(propertyName: string, dependencyName: string, predicate: kotlin.Function1<T, boolean>): void;
-          addDependency<T>(property: kotlin.reflect.KProperty<T>, dependency: kotlin.reflect.KProperty<T>): void;
-          addInverseDependency(field: java.lang.reflect.Field, dependency: java.lang.reflect.Field): void;
-          addInverseDependency(propertyName: string, dependencyName: string): void;
-          category(name: string, builder: kotlin.Function1<gg.essential.vigilance.Vigilant$CategoryPropertyBuilder, void>): void;
-          getCategories(): Array<gg.essential.vigilance.data.Category>;
-          getCategoryFromSearch(term: string): gg.essential.vigilance.data.Category;
-          gui(): gg.essential.vigilance.gui.SettingsGui | null | undefined;
-          hidePropertyIf(field: java.lang.reflect.Field, condition: kotlin.Function0<boolean>): void;
-          hidePropertyIf(field: java.lang.reflect.Field, condition: boolean): void;
-          hidePropertyIf(propertyName: string, condition: kotlin.Function0<boolean>): void;
-          hidePropertyIf<T>(property: kotlin.reflect.KProperty<T>, condition: kotlin.Function0<boolean>): void;
-          initialize(): void;
-          loadData(): void;
-          markDirty(): void;
-          preload(): void;
-          registerListener<T>(field: java.lang.reflect.Field, listener: unknown): void;
-          registerListener<T>(propertyName: string, listener: unknown): void;
-          registerListener<T>(property: kotlin.reflect.KProperty<T>, listener: kotlin.Function1<T, void>): void;
-          registerProperty(prop: gg.essential.vigilance.data.PropertyData): void;
-          setCategoryDescription(category: string, description: string): void;
-          setSubcategoryDescription(category: string, subcategory: string, description: string): void;
-          writeData(): void;
-          dependsOn<T>(dependency: kotlin.reflect.KProperty<T>): void;
-          hiddenIf<T>(condition: kotlin.Function0<boolean>): void;
-        }
-        const Vigilant$CategoryDescription: {
-          new(description: string | null | undefined, subcategoryDescriptions: Map<string, string>): gg.essential.vigilance.Vigilant$CategoryDescription;
-        }
-        interface Vigilant$CategoryDescription { 
-          getDescription(): string | null | undefined;
-          setDescription(value: string | null | undefined): void;
-          getSubcategoryDescriptions(): Map<string, string>;
-          component1(): string | null | undefined;
-          component2(): Map<string, string>;
-          copy(description: string | null | undefined, subcategoryDescriptions: Map<string, string>): gg.essential.vigilance.Vigilant$CategoryDescription;
-        }
-        const Vigilant$CategoryPropertyBuilder: {
-          new(category: string, subcategory: string, instance: gg.essential.vigilance.Vigilant): gg.essential.vigilance.Vigilant$CategoryPropertyBuilder;
-        }
-        interface Vigilant$CategoryPropertyBuilder { 
-          button(name: string, description: string, buttonText: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function0<void>): void;
-          checkbox(field: kotlin.reflect.KMutableProperty0<boolean>, name: string, description: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<boolean, void> | null | undefined): void;
-          color(field: kotlin.reflect.KMutableProperty0<java.awt.Color>, name: string, description: string, allowAlpha: boolean, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<java.awt.Color, void> | null | undefined): void;
-          custom(field: kotlin.reflect.KMutableProperty0<any | null | undefined>, customPropertyInfo: kotlin.reflect.KClass<unknown>, name: string, description: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<any | null | undefined, void> | null | undefined): void;
-          decimalSlider(field: kotlin.reflect.KMutableProperty0<number>, name: string, description: string, min: number, max: number, decimalPlaces: number, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<number, void> | null | undefined): void;
-          number(field: kotlin.reflect.KMutableProperty0<number>, name: string, description: string, min: number, max: number, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<number, void> | null | undefined): void;
-          paragraph(field: kotlin.reflect.KMutableProperty0<string>, name: string, description: string, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<string, void> | null | undefined): void;
-          percentSlider(field: kotlin.reflect.KMutableProperty0<number>, name: string, description: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<number, void> | null | undefined): void;
-          property<T>(value: gg.essential.vigilance.data.PropertyValue, type: gg.essential.vigilance.data.PropertyType, name: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<T, void> | null | undefined): void;
-          property<T>(value: gg.essential.vigilance.data.PropertyValue, type: gg.essential.vigilance.data.PropertyType, name: string, description: string, searchTags: Array<string>, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<T, void> | null | undefined): void;
-          property<T>(field: kotlin.reflect.KMutableProperty0<T>, type: gg.essential.vigilance.data.PropertyType, name: string, description: string, min: number, max: number, minF: number, maxF: number, decimalPlaces: number, increment: number, options: Array<string>, allowAlpha: boolean, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<T, void> | null | undefined): void;
-          selector(field: kotlin.reflect.KMutableProperty0<number>, name: string, description: string, options: Array<string>, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<number, void> | null | undefined): void;
-          slider(field: kotlin.reflect.KMutableProperty0<number>, name: string, description: string, min: number, max: number, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<number, void> | null | undefined): void;
-          subcategory(subcategory: string, builder: kotlin.Function1<gg.essential.vigilance.Vigilant$CategoryPropertyBuilder, void>): void;
-          text(field: kotlin.reflect.KMutableProperty0<string>, name: string, description: string, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, action: kotlin.Function1<string, void> | null | undefined): void;
-          text(field: kotlin.reflect.KMutableProperty0<string>, name: string, description: string, placeholder: string, triggerActionOnInitialization: boolean, hidden: boolean, protectedText: boolean, action: kotlin.Function1<string, void> | null | undefined): void;
-        }
-      }
-      namespace elementa {
-        namespace constraints {
-          namespace animation {
-            interface AnimationStrategy { 
-              getValue(percentComplete: number): number;
-            }
-            const AnimatingConstraints: {
-              new(component: gg.essential.elementa.UIComponent, oldConstraints: gg.essential.elementa.UIConstraints): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-            }
-            interface AnimatingConstraints extends gg.essential.elementa.UIConstraints { 
-              getCompleteAction(): kotlin.Function0<void>;
-              setCompleteAction(value: kotlin.Function0<void>): void;
-              begin(): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              onComplete(method: kotlin.Function0<void>): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              onCompleteRunnable(method: java.lang.Runnable): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setColorAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.ColorConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setColorAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.ColorConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setExtraDelay(delay: number): void;
-              setHeightAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setHeightAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.HeightConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setRadiusAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.RadiusConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setRadiusAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.RadiusConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setTextScaleAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setTextScaleAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.HeightConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setWidthAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.WidthConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setWidthAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.WidthConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setXAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.XConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setXAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.XConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setYAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.YConstraint): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-              setYAnimation(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newConstraint: gg.essential.elementa.constraints.YConstraint, delay: number): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-            }
-          }
-          namespace resolution {
-            const ConstraintVisitor: {
-              new(graph: gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<unknown>, component: gg.essential.elementa.UIComponent): gg.essential.elementa.constraints.resolution.ConstraintVisitor;
-            }
-            interface ConstraintVisitor { 
-              getComponent(): gg.essential.elementa.UIComponent;
-              setConstraint(constraint: gg.essential.elementa.constraints.SuperConstraint<any>, type: gg.essential.elementa.constraints.ConstraintType): void;
-              visitChildren(type: gg.essential.elementa.constraints.ConstraintType): void;
-              visitParent(type: gg.essential.elementa.constraints.ConstraintType): void;
-              visitSelf(type: gg.essential.elementa.constraints.ConstraintType): void;
-              visitSibling(type: gg.essential.elementa.constraints.ConstraintType, index: number): void;
-            }
-            const DirectedAcyclicGraph: {
-              new<T>(): gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<any>;
-            }
-            interface DirectedAcyclicGraph<T> { 
-              addEdge(first: T, second: T): gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<T>;
-              addEdges(edges: kotlin.Pair<T, T>): gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<T>;
-              addVertex(vertex: T): gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<T>;
-              addVertices(vertices: T): gg.essential.elementa.constraints.resolution.DirectedAcyclicGraph<T>;
-              getCyclicLoop(): Array<T> | null | undefined;
-            }
-          }
-          interface ColorConstraint extends gg.essential.elementa.constraints.SuperConstraint<java.awt.Color> { 
-            getColor(component: gg.essential.elementa.UIComponent): java.awt.Color;
-            getColorImpl(component: gg.essential.elementa.UIComponent): java.awt.Color;
-          }
-          interface SuperConstraint<T> { 
-            getCachedValue(): T;
-            setCachedValue(value: T): void;
-            getConstrainTo(): gg.essential.elementa.UIComponent | null | undefined;
-            setConstrainTo(value: gg.essential.elementa.UIComponent | null | undefined): void;
-            getRecalculate(): boolean;
-            setRecalculate(value: boolean): void;
-            animationFrame(): void;
-            pauseIfSupported(): void;
-            resumeIfSupported(): void;
-            stopIfSupported(): void;
-            to(component: gg.essential.elementa.UIComponent): gg.essential.elementa.constraints.SuperConstraint<T>;
-            visit(visitor: gg.essential.elementa.constraints.resolution.ConstraintVisitor, type: gg.essential.elementa.constraints.ConstraintType, setNewConstraint: boolean): void;
-            visitImpl(visitor: gg.essential.elementa.constraints.resolution.ConstraintVisitor, type: gg.essential.elementa.constraints.ConstraintType): void;
-          }
-          const ConstraintType: {
-            X: gg.essential.elementa.constraints.ConstraintType;
-            Y: gg.essential.elementa.constraints.ConstraintType;
-            WIDTH: gg.essential.elementa.constraints.ConstraintType;
-            HEIGHT: gg.essential.elementa.constraints.ConstraintType;
-            RADIUS: gg.essential.elementa.constraints.ConstraintType;
-            COLOR: gg.essential.elementa.constraints.ConstraintType;
-            FONT_PROVIDER: gg.essential.elementa.constraints.ConstraintType;
-            TEXT_SCALE: gg.essential.elementa.constraints.ConstraintType;
-            getEntries(): kotlin.enums.EnumEntries<gg.essential.elementa.constraints.ConstraintType>;
-            values(): Array<gg.essential.elementa.constraints.ConstraintType>;
-            valueOf(value: string): gg.essential.elementa.constraints.ConstraintType;
-          }
-          interface ConstraintType extends kotlin.Enum<gg.essential.elementa.constraints.ConstraintType> { 
-            getPrettyName(): string;
-          }
-          interface HeightConstraint extends gg.essential.elementa.constraints.SuperConstraint<number> { 
-            getHeight(component: gg.essential.elementa.UIComponent): number;
-            getHeightImpl(component: gg.essential.elementa.UIComponent): number;
-            getTextScale(component: gg.essential.elementa.UIComponent): number;
-          }
-          interface RadiusConstraint extends gg.essential.elementa.constraints.SuperConstraint<number> { 
-            getRadius(component: gg.essential.elementa.UIComponent): number;
-            getRadiusImpl(component: gg.essential.elementa.UIComponent): number;
-          }
-          interface WidthConstraint extends gg.essential.elementa.constraints.SuperConstraint<number> { 
-            getWidth(component: gg.essential.elementa.UIComponent): number;
-            getWidthImpl(component: gg.essential.elementa.UIComponent): number;
-          }
-          interface XConstraint extends gg.essential.elementa.constraints.SuperConstraint<number> { 
-            getXPosition(component: gg.essential.elementa.UIComponent): number;
-            getXPositionImpl(component: gg.essential.elementa.UIComponent): number;
-          }
-          interface YConstraint extends gg.essential.elementa.constraints.SuperConstraint<number> { 
-            getYPosition(component: gg.essential.elementa.UIComponent): number;
-            getYPositionImpl(component: gg.essential.elementa.UIComponent): number;
-          }
-        }
-        namespace components {
-          const Window: {
-            new(): gg.essential.elementa.components.Window;
-            new(animationFPS: number): gg.essential.elementa.components.Window;
-            new(version: gg.essential.elementa.ElementaVersion): gg.essential.elementa.components.Window;
-            new(version: gg.essential.elementa.ElementaVersion, animationFPS: number): gg.essential.elementa.components.Window;
-          }
-          interface Window extends gg.essential.elementa.UIComponent { 
-            getAnimationFPS(): number;
-            getAnimationTimeMs(): number;
-            getAnimationTimeNs(): number;
-            getFocusedComponent(): gg.essential.elementa.UIComponent | null | undefined;
-            getHasErrored(): boolean;
-            getHoveredFloatingComponent(): gg.essential.elementa.UIComponent | null | undefined;
-            setHoveredFloatingComponent(value: gg.essential.elementa.UIComponent | null | undefined): void;
-            addFloatingComponent(component: gg.essential.elementa.UIComponent): void;
-            drawFloatingComponents(): void;
-            drawFloatingComponents(matrixStack: gg.essential.universal.UMatrixStack): void;
-            focus(component: gg.essential.elementa.UIComponent): void;
-            invalidateCachedConstraints(): void;
-            isAreaVisible(left: number, top: number, right: number, bottom: number): boolean;
-            removeFloatingComponent(component: gg.essential.elementa.UIComponent): void;
-            unfocus(): void;
-          }
-          interface Window$Companion { 
-            enqueueRenderOperation(operation: kotlin.Function0<void>): void;
-            enqueueRenderOperation(operation: java.lang.Runnable): void;
-            of(component: gg.essential.elementa.UIComponent): gg.essential.elementa.components.Window;
-            ofOrNull(component: gg.essential.elementa.UIComponent): gg.essential.elementa.components.Window | null | undefined;
-          }
-        }
-        namespace state {
-          namespace v2 {
-            interface ReferenceHolder { 
-              holdOnto(listener: any): kotlin.Function0<void>;
-            }
-            interface ReferenceHolder$Weak extends gg.essential.elementa.state.v2.ReferenceHolder { 
-            }
-          }
-        }
-        namespace effects {
-          const Effect: {
-            new(): gg.essential.elementa.effects.Effect;
-          }
-          interface Effect { 
-            afterDraw(): void;
-            afterDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-            afterDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-            animationFrame(): void;
-            beforeChildrenDraw(): void;
-            beforeChildrenDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-            beforeChildrenDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-            beforeDraw(): void;
-            beforeDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-            beforeDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-            bindComponent(component: gg.essential.elementa.UIComponent): void;
-            setup(): void;
-          }
-        }
-        namespace font {
-          interface FontProvider extends gg.essential.elementa.constraints.SuperConstraint<gg.essential.elementa.font.FontProvider> { 
-            drawString(matrixStack: gg.essential.universal.UMatrixStack, string: string, color: java.awt.Color, x: number, y: number, originalPointSize: number, scale: number, shadow: boolean, shadowColor: java.awt.Color | null | undefined): void;
-            drawString(string: string, color: java.awt.Color, x: number, y: number, originalPointSize: number, scale: number, shadow: boolean, shadowColor: java.awt.Color | null | undefined): void;
-            getBaseLineHeight(): number;
-            getBelowLineHeight(): number;
-            getShadowHeight(): number;
-            getStringHeight(string: string, pointSize: number): number;
-            getStringWidth(string: string, pointSize: number): number;
-          }
-        }
-        namespace events {
-          const UIClickEvent: {
-            new(absoluteX: number, absoluteY: number, mouseButton: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent, clickCount: number): gg.essential.elementa.events.UIClickEvent;
-          }
-          interface UIClickEvent extends gg.essential.elementa.events.UIEvent { 
-            getAbsoluteX(): number;
-            getAbsoluteY(): number;
-            getClickCount(): number;
-            getCurrentTarget(): gg.essential.elementa.UIComponent;
-            getMouseButton(): number;
-            getRelativeX(): number;
-            getRelativeY(): number;
-            getTarget(): gg.essential.elementa.UIComponent;
-            component1(): number;
-            component2(): number;
-            component3(): number;
-            component4(): gg.essential.elementa.UIComponent;
-            component5(): gg.essential.elementa.UIComponent;
-            component6(): number;
-            copy(absoluteX: number, absoluteY: number, mouseButton: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent, clickCount: number): gg.essential.elementa.events.UIClickEvent;
-          }
-          const UIEvent: {
-            new(): gg.essential.elementa.events.UIEvent;
-          }
-          interface UIEvent { 
-            getPropagationStopped(): boolean;
-            setPropagationStopped(value: boolean): void;
-            getPropagationStoppedImmediately(): boolean;
-            setPropagationStoppedImmediately(value: boolean): void;
-            stopImmediatePropagation(): void;
-            stopPropagation(): void;
-          }
-          const UIScrollEvent: {
-            new(scrollX: number, scrollY: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent): gg.essential.elementa.events.UIScrollEvent;
-            new(delta: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent): gg.essential.elementa.events.UIScrollEvent;
-            new(scrollY: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent, scrollX: number): gg.essential.elementa.events.UIScrollEvent;
-          }
-          interface UIScrollEvent extends gg.essential.elementa.events.UIEvent { 
-            getCurrentTarget(): gg.essential.elementa.UIComponent;
-            getDelta(): number;
-            getScrollX(): number;
-            getScrollY(): number;
-            getTarget(): gg.essential.elementa.UIComponent;
-            component1(): number;
-            component2(): gg.essential.elementa.UIComponent;
-            component3(): gg.essential.elementa.UIComponent;
-            component4(): number;
-            copy(delta: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent): gg.essential.elementa.events.UIScrollEvent;
-            copy(scrollY: number, target: gg.essential.elementa.UIComponent, currentTarget: gg.essential.elementa.UIComponent, scrollX: number): gg.essential.elementa.events.UIScrollEvent;
-          }
-        }
-        namespace utils {
-          interface TriConsumer<T, U, V> { 
-            accept(t: T, u: U, v: V): void;
-            (t: T, u: U, v: V): void;
-          }
-          const ObservableList: {
-            new<T>(wrapped: Array<T>): gg.essential.elementa.utils.ObservableList<any>;
-          }
-          interface ObservableList<T> extends java.util.Observable, Array<T> { 
-          }
-        }
-        const WindowScreen: {
-          new(): gg.essential.elementa.WindowScreen;
-          new(enableRepeatKeys: boolean): gg.essential.elementa.WindowScreen;
-          new(enableRepeatKeys: boolean, drawDefaultBackground: boolean): gg.essential.elementa.WindowScreen;
-          new(enableRepeatKeys: boolean, drawDefaultBackground: boolean, restoreCurrentGuiOnClose: boolean): gg.essential.elementa.WindowScreen;
-          new(enableRepeatKeys: boolean, drawDefaultBackground: boolean, restoreCurrentGuiOnClose: boolean, newGuiScale: number): gg.essential.elementa.WindowScreen;
-          new(version: gg.essential.elementa.ElementaVersion): gg.essential.elementa.WindowScreen;
-          new(version: gg.essential.elementa.ElementaVersion, enableRepeatKeys: boolean): gg.essential.elementa.WindowScreen;
-          new(version: gg.essential.elementa.ElementaVersion, enableRepeatKeys: boolean, drawDefaultBackground: boolean): gg.essential.elementa.WindowScreen;
-          new(version: gg.essential.elementa.ElementaVersion, enableRepeatKeys: boolean, drawDefaultBackground: boolean, restoreCurrentGuiOnClose: boolean): gg.essential.elementa.WindowScreen;
-          new(version: gg.essential.elementa.ElementaVersion, enableRepeatKeys: boolean, drawDefaultBackground: boolean, restoreCurrentGuiOnClose: boolean, newGuiScale: number): gg.essential.elementa.WindowScreen;
-        }
-        interface WindowScreen extends gg.essential.universal.UScreen { 
-          getWindow(): gg.essential.elementa.components.Window;
-          afterInitialization(): void;
-          defaultKeyBehavior(typedChar: number, keyCode: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: java.awt.Color, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          stopAnimating(): void;
-        }
-        const UIComponent: {
-          new(): gg.essential.elementa.UIComponent;
-        }
-        interface UIComponent extends java.util.Observable, gg.essential.elementa.state.v2.ReferenceHolder { 
-          getChildren(): gg.essential.elementa.utils.ObservableList<gg.essential.elementa.UIComponent>;
-          getComponentName(): string;
-          setComponentName(value: string): void;
-          getConstraints(): gg.essential.elementa.UIConstraints;
-          setConstraints(value: gg.essential.elementa.UIConstraints): void;
-          getEffects(): Array<gg.essential.elementa.effects.Effect>;
-          getHasParent(): boolean;
-          isFloating(): boolean;
-          setIsFloating(value: boolean): void;
-          getKeyTypedListeners(): Array<kotlin.Function3<gg.essential.elementa.UIComponent, number, number, void>>;
-          getLastDraggedMouseX(): number | null | undefined;
-          setLastDraggedMouseX(value: number | null | undefined): void;
-          getLastDraggedMouseY(): number | null | undefined;
-          setLastDraggedMouseY(value: number | null | undefined): void;
-          getMouseClickListeners(): Array<kotlin.Function2<gg.essential.elementa.UIComponent, gg.essential.elementa.events.UIClickEvent, void>>;
-          getMouseDragListeners(): Array<kotlin.Function4<gg.essential.elementa.UIComponent, number, number, number, void>>;
-          getMouseEnterListeners(): Array<kotlin.Function1<gg.essential.elementa.UIComponent, void>>;
-          getMouseLeaveListeners(): Array<kotlin.Function1<gg.essential.elementa.UIComponent, void>>;
-          getMouseReleaseListeners(): Array<kotlin.Function1<gg.essential.elementa.UIComponent, void>>;
-          getMouseScrollListeners(): Array<kotlin.Function2<gg.essential.elementa.UIComponent, gg.essential.elementa.events.UIScrollEvent, void>>;
-          setMouseScrollListeners(value: Array<kotlin.Function2<gg.essential.elementa.UIComponent, gg.essential.elementa.events.UIScrollEvent, void>>): void;
-          getParent(): gg.essential.elementa.UIComponent;
-          setParent(value: gg.essential.elementa.UIComponent): void;
-          addChild(component: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          addChildren(components: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          addUpdateFunc(func: kotlin.Function2<number, number, void>): void;
-          afterDraw(): void;
-          afterDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-          afterDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-          afterInitialization(): void;
-          alwaysDrawChildren(): boolean;
-          animateAfterUnhide(animation: kotlin.Function1<gg.essential.elementa.constraints.animation.AnimatingConstraints, void>): gg.essential.elementa.UIComponent;
-          animateBeforeHide(animation: kotlin.Function1<gg.essential.elementa.constraints.animation.AnimatingConstraints, void>): gg.essential.elementa.UIComponent;
-          animateTo(constraints: gg.essential.elementa.constraints.animation.AnimatingConstraints): void;
-          animationFrame(): void;
-          beforeChildrenDraw(): void;
-          beforeChildrenDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-          beforeChildrenDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-          beforeDraw(): void;
-          beforeDraw(matrixStack: gg.essential.universal.UMatrixStack): void;
-          beforeDrawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-          childrenOfType<T>(): Array<T>;
-          childrenOfType<T>(clazz: java.lang.Class<T>): Array<T>;
-          clearChildren(): gg.essential.elementa.UIComponent;
-          delay(delay: number, callback: kotlin.Function0<void>): kotlin.Function0<void>;
-          depth(): number;
-          dragMouse(mouseX: number, mouseY: number, button: number): void;
-          dragMouse(mouseX: number, mouseY: number, button: number): void;
-          draw(): void;
-          draw(matrixStack: gg.essential.universal.UMatrixStack): void;
-          drawCompat(matrixStack: gg.essential.universal.UMatrixStack): void;
-          enableEffect(effect: gg.essential.elementa.effects.Effect): gg.essential.elementa.UIComponent;
-          enableEffects(effects: gg.essential.elementa.effects.Effect): gg.essential.elementa.UIComponent;
-          focus(): void;
-          getBottom(): number;
-          getColor(): java.awt.Color;
-          getFontProvider(): gg.essential.elementa.font.FontProvider;
-          getHeight(): number;
-          getLeft(): number;
-          getRadius(): number;
-          getRight(): number;
-          getTextScale(): number;
-          getTop(): number;
-          getWidth(): number;
-          grabWindowFocus(): void;
-          hasFocus(): boolean;
-          hide(): void;
-          hide(instantly: boolean): void;
-          hitTest(x: number, y: number): gg.essential.elementa.UIComponent;
-          insertChildAfter(newComponent: gg.essential.elementa.UIComponent, targetComponent: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          insertChildAt(component: gg.essential.elementa.UIComponent, index: number): gg.essential.elementa.UIComponent;
-          insertChildBefore(newComponent: gg.essential.elementa.UIComponent, targetComponent: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          isChildOf(component: gg.essential.elementa.UIComponent): boolean;
-          isHovered(): boolean;
-          isPointInside(x: number, y: number): boolean;
-          isPositionCenter(): boolean;
-          keyType(typedChar: number, keyCode: number): void;
-          loseFocus(): void;
-          makeAnimation(): gg.essential.elementa.constraints.animation.AnimatingConstraints;
-          mouseClick(mouseX: number, mouseY: number, button: number): void;
-          mouseDrag(mouseX: number, mouseY: number, button: number): void;
-          mouseMove(window: gg.essential.elementa.components.Window): void;
-          mouseRelease(): void;
-          mouseScroll(delta: number): void;
-          mouseScroll(scrollX: number, scrollY: number): void;
-          onFocus(listener: kotlin.Function1<gg.essential.elementa.UIComponent, void>): gg.essential.elementa.UIComponent;
-          onFocusLost(listener: kotlin.Function1<gg.essential.elementa.UIComponent, void>): gg.essential.elementa.UIComponent;
-          onKeyType(method: kotlin.Function3<gg.essential.elementa.UIComponent, number, number, void>): gg.essential.elementa.UIComponent;
-          onKeyTypeConsumer(method: unknown): void;
-          onMouseClick(method: kotlin.Function2<gg.essential.elementa.UIComponent, gg.essential.elementa.events.UIClickEvent, void>): gg.essential.elementa.UIComponent;
-          onMouseClickConsumer(method: unknown): gg.essential.elementa.UIComponent;
-          onMouseDrag(method: kotlin.Function4<gg.essential.elementa.UIComponent, number, number, number, void>): gg.essential.elementa.UIComponent;
-          onMouseDragConsumer(method: gg.essential.elementa.utils.TriConsumer<number, number, number>): gg.essential.elementa.UIComponent;
-          onMouseEnter(method: kotlin.Function1<gg.essential.elementa.UIComponent, void>): gg.essential.elementa.UIComponent;
-          onMouseEnterRunnable(method: java.lang.Runnable): gg.essential.elementa.UIComponent;
-          onMouseLeave(method: kotlin.Function1<gg.essential.elementa.UIComponent, void>): gg.essential.elementa.UIComponent;
-          onMouseLeaveRunnable(method: java.lang.Runnable): gg.essential.elementa.UIComponent;
-          onMouseRelease(method: kotlin.Function1<gg.essential.elementa.UIComponent, void>): gg.essential.elementa.UIComponent;
-          onMouseReleaseRunnable(method: java.lang.Runnable): gg.essential.elementa.UIComponent;
-          onMouseScroll(method: kotlin.Function2<gg.essential.elementa.UIComponent, gg.essential.elementa.events.UIScrollEvent, void>): gg.essential.elementa.UIComponent;
-          onMouseScrollConsumer(method: unknown): gg.essential.elementa.UIComponent;
-          onWindowResize(): void;
-          releaseWindowFocus(): void;
-          removeChild(component: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          removeEffect<T>(): void;
-          removeEffect(effect: gg.essential.elementa.effects.Effect): void;
-          removeEffect<T>(clazz: java.lang.Class<T>): void;
-          removeUpdateFunc(func: kotlin.Function2<number, number, void>): void;
-          replaceChild(newComponent: gg.essential.elementa.UIComponent, componentToReplace: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          setChildOf(parent: gg.essential.elementa.UIComponent): gg.essential.elementa.UIComponent;
-          setColor(constraint: gg.essential.elementa.constraints.ColorConstraint): gg.essential.elementa.UIComponent;
-          setColor(color: java.awt.Color): gg.essential.elementa.UIComponent;
-          setFloating(floating: boolean): void;
-          setFontProvider(fontProvider: gg.essential.elementa.font.FontProvider): gg.essential.elementa.UIComponent;
-          setHeight(constraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.UIComponent;
-          setRadius(constraint: gg.essential.elementa.constraints.RadiusConstraint): gg.essential.elementa.UIComponent;
-          setTextScale(constraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.UIComponent;
-          setWidth(constraint: gg.essential.elementa.constraints.WidthConstraint): gg.essential.elementa.UIComponent;
-          setX(constraint: gg.essential.elementa.constraints.XConstraint): gg.essential.elementa.UIComponent;
-          setY(constraint: gg.essential.elementa.constraints.YConstraint): gg.essential.elementa.UIComponent;
-          startDelay(delay: number, callback: kotlin.Function0<void>): number;
-          startTimer(interval: number, delay: number, callback: kotlin.Function1<number, void>): number;
-          stopDelay(id: number): boolean;
-          stopTimer(id: number): boolean;
-          timer(interval: number, delay: number, callback: kotlin.Function1<number, void>): kotlin.Function0<void>;
-          unhide(useLastPosition: boolean): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: java.awt.Color, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          animate(strategy: gg.essential.elementa.constraints.animation.AnimationStrategy, time: number, newValue: number, delay: number): void;
-          stopAnimating(): void;
-        }
-        const UIConstraints: {
-          new(component: gg.essential.elementa.UIComponent): gg.essential.elementa.UIConstraints;
-        }
-        interface UIConstraints extends java.util.Observable { 
-          getColor(): gg.essential.elementa.constraints.ColorConstraint;
-          setColor(value: gg.essential.elementa.constraints.ColorConstraint): void;
-          getFontProvider(): gg.essential.elementa.font.FontProvider;
-          setFontProvider(value: gg.essential.elementa.font.FontProvider): void;
-          getHeight(): gg.essential.elementa.constraints.HeightConstraint;
-          setHeight(value: gg.essential.elementa.constraints.HeightConstraint): void;
-          getRadius(): gg.essential.elementa.constraints.RadiusConstraint;
-          setRadius(value: gg.essential.elementa.constraints.RadiusConstraint): void;
-          getTextScale(): gg.essential.elementa.constraints.HeightConstraint;
-          setTextScale(value: gg.essential.elementa.constraints.HeightConstraint): void;
-          getWidth(): gg.essential.elementa.constraints.WidthConstraint;
-          setWidth(value: gg.essential.elementa.constraints.WidthConstraint): void;
-          getX(): gg.essential.elementa.constraints.XConstraint;
-          setX(value: gg.essential.elementa.constraints.XConstraint): void;
-          getY(): gg.essential.elementa.constraints.YConstraint;
-          setY(value: gg.essential.elementa.constraints.YConstraint): void;
-          copy(): gg.essential.elementa.UIConstraints;
-          finish(): gg.essential.elementa.UIComponent;
-          getColor(): java.awt.Color;
-          getHeight(): number;
-          getRadius(): number;
-          getTextScale(): number;
-          getWidth(): number;
-          getX(): number;
-          getY(): number;
-          withColor(constraint: gg.essential.elementa.constraints.ColorConstraint): gg.essential.elementa.UIConstraints;
-          withFontProvider(setFontProvider: gg.essential.elementa.font.FontProvider): void;
-          withHeight(constraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.UIConstraints;
-          withRadius(constraint: gg.essential.elementa.constraints.RadiusConstraint): gg.essential.elementa.UIConstraints;
-          withTextScale(constraint: gg.essential.elementa.constraints.HeightConstraint): gg.essential.elementa.UIConstraints;
-          withWidth(constraint: gg.essential.elementa.constraints.WidthConstraint): gg.essential.elementa.UIConstraints;
-          withX(constraint: gg.essential.elementa.constraints.XConstraint): gg.essential.elementa.UIConstraints;
-          withY(constraint: gg.essential.elementa.constraints.YConstraint): gg.essential.elementa.UIConstraints;
-        }
-        const ElementaVersion: {
-          V0: gg.essential.elementa.ElementaVersion;
-          V1: gg.essential.elementa.ElementaVersion;
-          V2: gg.essential.elementa.ElementaVersion;
-          V3: gg.essential.elementa.ElementaVersion;
-          V4: gg.essential.elementa.ElementaVersion;
-          V5: gg.essential.elementa.ElementaVersion;
-          V6: gg.essential.elementa.ElementaVersion;
-          V7: gg.essential.elementa.ElementaVersion;
-          V8: gg.essential.elementa.ElementaVersion;
-          V9: gg.essential.elementa.ElementaVersion;
-          V10: gg.essential.elementa.ElementaVersion;
-          V11: gg.essential.elementa.ElementaVersion;
-          getEntries(): kotlin.enums.EnumEntries<gg.essential.elementa.ElementaVersion>;
-          values(): Array<gg.essential.elementa.ElementaVersion>;
-          valueOf(value: string): gg.essential.elementa.ElementaVersion;
-        }
-        interface ElementaVersion extends kotlin.Enum<gg.essential.elementa.ElementaVersion> { 
-          enableFor<T>(block: kotlin.Function0<T>): T;
-        }
-        interface ElementaVersion$Companion { 
-        }
-        interface UIComponent$Companion { 
-          getDEBUG_OUTLINE_WIDTH(): number;
-          guiHint(number: number, roundDown: boolean): number;
-          guiHint(number: number, roundDown: boolean): number;
-        }
-      }
     }
   }
   namespace net {
@@ -44493,7 +43263,7 @@ declare global {
 							 * 
 							 *  @param keyCode the keycode to search for, see Keyboard below. Ex. Keyboard.KEY_A
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or null if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number): com.chattriggers.ctjs.api.client.KeyBind | null | undefined;
 							/**
@@ -44503,7 +43273,7 @@ declare global {
 							 *  @param description the description of the keybind
 							 *  @param category the keybind category the keybind will be in
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or a new one if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number, description: string): com.chattriggers.ctjs.api.client.KeyBind;
 							/**
@@ -44513,7 +43283,7 @@ declare global {
 							 *  @param description the description of the keybind
 							 *  @param category the keybind category the keybind will be in
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or a new one if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number, description: string, category: string): com.chattriggers.ctjs.api.client.KeyBind;
 							/**
@@ -44701,7 +43471,7 @@ declare global {
 							 * 
 							 *  @param keyCode the keycode to search for, see Keyboard below. Ex. Keyboard.KEY_A
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or null if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number): com.chattriggers.ctjs.api.client.KeyBind | null | undefined;
 							/**
@@ -44711,7 +43481,7 @@ declare global {
 							 *  @param description the description of the keybind
 							 *  @param category the keybind category the keybind will be in
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or a new one if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number, description: string): com.chattriggers.ctjs.api.client.KeyBind;
 							/**
@@ -44721,7 +43491,7 @@ declare global {
 							 *  @param description the description of the keybind
 							 *  @param category the keybind category the keybind will be in
 							 *  @return the [KeyBinding] from a Minecraft KeyBinding, or a new one if one doesn't exist
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               getKeyBindFromKey(keyCode: number, description: string, category: string): com.chattriggers.ctjs.api.client.KeyBind;
 							/**
@@ -44787,7 +43557,7 @@ declare global {
 							 *  @param description what the keybind does
 							 *  @param keyCode the keycode which the keybind will respond to, see Keyboard below. Ex. Keyboard.KEY_A
 							 *  @param category the keybind category the keybind will be in
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               new(description: string, keyCode: number): com.chattriggers.ctjs.api.client.KeyBind;
 							/**
@@ -44796,7 +43566,7 @@ declare global {
 							 *  @param description what the keybind does
 							 *  @param keyCode the keycode which the keybind will respond to, see Keyboard below. Ex. Keyboard.KEY_A
 							 *  @param category the keybind category the keybind will be in
-							 *  @see [org.lwjgl.input.Keyboard](http://legacy.lwjgl.org/javadoc/org/lwjgl/input/Keyboard.html)
+							 *  @see Keyboard
 							 */
               new(description: string, keyCode: number, category: string): com.chattriggers.ctjs.api.client.KeyBind;
               new(keyBinding: net.minecraft.client.KeyMapping): com.chattriggers.ctjs.api.client.KeyBind;
@@ -45842,6 +44612,307 @@ declare global {
               fromMC(mcValue: net.minecraft.client.resources.sounds.SoundInstance$Attenuation): com.chattriggers.ctjs.api.client.Sound$AttenuationType;
               from(value: any): com.chattriggers.ctjs.api.client.Sound$AttenuationType;
               new(): unknown;
+            }
+            const Keyboard: {
+              Modifiers: typeof com.chattriggers.ctjs.api.client.Keyboard$Modifiers;
+              KEY_NONE: number;
+              KEY_SPACE: number;
+              KEY_APOSTROPHE: number;
+              KEY_COMMA: number;
+              KEY_MINUS: number;
+              KEY_PERIOD: number;
+              KEY_SLASH: number;
+              KEY_0: number;
+              KEY_1: number;
+              KEY_2: number;
+              KEY_3: number;
+              KEY_4: number;
+              KEY_5: number;
+              KEY_6: number;
+              KEY_7: number;
+              KEY_8: number;
+              KEY_9: number;
+              KEY_SEMICOLON: number;
+              KEY_EQUALS: number;
+              KEY_A: number;
+              KEY_B: number;
+              KEY_C: number;
+              KEY_D: number;
+              KEY_E: number;
+              KEY_F: number;
+              KEY_G: number;
+              KEY_H: number;
+              KEY_I: number;
+              KEY_J: number;
+              KEY_K: number;
+              KEY_L: number;
+              KEY_M: number;
+              KEY_N: number;
+              KEY_O: number;
+              KEY_P: number;
+              KEY_Q: number;
+              KEY_R: number;
+              KEY_S: number;
+              KEY_T: number;
+              KEY_U: number;
+              KEY_V: number;
+              KEY_W: number;
+              KEY_X: number;
+              KEY_Y: number;
+              KEY_Z: number;
+              KEY_LBRACKET: number;
+              KEY_BACKSLASH: number;
+              KEY_RBRACKET: number;
+              KEY_GRAVE: number;
+              KEY_ESCAPE: number;
+              KEY_ENTER: number;
+              KEY_TAB: number;
+              KEY_BACKSPACE: number;
+              KEY_INSERT: number;
+              KEY_DELETE: number;
+              KEY_RIGHT: number;
+              KEY_LEFT: number;
+              KEY_DOWN: number;
+              KEY_UP: number;
+              KEY_PAGE_UP: number;
+              KEY_PAGE_DOWN: number;
+              KEY_HOME: number;
+              KEY_END: number;
+              KEY_CAPITAL: number;
+              KEY_SCROLL: number;
+              KEY_NUMLOCK: number;
+              KEY_PRINT_SCREEN: number;
+              KEY_PAUSE: number;
+              KEY_F1: number;
+              KEY_F2: number;
+              KEY_F3: number;
+              KEY_F4: number;
+              KEY_F5: number;
+              KEY_F6: number;
+              KEY_F7: number;
+              KEY_F8: number;
+              KEY_F9: number;
+              KEY_F10: number;
+              KEY_F11: number;
+              KEY_F12: number;
+              KEY_F13: number;
+              KEY_F14: number;
+              KEY_F15: number;
+              KEY_F16: number;
+              KEY_F17: number;
+              KEY_F18: number;
+              KEY_F19: number;
+              KEY_F20: number;
+              KEY_F21: number;
+              KEY_F22: number;
+              KEY_F23: number;
+              KEY_F24: number;
+              KEY_F25: number;
+              KEY_NUMPAD0: number;
+              KEY_NUMPAD1: number;
+              KEY_NUMPAD2: number;
+              KEY_NUMPAD3: number;
+              KEY_NUMPAD4: number;
+              KEY_NUMPAD5: number;
+              KEY_NUMPAD6: number;
+              KEY_NUMPAD7: number;
+              KEY_NUMPAD8: number;
+              KEY_NUMPAD9: number;
+              KEY_DECIMAL: number;
+              KEY_DIVIDE: number;
+              KEY_MULTIPLY: number;
+              KEY_SUBTRACT: number;
+              KEY_ADD: number;
+              KEY_NUMPADENTER: number;
+              KEY_NUMPADEQUALS: number;
+              KEY_LSHIFT: number;
+              KEY_LCONTROL: number;
+              KEY_LMENU: number;
+              KEY_LMETA: number;
+              KEY_RSHIFT: number;
+              KEY_RCONTROL: number;
+              KEY_RMENU: number;
+              KEY_RMETA: number;
+              KEY_MENU: number;
+              isCtrlKeyDown(): boolean;
+              isShiftKeyDown(): boolean;
+              isAltKeyDown(): boolean;
+              getModifiers(): com.chattriggers.ctjs.api.client.Keyboard$Modifiers;
+              isKeyDown(key: number): boolean;
+              isKeyComboCtrlA(key: number): boolean;
+              isKeyComboCtrlC(key: number): boolean;
+              isKeyComboCtrlV(key: number): boolean;
+              isKeyComboCtrlX(key: number): boolean;
+              isKeyComboCtrlY(key: number): boolean;
+              isKeyComboCtrlZ(key: number): boolean;
+              isKeyComboCtrlShiftZ(key: number): boolean;
+              isEnterKey(key: number): boolean;
+              getKeyName(key: net.minecraft.client.KeyMapping): string;
+              getKeyName(key: number): string;
+              getKeyName(key: number, scanCode: number): string;
+              allowRepeatEvents(enabled: boolean): void;
+							/**
+							 * Script key codes stay stable when Minecraft switches between GLFW and SDL.
+							 */
+              new(): com.chattriggers.ctjs.api.client.Keyboard;
+            }
+            interface Keyboard { 
+              KEY_NONE: number;
+              KEY_SPACE: number;
+              KEY_APOSTROPHE: number;
+              KEY_COMMA: number;
+              KEY_MINUS: number;
+              KEY_PERIOD: number;
+              KEY_SLASH: number;
+              KEY_0: number;
+              KEY_1: number;
+              KEY_2: number;
+              KEY_3: number;
+              KEY_4: number;
+              KEY_5: number;
+              KEY_6: number;
+              KEY_7: number;
+              KEY_8: number;
+              KEY_9: number;
+              KEY_SEMICOLON: number;
+              KEY_EQUALS: number;
+              KEY_A: number;
+              KEY_B: number;
+              KEY_C: number;
+              KEY_D: number;
+              KEY_E: number;
+              KEY_F: number;
+              KEY_G: number;
+              KEY_H: number;
+              KEY_I: number;
+              KEY_J: number;
+              KEY_K: number;
+              KEY_L: number;
+              KEY_M: number;
+              KEY_N: number;
+              KEY_O: number;
+              KEY_P: number;
+              KEY_Q: number;
+              KEY_R: number;
+              KEY_S: number;
+              KEY_T: number;
+              KEY_U: number;
+              KEY_V: number;
+              KEY_W: number;
+              KEY_X: number;
+              KEY_Y: number;
+              KEY_Z: number;
+              KEY_LBRACKET: number;
+              KEY_BACKSLASH: number;
+              KEY_RBRACKET: number;
+              KEY_GRAVE: number;
+              KEY_ESCAPE: number;
+              KEY_ENTER: number;
+              KEY_TAB: number;
+              KEY_BACKSPACE: number;
+              KEY_INSERT: number;
+              KEY_DELETE: number;
+              KEY_RIGHT: number;
+              KEY_LEFT: number;
+              KEY_DOWN: number;
+              KEY_UP: number;
+              KEY_PAGE_UP: number;
+              KEY_PAGE_DOWN: number;
+              KEY_HOME: number;
+              KEY_END: number;
+              KEY_CAPITAL: number;
+              KEY_SCROLL: number;
+              KEY_NUMLOCK: number;
+              KEY_PRINT_SCREEN: number;
+              KEY_PAUSE: number;
+              KEY_F1: number;
+              KEY_F2: number;
+              KEY_F3: number;
+              KEY_F4: number;
+              KEY_F5: number;
+              KEY_F6: number;
+              KEY_F7: number;
+              KEY_F8: number;
+              KEY_F9: number;
+              KEY_F10: number;
+              KEY_F11: number;
+              KEY_F12: number;
+              KEY_F13: number;
+              KEY_F14: number;
+              KEY_F15: number;
+              KEY_F16: number;
+              KEY_F17: number;
+              KEY_F18: number;
+              KEY_F19: number;
+              KEY_F20: number;
+              KEY_F21: number;
+              KEY_F22: number;
+              KEY_F23: number;
+              KEY_F24: number;
+              KEY_F25: number;
+              KEY_NUMPAD0: number;
+              KEY_NUMPAD1: number;
+              KEY_NUMPAD2: number;
+              KEY_NUMPAD3: number;
+              KEY_NUMPAD4: number;
+              KEY_NUMPAD5: number;
+              KEY_NUMPAD6: number;
+              KEY_NUMPAD7: number;
+              KEY_NUMPAD8: number;
+              KEY_NUMPAD9: number;
+              KEY_DECIMAL: number;
+              KEY_DIVIDE: number;
+              KEY_MULTIPLY: number;
+              KEY_SUBTRACT: number;
+              KEY_ADD: number;
+              KEY_NUMPADENTER: number;
+              KEY_NUMPADEQUALS: number;
+              KEY_LSHIFT: number;
+              KEY_LCONTROL: number;
+              KEY_LMENU: number;
+              KEY_LMETA: number;
+              KEY_RSHIFT: number;
+              KEY_RCONTROL: number;
+              KEY_RMENU: number;
+              KEY_RMETA: number;
+              KEY_MENU: number;
+              isCtrlKeyDown(): boolean;
+              isShiftKeyDown(): boolean;
+              isAltKeyDown(): boolean;
+              getModifiers(): com.chattriggers.ctjs.api.client.Keyboard$Modifiers;
+              isKeyDown(key: number): boolean;
+              isKeyComboCtrlA(key: number): boolean;
+              isKeyComboCtrlC(key: number): boolean;
+              isKeyComboCtrlV(key: number): boolean;
+              isKeyComboCtrlX(key: number): boolean;
+              isKeyComboCtrlY(key: number): boolean;
+              isKeyComboCtrlZ(key: number): boolean;
+              isKeyComboCtrlShiftZ(key: number): boolean;
+              isEnterKey(key: number): boolean;
+              getKeyName(key: net.minecraft.client.KeyMapping): string;
+              getKeyName(key: number): string;
+              getKeyName(key: number, scanCode: number): string;
+              allowRepeatEvents(enabled: boolean): void;
+							/**
+							 * Script key codes stay stable when Minecraft switches between GLFW and SDL.
+							 */
+              new(): com.chattriggers.ctjs.api.client.Keyboard;
+              setTextInputArea(left: number, top: number, right: number, bottom: number): void;
+              startTextInput(owner: any): void;
+              stopTextInput(owner: any): void;
+              stopTextInput(): void;
+            }
+            const Keyboard$Modifiers: {
+              new(isCtrl: boolean, isShift: boolean, isAlt: boolean): com.chattriggers.ctjs.api.client.Keyboard$Modifiers;
+            }
+            interface Keyboard$Modifiers { 
+              isCtrl(): boolean;
+              isShift(): boolean;
+              isAlt(): boolean;
+              component1(): boolean;
+              component2(): boolean;
+              component3(): boolean;
+              copy(isCtrl: boolean, isShift: boolean, isAlt: boolean): com.chattriggers.ctjs.api.client.Keyboard$Modifiers;
             }
             const GameState: {
               Event: typeof com.chattriggers.ctjs.api.client.GameState$Event;
@@ -47372,26 +46443,52 @@ declare global {
                 new(): com.chattriggers.ctjs.api.world.pathfinding.NativeStateEncoder;
               }
               const NativeVoxelFlags: {
+                PASSABLE: number;
+                SOLID: number;
+                PASSABLE_FLY: number;
+                BLOCKING_WALL: number;
+                FLUID: number;
+                SLAB_BOTTOM: number;
+                SLAB_TOP: number;
+                FENCE_LIKE: number;
+                STAIRS_BOTTOM: number;
+                CARPET_LIKE: number;
+                ETHER_PASSABLE: number;
+                ETHER_TELEPORT_CLEAR: number;
+                ETHER_FEET_BLOCKER: number;
+                ETHER_FAKE_FULL_BLOCKER: number;
                 new(): com.chattriggers.ctjs.api.world.pathfinding.NativeVoxelFlags;
               }
               interface NativeVoxelFlags { 
+                PASSABLE: number;
+                SOLID: number;
+                PASSABLE_FLY: number;
+                BLOCKING_WALL: number;
+                FLUID: number;
+                SLAB_BOTTOM: number;
+                SLAB_TOP: number;
+                FENCE_LIKE: number;
+                STAIRS_BOTTOM: number;
+                CARPET_LIKE: number;
+                ETHER_PASSABLE: number;
+                ETHER_TELEPORT_CLEAR: number;
+                ETHER_FEET_BLOCKER: number;
+                ETHER_FAKE_FULL_BLOCKER: number;
                 new(): com.chattriggers.ctjs.api.world.pathfinding.NativeVoxelFlags;
-                getPASSABLE(): number;
-                getSOLID(): number;
-                getPASSABLE_FLY(): number;
-                getBLOCKING_WALL(): number;
-                getFLUID(): number;
-                getSLAB_BOTTOM(): number;
-                getSLAB_TOP(): number;
-                getFENCE_LIKE(): number;
-                getSTAIRS_BOTTOM(): number;
-                getCARPET_LIKE(): number;
-                getETHER_PASSABLE(): number;
-                getETHER_TELEPORT_CLEAR(): number;
-                getETHER_FEET_BLOCKER(): number;
-                getETHER_FAKE_FULL_BLOCKER(): number;
               }
               const PathManager: {
+                FLAG_FLUID_FEET: number;
+                FLAG_FLUID_HEAD: number;
+                FLAG_LOW_HEADROOM: number;
+                FLAG_NEAR_EDGE: number;
+                FLAG_NEAR_WALL: number;
+                FLAG_STEP_UP_NEXT: number;
+                FLAG_DROP_NEXT: number;
+                FLAG_TIGHT_CORRIDOR: number;
+                ETHERWARP_VOXEL_SOLID: number;
+                ETHERWARP_VOXEL_FENCE_LIKE: number;
+                ETHERWARP_VOXEL_TELEPORT_CLEAR: number;
+                ETHERWARP_VOXEL_FEET_BLOCKER: number;
                 isSearching(): boolean;
                 findPath(startX: number, startY: number, startZ: number, endX: number, endY: number, endZ: number): boolean;
                 findPath(startX: number, startY: number, startZ: number, endX: number, endY: number, endZ: number, maxIterations: number): boolean;
@@ -47462,6 +46559,18 @@ declare global {
                 new(): com.chattriggers.ctjs.api.world.pathfinding.PathManager;
               }
               interface PathManager { 
+                FLAG_FLUID_FEET: number;
+                FLAG_FLUID_HEAD: number;
+                FLAG_LOW_HEADROOM: number;
+                FLAG_NEAR_EDGE: number;
+                FLAG_NEAR_WALL: number;
+                FLAG_STEP_UP_NEXT: number;
+                FLAG_DROP_NEXT: number;
+                FLAG_TIGHT_CORRIDOR: number;
+                ETHERWARP_VOXEL_SOLID: number;
+                ETHERWARP_VOXEL_FENCE_LIKE: number;
+                ETHERWARP_VOXEL_TELEPORT_CLEAR: number;
+                ETHERWARP_VOXEL_FEET_BLOCKER: number;
                 isSearching(): boolean;
                 findPath(startX: number, startY: number, startZ: number, endX: number, endY: number, endZ: number): boolean;
                 findPath(startX: number, startY: number, startZ: number, endX: number, endY: number, endZ: number, maxIterations: number): boolean;
@@ -47530,18 +46639,6 @@ declare global {
                 hasEtherwarpPath(): boolean;
                 clear(): void;
                 new(): com.chattriggers.ctjs.api.world.pathfinding.PathManager;
-                getFLAG_FLUID_FEET(): number;
-                getFLAG_FLUID_HEAD(): number;
-                getFLAG_LOW_HEADROOM(): number;
-                getFLAG_NEAR_EDGE(): number;
-                getFLAG_NEAR_WALL(): number;
-                getFLAG_STEP_UP_NEXT(): number;
-                getFLAG_DROP_NEXT(): number;
-                getFLAG_TIGHT_CORRIDOR(): number;
-                getETHERWARP_VOXEL_SOLID(): number;
-                getETHERWARP_VOXEL_FENCE_LIKE(): number;
-                getETHERWARP_VOXEL_TELEPORT_CLEAR(): number;
-                getETHERWARP_VOXEL_FEET_BLOCKER(): number;
               }
               const Swift: {
                 new(): com.chattriggers.ctjs.api.world.pathfinding.Swift;
@@ -47549,14 +46646,16 @@ declare global {
               interface Swift extends net.fabricmc.api.ClientModInitializer { 
               }
               const Swift$Companion: {
+                CHUNKS_PER_TICK: number;
+                MAXIMUM_CACHED_CHUNKS: number;
                 executor: java.util.concurrent.ExecutorService;
                 new(): com.chattriggers.ctjs.api.world.pathfinding.Swift$Companion;
               }
               interface Swift$Companion { 
+                CHUNKS_PER_TICK: number;
+                MAXIMUM_CACHED_CHUNKS: number;
                 executor: java.util.concurrent.ExecutorService;
                 new(): com.chattriggers.ctjs.api.world.pathfinding.Swift$Companion;
-                getCHUNKS_PER_TICK(): number;
-                getMAXIMUM_CACHED_CHUNKS(): number;
               }
               const WorldSerializer: {
                 new(): com.chattriggers.ctjs.api.world.pathfinding.WorldSerializer;
@@ -49493,11 +48592,15 @@ declare global {
               draw(ctx: net.minecraft.client.gui.GuiGraphicsExtractor, x: number | null | undefined, y: number | null | undefined): com.chattriggers.ctjs.api.render.Text;
             }
             const DrawContextHolder: {
-              currentContext: net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined;
+              getCurrentContext(): net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined;
+              setCurrentContext(value: net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined): void;
+              extractCallbacks(context: net.minecraft.client.gui.GuiGraphicsExtractor, partialTicks: number, before: boolean): void;
               new(): com.chattriggers.ctjs.api.render.DrawContextHolder;
             }
             interface DrawContextHolder { 
-              currentContext: net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined;
+              getCurrentContext(): net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined;
+              setCurrentContext(value: net.minecraft.client.gui.GuiGraphicsExtractor | null | undefined): void;
+              extractCallbacks(context: net.minecraft.client.gui.GuiGraphicsExtractor, partialTicks: number, before: boolean): void;
               new(): com.chattriggers.ctjs.api.render.DrawContextHolder;
               withContext<T>(context: net.minecraft.client.gui.GuiGraphicsExtractor, block: kotlin.Function0<T>): T;
             }
@@ -49505,7 +48608,7 @@ declare global {
               new(): com.chattriggers.ctjs.api.render.Gui;
               new(title: com.chattriggers.ctjs.api.message.TextComponent): com.chattriggers.ctjs.api.render.Gui;
             }
-            interface Gui extends gg.essential.universal.UScreen { 
+            interface Gui extends net.minecraft.client.gui.screens.Screen { 
               open(): void;
               isOpen(): boolean;
 							/**
@@ -49761,11 +48864,6 @@ declare global {
               defaultFont: com.chattriggers.ctjs.api.render.Font;
               ALIGN_CENTER: number;
               ALIGN_MIDDLE: number;
-							/**
-							 * NanoVG-backed compatibility layer for the JavaScript-facing [Render2D] API.
-							 * 
-							 *  The 5.2 script API remains unchanged while the Skija/PIP renderer is removed.
-							 */
               new(): com.chattriggers.ctjs.api.render.GuiRendererBackend;
             }
             interface GuiRendererBackend { 
@@ -49776,6 +48874,7 @@ declare global {
               clearCallbacks(): void;
               runPreDrawables(): void;
               runDrawables(): void;
+              isDrawing(): boolean;
               blurBackground(): void;
               save(): void;
               restore(): void;
@@ -49807,9 +48906,6 @@ declare global {
               loadImage(path: string): string;
               unloadImage(path: string): void;
               isImageLoaded(path: string): boolean;
-              drawImage(path: string, x: number, y: number, width: number, height: number): void;
-              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number): void;
-              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number, imageAlpha: number): void;
               drawImageFromUrl(url: string, x: number, y: number, width: number, height: number): void;
               drawImageFromUrl(url: string, x: number, y: number, width: number, height: number, radius: number): void;
               drawImageFromUrl(url: string, x: number, y: number, width: number, height: number, radius: number, imageAlpha: number): void;
@@ -49865,194 +48961,6 @@ declare global {
               fromUrl(url: string): com.chattriggers.ctjs.api.render.Image;
               fromUrl(url: string, cachedImageName: string | null | undefined): com.chattriggers.ctjs.api.render.Image;
               new(): com.chattriggers.ctjs.api.render.Image$Companion;
-            }
-            const NVGRenderer: {
-              GifData: typeof com.chattriggers.ctjs.api.render.NVGRenderer$GifData;
-              vg: number;
-              isDrawing(): boolean;
-              beginFrame(width: number, height: number): void;
-              endFrame(): void;
-              save(): void;
-              restore(): void;
-              translate(x: number, y: number): void;
-              rotate(angle: number): void;
-              scale(x: number, y: number): void;
-              globalAlpha(alpha: number): void;
-              drawRect(x: number, y: number, w: number, h: number, color: number): void;
-              drawRoundedRect(x: number, y: number, w: number, h: number, radius: number, color: number): void;
-              drawRoundedRectVaried(x: number, y: number, w: number, h: number, color: number, tl: number, tr: number, br: number, bl: number): void;
-              drawCircle(x: number, y: number, radius: number, color: number): void;
-              drawDropShadow(x: number, y: number, w: number, h: number, radius: number, blur: number, spread: number, color: number): void;
-              drawHollowRect(x: number, y: number, w: number, h: number, thickness: number, color: number): void;
-              drawHollowRect(x: number, y: number, w: number, h: number, thickness: number, color: number, radius: number): void;
-              drawLine(x1: number, y1: number, x2: number, y2: number, thickness: number, color: number): void;
-              drawGradientRect(x: number, y: number, w: number, h: number, color1: number, color2: number, direction: any): void;
-              drawGradientRect(x: number, y: number, w: number, h: number, color1: number, color2: number, direction: any, radius: number): void;
-              drawHollowGradientRect(x: number, y: number, w: number, h: number, thickness: number, color1: number, color2: number, direction: any): void;
-              drawHollowGradientRect(x: number, y: number, w: number, h: number, thickness: number, color1: number, color2: number, direction: any, radius: number): void;
-              drawCheckerboard(x: number, y: number, w: number, h: number, radius: number): void;
-              drawCheckerboard(x: number, y: number, w: number, h: number, radius: number, size: number): void;
-              drawHueBar(x: number, y: number, w: number, h: number, radius: number): void;
-              linearGradient(sx: number, sy: number, ex: number, ey: number, color1: number, color2: number): void;
-              setGlobalCompositeOperation(op: number): void;
-              loadImage(path: string): string;
-              unloadImage(path: string): void;
-              isImageLoaded(path: string): boolean;
-              drawImage(path: string, x: number, y: number, w: number, h: number): void;
-              drawImage(path: string, x: number, y: number, w: number, h: number, radius: number): void;
-              drawImage(path: string, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number, radius: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              loadGif(path: string): com.chattriggers.ctjs.api.render.NVGRenderer$GifData | null | undefined;
-              unloadGif(path: string): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number, radius: number): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number, radius: number, alpha: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number, radius: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number, radius: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              invalidateGLTexture(glTextureId: number): void;
-              scissor(x: number, y: number, w: number, h: number): void;
-              pushScissor(x: number, y: number, w: number, h: number): void;
-              popScissor(): void;
-              resetScissor(): void;
-              text(text: string, x: number, y: number, size: number, color: number, align: number): void;
-              text(text: string, x: number, y: number, size: number, color: number, font: com.chattriggers.ctjs.api.render.Font | null | undefined, align: number): void;
-              textWidth(text: string, size: number): number;
-              textWidth(text: string, size: number, font: com.chattriggers.ctjs.api.render.Font | null | undefined): number;
-              clearImageCache(): void;
-              getCacheStats(): string;
-              destroy(): void;
-							/**
-							 * OpenGL NanoVG renderer used by the V5 GUI compatibility layer.
-							 * 
-							 *  It intentionally renders into the framebuffer already bound by Minecraft's GuiRenderer.
-							 *  This avoids the version-specific RenderTarget/FBO internals that changed in 26.2 and also
-							 *  keeps this backend OpenGL-only; Vulkan support is deliberately not provided.
-							 */
-              new(): com.chattriggers.ctjs.api.render.NVGRenderer;
-            }
-            interface NVGRenderer { 
-              vg: number;
-              isDrawing(): boolean;
-              beginFrame(width: number, height: number): void;
-              endFrame(): void;
-              save(): void;
-              restore(): void;
-              translate(x: number, y: number): void;
-              rotate(angle: number): void;
-              scale(x: number, y: number): void;
-              globalAlpha(alpha: number): void;
-              drawRect(x: number, y: number, w: number, h: number, color: number): void;
-              drawRoundedRect(x: number, y: number, w: number, h: number, radius: number, color: number): void;
-              drawRoundedRectVaried(x: number, y: number, w: number, h: number, color: number, tl: number, tr: number, br: number, bl: number): void;
-              drawCircle(x: number, y: number, radius: number, color: number): void;
-              drawDropShadow(x: number, y: number, w: number, h: number, radius: number, blur: number, spread: number, color: number): void;
-              drawHollowRect(x: number, y: number, w: number, h: number, thickness: number, color: number): void;
-              drawHollowRect(x: number, y: number, w: number, h: number, thickness: number, color: number, radius: number): void;
-              drawLine(x1: number, y1: number, x2: number, y2: number, thickness: number, color: number): void;
-              drawGradientRect(x: number, y: number, w: number, h: number, color1: number, color2: number, direction: any): void;
-              drawGradientRect(x: number, y: number, w: number, h: number, color1: number, color2: number, direction: any, radius: number): void;
-              drawHollowGradientRect(x: number, y: number, w: number, h: number, thickness: number, color1: number, color2: number, direction: any): void;
-              drawHollowGradientRect(x: number, y: number, w: number, h: number, thickness: number, color1: number, color2: number, direction: any, radius: number): void;
-              drawCheckerboard(x: number, y: number, w: number, h: number, radius: number): void;
-              drawCheckerboard(x: number, y: number, w: number, h: number, radius: number, size: number): void;
-              drawHueBar(x: number, y: number, w: number, h: number, radius: number): void;
-              linearGradient(sx: number, sy: number, ex: number, ey: number, color1: number, color2: number): void;
-              setGlobalCompositeOperation(op: number): void;
-              loadImage(path: string): string;
-              unloadImage(path: string): void;
-              isImageLoaded(path: string): boolean;
-              drawImage(path: string, x: number, y: number, w: number, h: number): void;
-              drawImage(path: string, x: number, y: number, w: number, h: number, radius: number): void;
-              drawImage(path: string, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number, radius: number): void;
-              drawImageFromUrl(url: string, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              loadGif(path: string): com.chattriggers.ctjs.api.render.NVGRenderer$GifData | null | undefined;
-              unloadGif(path: string): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number, radius: number): void;
-              drawGif(path: string, x: number, y: number, w: number, h: number, frameIndex: number, radius: number, alpha: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number, radius: number): void;
-              drawGLTexture(glTextureId: number, texW: number, texH: number, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number, radius: number): void;
-              drawGLTextureRegion(glTextureId: number, textureWidth: number, textureHeight: number, subX: number, subY: number, subW: number, subH: number, x: number, y: number, w: number, h: number, radius: number, alpha: number): void;
-              invalidateGLTexture(glTextureId: number): void;
-              scissor(x: number, y: number, w: number, h: number): void;
-              pushScissor(x: number, y: number, w: number, h: number): void;
-              popScissor(): void;
-              resetScissor(): void;
-              text(text: string, x: number, y: number, size: number, color: number, align: number): void;
-              text(text: string, x: number, y: number, size: number, color: number, font: com.chattriggers.ctjs.api.render.Font | null | undefined, align: number): void;
-              textWidth(text: string, size: number): number;
-              textWidth(text: string, size: number, font: com.chattriggers.ctjs.api.render.Font | null | undefined): number;
-              clearImageCache(): void;
-              getCacheStats(): string;
-              destroy(): void;
-							/**
-							 * OpenGL NanoVG renderer used by the V5 GUI compatibility layer.
-							 * 
-							 *  It intentionally renders into the framebuffer already bound by Minecraft's GuiRenderer.
-							 *  This avoids the version-specific RenderTarget/FBO internals that changed in 26.2 and also
-							 *  keeps this backend OpenGL-only; Vulkan support is deliberately not provided.
-							 */
-              new(): com.chattriggers.ctjs.api.render.NVGRenderer;
-              getDefaultFont(): com.chattriggers.ctjs.api.render.Font | null | undefined;
-            }
-            const NVGRenderer$GifData: {
-              new(width: number, height: number, frameCount: number, delays: Array<number>): com.chattriggers.ctjs.api.render.NVGRenderer$GifData;
-            }
-            interface NVGRenderer$GifData { 
-              getWidth(): number;
-              getHeight(): number;
-              getFrameCount(): number;
-              getDelays(): Array<number>;
-              component1(): number;
-              component2(): number;
-              component3(): number;
-              component4(): Array<number>;
-              copy(width: number, height: number, frameCount: number, delays: Array<number>): com.chattriggers.ctjs.api.render.NVGRenderer$GifData;
-            }
-            const NanoVGPIP: {
-              State: typeof com.chattriggers.ctjs.api.render.NanoVGPIP$State;
-              draw(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, callback: java.lang.Runnable): void;
-							/**
-							 * Inserts a NanoVG callback into Minecraft's ordered GUI render state.
-							 * 
-							 *  This keeps NanoVG-only visuals in the same ordering model as vanilla GUI elements without
-							 *  bringing back Skija. The PIP target is full-screen and transparent, so a callback can use the
-							 *  same logical GUI coordinates as normal Render2D code and then be composited at the exact point
-							 *  where this state was submitted.
-							 */
-              new(): com.chattriggers.ctjs.api.render.NanoVGPIP;
-            }
-            interface NanoVGPIP { 
-              draw(graphics: net.minecraft.client.gui.GuiGraphicsExtractor, callback: java.lang.Runnable): void;
-							/**
-							 * Inserts a NanoVG callback into Minecraft's ordered GUI render state.
-							 * 
-							 *  This keeps NanoVG-only visuals in the same ordering model as vanilla GUI elements without
-							 *  bringing back Skija. The PIP target is full-screen and transparent, so a callback can use the
-							 *  same logical GUI coordinates as normal Render2D code and then be composited at the exact point
-							 *  where this state was submitted.
-							 */
-              new(): com.chattriggers.ctjs.api.render.NanoVGPIP;
-            }
-            const NanoVGPIP$State: {
-              new(width: number, height: number, guiScale: number, poseMatrix: org.joml.Matrix3x2f, scissor: net.minecraft.client.gui.navigation.ScreenRectangle | null | undefined, area: net.minecraft.client.gui.navigation.ScreenRectangle, callback: java.lang.Runnable): com.chattriggers.ctjs.api.render.NanoVGPIP$State;
-            }
-            interface NanoVGPIP$State extends net.minecraft.client.renderer.state.gui.pip.PictureInPictureRenderState { 
-              getWidth(): number;
-              getHeight(): number;
-              getGuiScale(): number;
-              getCallback(): java.lang.Runnable;
             }
             const Rectangle: {
               new(color: number, x: number, y: number, width: number, height: number): com.chattriggers.ctjs.api.render.Rectangle;
@@ -50120,7 +49028,7 @@ declare global {
               getRainbowColors(step: number, speed: number): Array<number>;
               deleteTexture(texture: com.chattriggers.ctjs.api.render.Image): com.chattriggers.ctjs.api.render.Render2D;
               pushMatrix(): com.chattriggers.ctjs.api.render.Render2D;
-              pushMatrix(stack: gg.essential.universal.UMatrixStack): com.chattriggers.ctjs.api.render.Render2D;
+              pushMatrix(stack: com.mojang.blaze3d.vertex.PoseStack): com.chattriggers.ctjs.api.render.Render2D;
               popMatrix(): com.chattriggers.ctjs.api.render.Render2D;
               translate(x: number, y: number): com.chattriggers.ctjs.api.render.Render2D;
               translate(x: number, y: number, z: number): com.chattriggers.ctjs.api.render.Render2D;
@@ -50146,6 +49054,9 @@ declare global {
               drawString(text: string, x: number, y: number, color: number, shadow: boolean): void;
               drawStringWithShadow(text: string, x: number, y: number): void;
               drawStringWithShadow(text: string, x: number, y: number, color: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number, imageAlpha: number): void;
               drawImage(image: com.chattriggers.ctjs.api.render.Image, x: number, y: number, width: number, height: number): void;
 							/**
 							 * Draws a player entity to the screen, similar to the one displayed in the inventory screen.
@@ -50157,7 +49068,7 @@ declare global {
 							 *  - y: The y position on the screen to render the player
 							 *  - size: The size of the rendered player
 							 *  - rotate: Whether the player should look at the mouse cursor, similar to the inventory screen
-							 *  - pitch: THe pitch the rendered player will face, if rotate is false
+							 *  - pitch: The pitch the rendered player will face, if rotate is false
 							 *  - yaw: The yaw the rendered player will face, if rotate is false
 							 *  - showNametag: Whether the nametag of the player should be rendered
 							 *  - showArmor: Whether the armor of the player should be rendered
@@ -50204,7 +49115,7 @@ declare global {
               getRainbowColors(step: number, speed: number): Array<number>;
               deleteTexture(texture: com.chattriggers.ctjs.api.render.Image): com.chattriggers.ctjs.api.render.Render2D;
               pushMatrix(): com.chattriggers.ctjs.api.render.Render2D;
-              pushMatrix(stack: gg.essential.universal.UMatrixStack): com.chattriggers.ctjs.api.render.Render2D;
+              pushMatrix(stack: com.mojang.blaze3d.vertex.PoseStack): com.chattriggers.ctjs.api.render.Render2D;
               popMatrix(): com.chattriggers.ctjs.api.render.Render2D;
               translate(x: number, y: number): com.chattriggers.ctjs.api.render.Render2D;
               translate(x: number, y: number, z: number): com.chattriggers.ctjs.api.render.Render2D;
@@ -50230,6 +49141,9 @@ declare global {
               drawString(text: string, x: number, y: number, color: number, shadow: boolean): void;
               drawStringWithShadow(text: string, x: number, y: number): void;
               drawStringWithShadow(text: string, x: number, y: number, color: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number): void;
+              drawImage(path: string, x: number, y: number, width: number, height: number, radius: number, imageAlpha: number): void;
               drawImage(image: com.chattriggers.ctjs.api.render.Image, x: number, y: number, width: number, height: number): void;
 							/**
 							 * Draws a player entity to the screen, similar to the one displayed in the inventory screen.
@@ -50241,7 +49155,7 @@ declare global {
 							 *  - y: The y position on the screen to render the player
 							 *  - size: The size of the rendered player
 							 *  - rotate: Whether the player should look at the mouse cursor, similar to the inventory screen
-							 *  - pitch: THe pitch the rendered player will face, if rotate is false
+							 *  - pitch: The pitch the rendered player will face, if rotate is false
 							 *  - yaw: The yaw the rendered player will face, if rotate is false
 							 *  - showNametag: Whether the nametag of the player should be rendered
 							 *  - showArmor: Whether the armor of the player should be rendered
@@ -51717,7 +50631,7 @@ declare global {
             markWelcomeShown(): void;
             new(): com.chattriggers.ctjs.api.Config;
           }
-          interface Config extends gg.essential.vigilance.Vigilant { 
+          interface Config { 
             getModuleImportHelp(): boolean;
             setModuleImportHelp(value: boolean): void;
             getModuleChangelog(): boolean;
@@ -51751,6 +50665,10 @@ declare global {
             wasWelcomeShown(): boolean;
             markWelcomeShown(): void;
             new(): com.chattriggers.ctjs.api.Config;
+            loadData(): void;
+            markDirty(): void;
+            writeData(): void;
+            gui(): net.minecraft.client.gui.screens.Screen;
           }
           const Config$ConsoleSettings: {
             new(clearConsoleOnLoad: boolean, openConsoleOnError: boolean, consoleFiraCodeFont: boolean, consoleFontSize: number, customTheme: boolean, consoleTheme: number, consoleTextColor: java.awt.Color, consoleBackgroundColor: java.awt.Color, consoleErrorColor: java.awt.Color, consoleWarningColor: java.awt.Color): com.chattriggers.ctjs.api.Config$ConsoleSettings;
@@ -53085,6 +52003,9 @@ declare global {
         interface CTJS extends net.fabricmc.api.ClientModInitializer { 
         }
         const CTJS$Companion: {
+          MOD_ID: string;
+          WEBSITE_ROOT: string;
+          MODULES_FOLDER: string;
           isLoaded(): boolean;
           getScriptGeneration(): number;
           isScriptGenerationCurrent(generation: number): boolean;
@@ -53093,16 +52014,16 @@ declare global {
           new(): com.chattriggers.ctjs.CTJS$Companion;
         }
         interface CTJS$Companion { 
+          MOD_ID: string;
+          WEBSITE_ROOT: string;
+          MODULES_FOLDER: string;
           isLoaded(): boolean;
           getScriptGeneration(): number;
           isScriptGenerationCurrent(generation: number): boolean;
           unload(asCommand: boolean): void;
           load(asCommand: boolean): void;
           new(): com.chattriggers.ctjs.CTJS$Companion;
-          getMOD_ID(): string;
-          getWEBSITE_ROOT(): string;
           getMOD_VERSION(): string;
-          getMODULES_FOLDER(): string;
           getConfigLocation(): java.io.File;
           getAssetsDir(): java.io.File;
         }
@@ -65966,9 +64887,13 @@ declare global {
           decodeSerializableElement<T>(descriptor: kotlinx.serialization.descriptors.SerialDescriptor, index: number, deserializer: kotlinx.serialization.DeserializationStrategy<T>, previousValue: T): T;
           decodeNullableSerializableElement<T>(descriptor: kotlinx.serialization.descriptors.SerialDescriptor, index: number, deserializer: kotlinx.serialization.DeserializationStrategy<T>, previousValue: T): T;
         }
+        const CompositeDecoder$Companion: {
+          DECODE_DONE: number;
+          UNKNOWN_NAME: number;
+        }
         interface CompositeDecoder$Companion { 
-          getDECODE_DONE(): number;
-          getUNKNOWN_NAME(): number;
+          DECODE_DONE: number;
+          UNKNOWN_NAME: number;
         }
       }
       namespace descriptors {

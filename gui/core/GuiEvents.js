@@ -58,13 +58,7 @@ const handleMouseRelease = () => {
     GuiState.applyPendingGuiScale();
 };
 
-let renderRegistration = null;
-
 const handleGuiClosed = () => {
-    if (renderRegistration) {
-        Render2D.unregisterV5Render(renderRegistration);
-        renderRegistration = null;
-    }
     GuiState.dragging = false;
     categoryManager?.handleMouseRelease();
     TextInput.finalizeAllTyping({ playSound: false });
@@ -95,12 +89,9 @@ GuiState.myGui.registerMouseReleased(handleMouseRelease);
 GuiState.myGui.registerClosed(handleGuiClosed);
 GuiState.myGui.registerScrolled(handleScroll);
 
-const renderGui = () => {
-    const { x: mouseX, y: mouseY } = GuiState.toGuiCoordinates(Client.getMouseX(), Client.getMouseY());
+GuiState.myGui.registerDraw((x, y) => {
+    const { x: mouseX, y: mouseY } = GuiState.toGuiCoordinates(x, y);
     drawGUI(mouseX, mouseY);
-};
-GuiState.myGui.registerOpened(() => {
-    if (!renderRegistration) renderRegistration = Render2D.registerV5Render(renderGui);
 });
 
 const handleKeybind = () => {

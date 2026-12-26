@@ -137,9 +137,8 @@ const renderBenchmark = () => {
 
     const width = Render2D.screen.getWidth();
     const height = Render2D.screen.getHeight();
-    Render2D.save();
+    Render2D.pushScissor(0, 0, width, height);
     Render2D.globalAlpha(0.8);
-    Render2D.scissor(0, 0, width, height);
     for (let index = 0; index < COUNT; index++) {
         const x = (index * 17) % width;
         const y = (index * 29) % height;
@@ -184,8 +183,7 @@ const renderBenchmark = () => {
                 return;
         }
     }
-    Render2D.resetScissor();
-    Render2D.restore();
+    Render2D.popScissor();
     finishFrame(phase);
 };
 

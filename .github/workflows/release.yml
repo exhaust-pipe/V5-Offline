@@ -26,23 +26,10 @@ jobs:
 
         steps:
             - name: Download packaged scripts
-              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   name: ${{ needs.package.outputs.artifact_name }}
-                  path: packaged-scripts
-
-            - name: Build release ZIP
-              env:
-                  ASSET: ${{ needs.package.outputs.asset_name }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  test -d packaged-scripts
-                  (
-                      cd packaged-scripts
-                      zip -qr "../$ASSET" .
-                  )
-                  test -s "$ASSET"
+                  skip-decompress: true
 
             - name: Prepare release notes
               env:
@@ -92,7 +79,7 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
-                  test -s "$ASSET"
+                  unzip -tq "$ASSET"
 
                   if RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id' 2>/dev/null)"; then
                       BODY="$(cat release-notes.md)"

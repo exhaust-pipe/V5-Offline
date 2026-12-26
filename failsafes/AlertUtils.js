@@ -1,4 +1,4 @@
-import { drawRect, drawText } from '../gui/Utils';
+import { drawRect, drawText, getTextWidth } from '../gui/Utils';
 import { chatFailsafe } from '../utils/Chat';
 import { AudioSystem, File, FloatControl, GLFW, globalAssetsDir, IS_MC_26_3, SDLVideo } from '../utils/Constants';
 import { getConfigFile, writeConfigFile } from '../utils/Utils';
@@ -61,12 +61,12 @@ class AlertUtilsClass {
             const screenW = Render2D.screen.getWidth();
             const screenH = Render2D.screen.getHeight();
             try {
-                Render2D.save();
                 this._renderAlertScreen(screenW, screenH);
 
-                const scale = fontSize / 10;
-                const x1 = screenW / 2 - (Render2D.getStringWidth(line1) * scale) / 2;
-                const totalLine2Width = (Render2D.getStringWidth(line2Start) + Render2D.getStringWidth(key) + Render2D.getStringWidth(line2End)) * scale;
+                const x1 = (screenW - getTextWidth(line1, fontSize)) / 2;
+                const startWidth = getTextWidth(line2Start, fontSize);
+                const keyWidth = getTextWidth(key, fontSize);
+                const totalLine2Width = startWidth + keyWidth + getTextWidth(line2End, fontSize);
                 let currentX2 = screenW / 2 - totalLine2Width / 2;
 
                 const totalBlockHeight = fontSize * 2 + lineSpacing;
@@ -76,12 +76,11 @@ class AlertUtilsClass {
                 drawText(line1, x1, startY, fontSize, redColor);
                 drawText(line2Start, currentX2, y2, fontSize, redColor);
 
-                currentX2 += Render2D.getStringWidth(line2Start) * scale;
+                currentX2 += startWidth;
                 drawText(key, currentX2, y2, fontSize, highlightColor);
 
-                currentX2 += Render2D.getStringWidth(key) * scale;
+                currentX2 += keyWidth;
                 drawText(line2End, currentX2, y2, fontSize, redColor);
-                Render2D.restore();
             } catch (e) {
                 console.error(e);
             }

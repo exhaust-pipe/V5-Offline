@@ -23,7 +23,7 @@ on:
     push:
         branches:
             - '**'
-        paths:
+        paths: &package-paths
             - '**'
             - '!.github/**'
             - '!.vscode/**'
@@ -36,22 +36,10 @@ on:
             - '!typings.d.ts'
             - '!**/*.md'
             - '.github/workflows/package.yml'
+            - '.github/workflows/release.yml'
             - '.github/scripts/build-package.py'
     pull_request:
-        paths:
-            - '**'
-            - '!.github/**'
-            - '!.vscode/**'
-            - '!.AI_work/**'
-            - '!.gitignore'
-            - '!.gitattributes'
-            - '!.prettierrc.json'
-            - '!.prettierignore'
-            - '!jsconfig.json'
-            - '!typings.d.ts'
-            - '!**/*.md'
-            - '.github/workflows/package.yml'
-            - '.github/scripts/build-package.py'
+        paths: *package-paths
 
 permissions:
     contents: read
@@ -69,7 +57,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
 
@@ -84,12 +72,11 @@ jobs:
                   set -euo pipefail
 
                   SUFFIX="${PACKAGE_SUFFIX:-${REF_NAME:-${SHA:0:12}}}"
-                  SAFE_SUFFIX="${SUFFIX//\//-}"
+                  SAFE_SUFFIX="${SUFFIX//[^A-Za-z0-9._+-]/-}"
                   ASSET_NAME="V5-Offline-Scripts-${SAFE_SUFFIX}.zip"
-                  ARTIFACT_NAME="${ASSET_NAME%.zip}"
 
                   echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
-                  echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+                  echo "artifact_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
             - name: Build cleaned script ZIP
               env:
@@ -97,20 +84,29 @@ jobs:
               shell: bash
               run: python3 .github/scripts/build-package.py "$ASSET_NAME"
 
-            - name: Prepare artifact contents
+            - name: Verify the script bundle and renderer assets
               env:
                   ASSET_NAME: ${{ steps.names.outputs.asset_name }}
               shell: bash
               run: |
                   set -euo pipefail
-                  rm -rf package-artifact
-                  mkdir -p package-artifact
+                  unzip -tq "$ASSET_NAME"
                   unzip -q "$ASSET_NAME" -d package-artifact
+                  cd package-artifact
+                  test -s metadata.json
+                  test -s loader.js
+                  for icon in colorpalette dashboard edit folder search settings; do
+                      test -s "assets/$icon.png"
+                  done
+                  if grep -rnE --include='*.js' 'NanoVGPIP|NVGRenderer|UMatrixStack|gg\.essential\.|org\.lwjgl\.opengl\.|drawGLTexture\(' .; then
+                      echo "::error::Packaged scripts still reference the legacy renderer"
+                      exit 1
+                  fi
 
-            - name: Upload package artifact
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+            - name: Upload the original ZIP
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: ${{ steps.names.outputs.artifact_name }}
-                  path: package-artifact/
+                  path: ${{ steps.names.outputs.asset_name }}
+                  archive: false
                   if-no-files-found: error
-                  include-hidden-files: true
+                  overwrite: true
