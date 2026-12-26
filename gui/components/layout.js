@@ -17,6 +17,7 @@ const getComponentExpansionHeight = (component, useExpandedHeightWhenStatic = fa
     if (!(component instanceof MultiToggle || component instanceof ColorPicker) || typeof component.getExpandedHeight !== 'function') {
         return 0;
     }
+    if (component.animationProgress === 0) return 0;
     if (component.animationProgress !== undefined) {
         return component.getExpandedHeight() * component.animationProgress;
     }
@@ -102,8 +103,7 @@ export const layoutDirectComponents = (components, startY = 0, useExpandedHeight
     }
     const rows = cache.rows;
     const sections = cache.sections;
-    const hasDynamicHeight = rows.some(({ component }) => component.animationProgress !== undefined);
-    if (!hasDynamicHeight && cache.ready) {
+    if (cache.ready && rows.every((row) => row.height === getComponentLayoutHeight(row.component, useExpandedHeightWhenStatic))) {
         return rebaseDirectLayout(cache, startY);
     }
     sections.length = 0;

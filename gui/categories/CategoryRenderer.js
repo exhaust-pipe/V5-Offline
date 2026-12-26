@@ -1,15 +1,14 @@
 import {
+    BORDER_WIDTH,
     CATEGORY_HEIGHT,
     CATEGORY_PADDING,
     FontSizes,
     ITEM_SPACING,
     PADDING,
-    SUBCATEGORY_BUTTON_HEIGHT,
     SUBCATEGORY_BUTTON_SPACING,
     THEME,
     colorWithAlpha,
     drawCenteredText,
-    drawCircularImage,
     drawImage,
     drawRoundedRectangle,
     drawRoundedRectangleVaried,
@@ -22,14 +21,14 @@ import {
     isInside,
     resetScissor,
     scissor,
+    wrapTitle,
 } from '../Utils';
 import { Popup } from '../components/Popup';
 import { Separator } from '../components/Separator';
-import { getComponentLayoutHeight, getDirectComponentPanelWidth, getDirectComponentX, isComponentVisible, layoutDirectComponents } from '../components/layout';
+import { getComponentLayoutHeight, getDirectComponentPanelWidth, getDirectComponentX, isComponentVisible, getVisibleRowRange } from '../components/layout';
 import { GuiRectangles } from '../core/GuiState';
 import { setTooltip } from '../core/GuiTooltip';
-import { SearchBar } from './CategorySearchBar';
-import { Categories, getVisibleDirectComponents } from './CategorySystem';
+import { Categories } from './CategorySystem';
 import { globalAssetsDir } from '../../utils/Constants';
 
 const ASSETS_PATH = globalAssetsDir.getPath() + '/';
@@ -81,35 +80,32 @@ export const drawModuleNavBackground = (xOffset = 0, padding = PADDING) => {
     });
 };
 
-export const getCategoryContentY = (catObj, panel) =>
-    catObj?.subcategories.length > 0 ? getModuleNavRect().y + getModuleNavRect().height + 16 : catObj?.name === 'Dashboard' ? panel.y : panel.y + PADDING;
+export const hasCategoryNav = (category) => !!category && category.subcategories.length > 0;
 
-export const getModuleNavButtonRect = (catObj, index, xOffset = 0, padding = PADDING) => {
-    const navRect = getModuleNavRect(xOffset, padding);
-    const subcategories = ['All', ...catObj.subcategories];
-    let x = navRect.x + 4;
-    for (let i = 0; i < index; i++) x += getTextWidth(subcategories[i], FontSizes.MEDIUM) + 16 + SUBCATEGORY_BUTTON_SPACING;
-    return { x, y: navRect.y + 1, width: getTextWidth(subcategories[index], FontSizes.MEDIUM) + 16, height: navRect.height - 2 };
+export const getCategoryContentY = (category, panel) => {
+    if (!hasCategoryNav(category)) return category?.name === 'Dashboard' ? panel.y : panel.y + PADDING;
+    const nav = getModuleNavRect();
+    return nav.y + nav.height + 16;
 };
 
-const getModuleNavScrollTarget = (catObj, state = Categories, padding = PADDING, rightInset = 0) => {
-    const navRect = getModuleNavRect(0, padding);
-    const subcategories = ['All', ...catObj.subcategories];
-    const selectedIndex = Math.max(0, subcategories.indexOf(state.selectedSubcategory || 'All'));
-    const selectedRect = getModuleNavButtonRect(catObj, selectedIndex, 0, padding);
-    const lastRect = getModuleNavButtonRect(catObj, subcategories.length - 1, 0, padding);
-    const viewportWidth = Math.max(0, navRect.width - rightInset);
-    const maxScroll = Math.max(0, lastRect.x + lastRect.width + 4 - (navRect.x + viewportWidth));
-    return clamp(selectedRect.x + selectedRect.width / 2 - (navRect.x + viewportWidth / 2), 0, maxScroll);
+export const getModuleNavButtons = (category, nav) => {
+    let x = nav.x + 4;
+    return ['All', ...category.subcategories].map((name) => {
+        const width = getTextWidth(name, FontSizes.MEDIUM) + 16;
+        const button = { name, x, y: nav.y + 1, width, height: nav.height - 2 };
+        x += width + SUBCATEGORY_BUTTON_SPACING;
+        return button;
+    });
 };
 
-export const getModuleNavScrollX = (catObj, animate = false, state = Categories, padding = PADDING, rightInset = 0) => {
-    const target = getModuleNavScrollTarget(catObj, state, padding, rightInset);
-    if (!animate) return state.subcatScrollX;
-
+const updateModuleNavScroll = (category, state, buttons, navX, viewportWidth) => {
+    const selected = buttons.find((button) => button.name === state.selectedSubcategory) || buttons[0];
+    const last = buttons[buttons.length - 1];
+    const maxScroll = Math.max(0, last.x + last.width + 4 - (navX + viewportWidth));
+    const target = clamp(selected.x + selected.width / 2 - (navX + viewportWidth / 2), 0, maxScroll);
     const now = Date.now();
-    if (state.subcatScrollCategory !== catObj.name) {
-        state.subcatScrollCategory = catObj.name;
+    if (state.subcatScrollCategory !== category.name) {
+        state.subcatScrollCategory = category.name;
         state.subcatScrollX = target;
         state.subcatScrollUpdatedAt = now;
         return target;
@@ -122,7 +118,10 @@ export const getModuleNavScrollX = (catObj, animate = false, state = Categories,
 
 export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, drawBackground = true, state = Categories, padding = PADDING, rightInset = 0) => {
     const cat = state;
-    const scrollX = getModuleNavScrollX(catObj, xOffset === 0, state, padding, rightInset);
+    const navRect = getModuleNavRect(xOffset, padding);
+    const viewportWidth = Math.max(0, navRect.width - rightInset);
+    const buttons = getModuleNavButtons(catObj, navRect);
+    const scrollX = xOffset === 0 ? updateModuleNavScroll(catObj, state, buttons, navRect.x, viewportWidth) : state.subcatScrollX;
 
     if (cat.animationRect && xOffset === 0) {
         const elapsed = Date.now() - cat.subcatTransitionStart;
@@ -137,12 +136,7 @@ export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, draw
         if (rawProgress >= 1) cat.animationRect = null;
     }
 
-    const subcategoriesToDraw = ['All', ...catObj.subcategories];
-
     if (drawBackground) drawModuleNavBackground(xOffset, padding);
-
-    const navRect = getModuleNavRect(xOffset, padding);
-    const viewportWidth = Math.max(0, navRect.width - rightInset);
     if (rightInset) {
         Render2D.pushScissor(navRect.x, navRect.y, viewportWidth, navRect.height);
     }
@@ -162,8 +156,8 @@ export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, draw
         drawSelectedButton({ ...cat.animationRect, x: cat.animationRect.x + xOffset - scrollX });
     }
 
-    subcategoriesToDraw.forEach((subcat) => {
-        const rawButtonRect = getModuleNavButtonRect(catObj, subcategoriesToDraw.indexOf(subcat), xOffset, padding);
+    buttons.forEach((rawButtonRect) => {
+        const subcat = rawButtonRect.name;
         const buttonRect = { ...rawButtonRect, x: rawButtonRect.x - scrollX };
         const isSelected = (cat.selectedSubcategory === subcat || (!cat.selectedSubcategory && subcat === 'All')) && !cat.animationRect;
         const isHovered =
@@ -194,77 +188,43 @@ export const drawSubcategoryButtons = (catObj, mouseX, mouseY, xOffset = 0, draw
         }
 
         const textColor = isSelected ? THEME.TEXT : THEME.TEXT_MUTED;
-        drawText(
-            subcat,
-            buttonRect.x + (buttonRect.width - getTextWidth(subcat, FontSizes.MEDIUM)) / 2,
-            buttonRect.y + buttonRect.height / 2,
-            FontSizes.MEDIUM,
-            textColor
-        );
+        drawText(subcat, buttonRect.x + 8, buttonRect.y + buttonRect.height / 2, FontSizes.MEDIUM, textColor);
     });
     if (rightInset) Render2D.popScissor();
 };
 
-export const drawDirectComponents = (panel, panelX, yOffset, mouseX, mouseY, scrollY, categoryName) => {
-    const cat = Categories.categories.find((c) => c.name === categoryName);
-    if (!cat || !cat.directComponents) return yOffset;
+const drawPanelComponent = (component, x, y, width, rowHeight, panel, top, mouseX, mouseY) => {
+    const resized = component.optionPanelWidth !== width;
+    component.x = x;
+    component.y = y;
+    component.optionPanelWidth = width;
+    component.optionPanelHeight = panel.height;
 
-    const components = getVisibleDirectComponents(categoryName);
-    const panelWidth = panel.width;
-    let currentY = yOffset - scrollY;
+    // Sliders measure wrapped titles on resize. Active controls also update input and animation state in draw().
+    const outside = y > panel.y + panel.height + BORDER_WIDTH || (y < top && y + (rowHeight ?? getComponentLayoutHeight(component)) < top - BORDER_WIDTH);
+    if (outside && !resized && !component.animStart && !component.expanded && !component.isTyping && !component.dragging) return;
 
-    const layout = layoutDirectComponents(components, yOffset - scrollY);
+    if (component instanceof Popup) component.drawButton(mouseX, mouseY);
+    else if (typeof component.draw === 'function') component.draw(mouseX, mouseY);
+};
 
-    const shouldShowSearchEmptyState = categoryName === 'Settings' || categoryName === 'Theme';
-    if (shouldShowSearchEmptyState && SearchBar.query.trim().length > 0) {
-        const searchState = cat.searchState || { isEmpty: false };
-        if (searchState.isEmpty) {
-            const cardWidth = panelWidth - PADDING * 2 - 20;
-            const cardX = panelX + PADDING + 10;
-            const cardY = currentY + 6;
-            const cardHeight = 64;
-            drawRoundedRectangleWithBorder({
-                x: cardX,
-                y: cardY,
-                width: cardWidth,
-                height: cardHeight,
-                radius: 10,
-                color: THEME.BG_COMPONENT,
-                borderWidth: 1,
-                borderColor: THEME.BORDER,
-            });
-            const title = `No ${categoryName.toLowerCase()} results`;
-            const subtitle = 'Try a different keyword.';
-            drawText(title, cardX + 12, cardY + 24, FontSizes.REGULAR, THEME.TEXT);
-            drawText(subtitle, cardX + 12, cardY + 40, FontSizes.SMALL, THEME.TEXT_MUTED);
-            currentY += cardHeight + 10;
-        }
+export const drawDirectComponents = (panel, panelX, yOffset, top, mouseX, mouseY, layout) => {
+    for (const section of layout.sections) {
+        const y = yOffset + section.y;
+        if (y + 22 < top || y > panel.y + panel.height) continue;
+        if (!section.separator) section.separator = new Separator(section.name, true);
+        const separator = section.separator;
+        separator.x = panelX + PADDING;
+        separator.y = y;
+        separator.optionPanelWidth = panel.width;
+        separator.draw(mouseX, mouseY);
     }
 
-    layout.sections.forEach((section) => {
-        const separator = new Separator(section.name, true);
-        separator.x = panelX + PADDING;
-        separator.y = section.y;
-        separator.optionPanelWidth = panelWidth;
-        separator.draw(mouseX, mouseY);
-    });
-
-    layout.rows.forEach(({ component, y }) => {
-        const isPopup = component instanceof Popup;
-        if (typeof component.draw === 'function' || isPopup) {
-            component.x = getDirectComponentX(panel, panelX);
-            component.y = y;
-            component.optionPanelWidth = getDirectComponentPanelWidth(panel);
-            component.optionPanelHeight = panel.height;
-            if (isPopup && typeof component.drawButton === 'function') {
-                component.drawButton(mouseX, mouseY);
-            } else {
-                component.draw(mouseX, mouseY);
-            }
-        }
-    });
-
-    return layout.rows.length > 0 ? yOffset + layout.height : currentY + scrollY;
+    const x = getDirectComponentX(panel, panelX);
+    const width = getDirectComponentPanelWidth(panel);
+    for (const row of layout.rows) {
+        drawPanelComponent(row.component, x, yOffset + row.y, width, row.height, panel, top, mouseX, mouseY);
+    }
 };
 
 export const drawOptionsPanel = (panel, mouseX, mouseY, macroToggleButton = null) => {
@@ -307,22 +267,11 @@ export const drawOptionsPanel = (panel, mouseX, mouseY, macroToggleButton = null
     drawRoundedRectangle({ x: backButtonX, y: dividerY, width: panel.width - PADDING * 2, height: 1, radius: 1, color: THEME.BG_INSET });
 
     let drawnCompY = optionY + 78 - scrollY;
-    selectedItem.components.forEach((component) => {
-        if (!isComponentVisible(component)) return;
-        const isPopup = component instanceof Popup;
-        if (!isPopup && typeof component.draw !== 'function') return;
-
-        component.x = optionX;
-        component.y = drawnCompY;
-        component.optionPanelWidth = panel.width;
-        component.optionPanelHeight = panel.height;
-        if (isPopup && typeof component.drawButton === 'function') {
-            component.drawButton(mouseX, mouseY);
-        } else {
-            component.draw(mouseX, mouseY);
-        }
+    for (const component of selectedItem.components) {
+        if (!isComponentVisible(component)) continue;
+        drawPanelComponent(component, optionX, drawnCompY, panel.width, null, panel, panel.y, mouseX, mouseY);
         drawnCompY += getComponentLayoutHeight(component);
-    });
+    }
 };
 
 export const drawLeftPanelBackgrounds = (mouseX, mouseY) => {
@@ -491,11 +440,8 @@ export const drawLeftPanelIcons = (mouseX, mouseY) => {
     drawCenteredText(`V${SCRIPT_VERSION}`, pfpRect.x, pfpRect.width, FontSizes.TINY, THEME.TEXT_MUTED, leftPanel.y + leftPanel.height - PADDING);
 };
 
-const drawItemBox = (item, itemX, itemY, itemWidth, itemHeight, mouseX, mouseY, cachedItemLayouts, isLayoutCacheValid, centerText = false) => {
-    const isDirectComponent = item && item.type === 'direct-component';
-    const isModuleComponent = item && item.type === 'module-component';
-    const isThemeComponent = item && item.type === 'theme-component';
-    const isStacked = isDirectComponent || isModuleComponent || isThemeComponent;
+const drawItemBox = (cell, itemX, itemY, itemWidth, itemHeight, mouseX, mouseY, visibleItems, centerText) => {
+    const { item } = cell;
     const moduleBorderColor = getModuleBorderColor(item.moduleType);
     const itemRect = {
         x: itemX,
@@ -511,56 +457,31 @@ const drawItemBox = (item, itemX, itemY, itemWidth, itemHeight, mouseX, mouseY, 
     itemRect.color = isHovered ? THEME.HOVER : THEME.BG_COMPONENT;
     if (isHovered && item.tooltip) setTooltip(item.tooltip);
     drawRoundedRectangleWithBorder(itemRect);
-    if (!isLayoutCacheValid) cachedItemLayouts.push({ rect: itemRect, item });
-    if (isStacked) {
+    cell.rect = itemRect;
+    visibleItems.push(cell);
+    if (item.subtitle) {
         const centerY = itemY + itemHeight / 2;
-        const titleY = centerY - 6;
-        const subtitleY = centerY + 6;
-        drawText(item.title, itemX + 12, titleY, FontSizes.REGULAR, moduleBorderColor || THEME.TEXT);
-        if (isDirectComponent && item.sectionName) {
-            const sectionText = `Settings • ${item.sectionName}`;
-            drawText(sectionText, itemX + 12, subtitleY, FontSizes.SMALL, THEME.TEXT_MUTED);
-        }
-        if (isModuleComponent && item.moduleTitle) {
-            const moduleText = `Module • ${item.moduleTitle}`;
-            drawText(moduleText, itemX + 12, subtitleY, FontSizes.SMALL, THEME.TEXT_MUTED);
-        }
-        if (isThemeComponent && item.sectionName) {
-            const sectionText = `Theme • ${item.sectionName}`;
-            drawText(sectionText, itemX + 12, subtitleY, FontSizes.SMALL, THEME.TEXT_MUTED);
-        }
+        drawText(item.title, itemX + 12, centerY - 6, FontSizes.REGULAR, moduleBorderColor || THEME.TEXT);
+        drawText(item.subtitle, itemX + 12, centerY + 6, FontSizes.SMALL, THEME.TEXT_MUTED);
     } else {
-        const words = item.title.split(' ');
-        const lines = words.reduce(
-            (lines, word) => {
-                const line = lines[lines.length - 1];
-                if (line && getTextWidth(`${line} ${word}`, FontSizes.REGULAR) > itemWidth - 16) lines.push(word);
-                else lines[lines.length - 1] = line ? `${line} ${word}` : word;
-                return lines;
-            },
-            ['']
-        );
+        if (!cell.lines) cell.lines = wrapTitle(item.title, itemWidth - 16);
+        const lines = cell.lines;
         const lineHeight = 12;
         const textY = itemY + itemHeight / 2 - ((lines.length - 1) * lineHeight) / 2;
         lines.forEach((line, index) => {
-            const textX = centerText ? itemX + (itemWidth - getTextWidth(line, FontSizes.REGULAR)) / 2 : itemX + 12;
-            drawText(line, textX, textY + index * lineHeight, FontSizes.REGULAR, THEME.TEXT);
+            const y = textY + index * lineHeight;
+            if (centerText) drawCenteredText(line, itemX, itemWidth, FontSizes.REGULAR, THEME.TEXT, y);
+            else drawText(line, itemX + 12, y, FontSizes.REGULAR, THEME.TEXT);
         });
     }
 };
 
-export const drawCategoryItems = (cat, panel, panelX, yOffset, mouseX, mouseY, items, layouts, valid, query = '') => {
-    const columns = panel.width < 300 ? 1 : 3;
-    const iw = (panel.width - PADDING * 2 - ITEM_SPACING * (columns - 1)) / columns;
-    const itemHeight = cat.name === 'Modules' ? 40 : 48;
-    const rowHeight = itemHeight + ITEM_SPACING;
-    let rowIdx = 0;
-
-    if (query.length > 0 && items.length === 0) {
-        const emptyHeight = 64;
+export const drawCategoryItems = (panel, panelX, yOffset, top, mouseX, mouseY, grid, visibleItems) => {
+    if (grid.empty) {
+        const emptyHeight = grid.height;
         const emptyX = panelX + PADDING;
         const emptyY = yOffset + 4;
-        const emptyWidth = panel.width - PADDING * 2;
+        const emptyWidth = grid.width - PADDING * 2;
         drawRoundedRectangleWithBorder({
             x: emptyX,
             y: emptyY,
@@ -576,30 +497,22 @@ export const drawCategoryItems = (cat, panel, panelX, yOffset, mouseX, mouseY, i
         return;
     }
 
-    items.forEach((g, i) => {
-        if (g.type === 'separator') {
-            if (i > 0) yOffset += 12;
-
-            g.x = panelX + PADDING;
-            g.y = yOffset;
-            g.optionPanelWidth = panel.width;
-            if (typeof g.draw === 'function') g.draw(mouseX, mouseY);
-
-            yOffset += 22;
-            let subIdx = 0;
-
-            g.items.forEach((item) => {
-                if (subIdx % columns === 0 && subIdx > 0) yOffset += rowHeight;
-                drawItemBox(item, panelX + PADDING + (subIdx % columns) * (iw + ITEM_SPACING), yOffset, iw, itemHeight, mouseX, mouseY, layouts, valid, true);
-                subIdx++;
-            });
-            if (g.items.length > 0) {
-                yOffset += itemHeight;
-            }
-        } else {
-            if (rowIdx % columns === 0 && rowIdx > 0) yOffset += rowHeight;
-            drawItemBox(g, panelX + PADDING + (rowIdx % columns) * (iw + ITEM_SPACING), yOffset, iw, itemHeight, mouseX, mouseY, layouts, valid, false);
-            rowIdx++;
+    const { rows, itemWidth } = grid;
+    const [first, last] = getVisibleRowRange(rows, top - yOffset - BORDER_WIDTH, panel.y + panel.height - yOffset + BORDER_WIDTH);
+    for (let i = first; i <= last; i++) {
+        const row = rows[i];
+        const y = yOffset + row.y;
+        if (row.separator) {
+            row.separator.x = panelX + PADDING;
+            row.separator.y = y;
+            row.separator.optionPanelWidth = grid.width;
+            row.separator.draw(mouseX, mouseY);
+            continue;
         }
-    });
+        let x = panelX + PADDING;
+        for (const cell of row.items) {
+            drawItemBox(cell, x, y, itemWidth, row.height, mouseX, mouseY, visibleItems, row.centered);
+            x += itemWidth + ITEM_SPACING;
+        }
+    }
 };

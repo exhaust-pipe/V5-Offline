@@ -40,7 +40,6 @@ const handleMouseDrag = (mouseX, mouseY) => {
 
         GuiRectangles.Background.x = clamp(newX, 0, screenWidth - GuiRectangles.Background.width);
         GuiRectangles.Background.y = clamp(newY, 0, screenHeight - GuiRectangles.Background.height);
-        categoryManager?.invalidateLayoutCache();
     }
     categoryManager?.handleMouseDrag(mouseX, mouseY);
 };
@@ -72,8 +71,6 @@ const openGui = () => {
     GuiState.isOpening = true;
     GuiState.openStartTime = Date.now();
     loadSettings();
-    categoryManager?.invalidateLayoutCache();
-    categoryManager?.invalidateContentHeightCache();
     GuiState.myGui.open();
 };
 

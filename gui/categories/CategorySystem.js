@@ -39,6 +39,7 @@ export const Categories = {
             hiddenInSidebar: true,
         },
     ],
+    contentRevision: 0,
     selected: 'Dashboard',
     selectedItem: null,
     currentPage: 'categories',
@@ -98,6 +99,7 @@ export const Categories = {
         } else {
             category.items.push(newItem);
         }
+        Categories.contentRevision++;
     },
 
     findItem(categoryName, itemName) {
@@ -121,6 +123,7 @@ export const Categories = {
 
         if (description !== undefined) component.description = description;
         item.components.push(component);
+        Categories.contentRevision++;
         return component;
     },
 
@@ -184,6 +187,7 @@ export const Categories = {
         component.sectionName = sectionName;
         if (description !== undefined) component.description = description;
         settingsCat.directComponents.push(component);
+        Categories.contentRevision++;
         return component;
     },
 

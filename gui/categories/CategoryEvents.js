@@ -9,8 +9,8 @@ import {
 } from '../components/layout';
 import { GuiRectangles } from '../core/GuiState';
 import { OverlayManager } from '../OverlayUtils';
-import { easeInOutQuad, FontSizes, getTextWidth, isInside, PADDING, playClickSound, SUBCATEGORY_BUTTON_HEIGHT, SUBCATEGORY_BUTTON_SPACING } from '../Utils';
-import { getCategoryContentY, getCategoryRect, getClientSettingsRect, getModuleNavButtonRect, getModuleNavRect, getModuleNavScrollX } from './CategoryRenderer';
+import { easeInOutQuad, FontSizes, getTextWidth, isInside, PADDING, playClickSound } from '../Utils';
+import { getCategoryContentY, getCategoryRect, getClientSettingsRect, getModuleNavButtons, getModuleNavRect, hasCategoryNav } from './CategoryRenderer';
 import { Categories, getVisibleDirectComponents } from './CategorySystem';
 
 const ANIMATION_DURATION = 300;
@@ -40,13 +40,42 @@ const getCategorySelectionRect = (name) => {
     return { ...rect, radius: 8 };
 };
 
+export const animateCategorySelection = (from, to) => {
+    const start = getCategorySelectionRect(from);
+    const end = getCategorySelectionRect(to);
+    Categories.catAnimationRect = {
+        startX: start.x,
+        startY: start.y,
+        endX: end.x,
+        endY: end.y,
+        width: start.width,
+        height: start.height,
+        startRadius: start.radius || 8,
+        endRadius: end.radius || 8,
+        radius: start.radius || 8,
+    };
+    Categories.catTransitionStart = Date.now();
+    return end.y + end.height / 2 >= start.y + start.height / 2 ? 1 : -1;
+};
+
+const returnFromOptions = () => {
+    if (Categories.optionsReturnCategory && Categories.optionsReturnCategory !== Categories.selected) {
+        animateCategorySelection(Categories.selected, Categories.optionsReturnCategory);
+    }
+    Categories.transitionType = 'page';
+    Categories.transitionDirection = -1;
+    Categories.transitionProgress = 0;
+    Categories.transitionStart = Date.now();
+};
+
 export const handleDirectComponentsClick = (mouseX, mouseY, panel, scrollY, categoryName) => {
     const directCat = Categories.categories.find((c) => c.name === categoryName);
     if (!directCat || !directCat.directComponents) return false;
-    const contentTop = directCat.subcategories.length > 0 ? getCategoryContentY(directCat, panel) : panel.y;
+    const contentY = getCategoryContentY(directCat, panel);
+    const contentTop = hasCategoryNav(directCat) ? contentY : panel.y;
     if (!isInside(mouseX, mouseY, panel) || mouseY < contentTop) return false;
 
-    for (const row of layoutDirectComponents(getVisibleDirectComponents(categoryName), getCategoryContentY(directCat, panel) - scrollY).rows) {
+    for (const row of layoutDirectComponents(getVisibleDirectComponents(categoryName), contentY - scrollY).rows) {
         const component = row.component;
 
         if (component instanceof Popup && typeof component.handleButtonClick === 'function') {
@@ -87,17 +116,7 @@ export const handleDirectComponentsClick = (mouseX, mouseY, panel, scrollY, cate
     return false;
 };
 
-export const handleCategoryClick = (
-    mouseX,
-    mouseY,
-    panel,
-    scrollY,
-    cachedItemLayouts,
-    getCategoryRect,
-    invalidateLayoutCache,
-    invalidateContentHeightCache,
-    resetCategoryScroll
-) => {
+export const handleCategoryClick = (mouseX, mouseY, panel, scrollY, beginCategorySwap, resetCategoryScroll) => {
     if (Categories.transitionDirection !== 0) return;
 
     const isInsidePanel = isInside(mouseX, mouseY, panel);
@@ -136,26 +155,7 @@ export const handleCategoryClick = (
             height: 10,
         };
         if (isInsidePanel && isInside(mouseX, mouseY, backButtonRect)) {
-            if (Categories.optionsReturnCategory && Categories.optionsReturnCategory !== Categories.selected) {
-                const oldRect = getCategorySelectionRect(Categories.selected);
-                const newRect = getCategorySelectionRect(Categories.optionsReturnCategory);
-                Categories.catAnimationRect = {
-                    startX: oldRect.x,
-                    startY: oldRect.y,
-                    endX: newRect.x,
-                    endY: newRect.y,
-                    width: oldRect.width,
-                    height: oldRect.height,
-                    startRadius: oldRect.radius || 8,
-                    endRadius: newRect.radius || 8,
-                    radius: oldRect.radius || 8,
-                };
-                Categories.catTransitionStart = Date.now();
-            }
-            Categories.transitionType = 'page';
-            Categories.transitionDirection = -1;
-            Categories.transitionProgress = 0;
-            Categories.transitionStart = Date.now();
+            returnFromOptions();
             playClickSound();
             return;
         }
@@ -250,43 +250,10 @@ export const handleCategoryClick = (
         }
 
         if (clickedCategoryName && clickedCategoryName !== Categories.selected) {
-            Categories.optionsReturnCategory = null;
-            const oldRect = getCategorySelectionRect(Categories.selected);
-            const newRect = getCategorySelectionRect(clickedCategoryName);
-            const oldMidY = oldRect.y + oldRect.height / 2;
-            const newMidY = newRect.y + newRect.height / 2;
-
-            Categories.catAnimationRect = {
-                startX: oldRect.x,
-                startY: oldRect.y,
-                endX: newRect.x,
-                endY: newRect.y,
-                width: oldRect.width,
-                height: oldRect.height,
-                startRadius: oldRect.radius || 8,
-                endRadius: newRect.radius || 8,
-                radius: oldRect.radius || 8,
-            };
-            Categories.catTransitionStart = Date.now();
-            Categories.previousSelected = Categories.selected;
-            Categories.selected = clickedCategoryName;
-            Categories.currentPage = 'categories';
-            Categories.selectedItem = null;
-            Categories.selectedSubcategory = null;
-            invalidateContentHeightCache();
-            invalidateLayoutCache();
-            resetCategoryScroll();
-            Categories.transitionType = 'category-swap';
-            Categories.transitionDirection = newMidY >= oldMidY ? 1 : -1;
-            Categories.transitionProgress = 0;
-            Categories.transitionStart = Date.now();
-            playClickSound();
+            beginCategorySwap(clickedCategoryName);
             return;
         } else if (clickedCategoryName && clickedCategoryName === Categories.selected && Categories.currentPage === 'options') {
-            Categories.transitionType = 'page';
-            Categories.transitionDirection = -1;
-            Categories.transitionProgress = 0;
-            Categories.transitionStart = Date.now();
+            returnFromOptions();
             playClickSound();
             return;
         }
@@ -295,19 +262,13 @@ export const handleCategoryClick = (
     if (Categories.currentPage === 'categories') {
         const cat = Categories.categories.find((c) => c.name === Categories.selected);
         const navRect = getModuleNavRect();
-        if (cat?.subcategories.length > 0 && isInside(mouseX, mouseY, navRect)) {
-            const scrollX = getModuleNavScrollX(cat);
-            ['All', ...cat.subcategories].forEach((subcat, index) => {
-                const rawButtonRect = getModuleNavButtonRect(cat, index);
-                const buttonRect = { ...rawButtonRect, x: rawButtonRect.x - scrollX };
-                if (!isInside(mouseX, mouseY, buttonRect)) return;
-
-                const newSubcatName = subcat === 'All' ? null : subcat;
+        if (hasCategoryNav(cat) && isInside(mouseX, mouseY, navRect)) {
+            const rawButtonRect = getModuleNavButtons(cat, navRect).find((button) => isInside(mouseX + Categories.subcatScrollX, mouseY, button));
+            if (rawButtonRect) {
+                const newSubcatName = rawButtonRect.name === 'All' ? null : rawButtonRect.name;
                 if (Categories.selectedSubcategory !== newSubcatName) {
                     const oldRect = Categories.selectedSubcategoryButton || rawButtonRect;
                     Categories.selectedSubcategory = newSubcatName;
-                    invalidateContentHeightCache();
-                    invalidateLayoutCache();
                     Categories.subcatTransitionStart = Date.now();
                     Categories.subcatTransitionProgress = 0;
                     Categories.animationRect = {
@@ -328,95 +289,13 @@ export const handleCategoryClick = (
                     resetCategoryScroll();
                 }
                 playClickSound();
-            });
+            }
             return;
         }
     }
 
-    if (Categories.selected && Categories.currentPage === 'categories' && isInsidePanel) {
-        const cat = Categories.categories.find((c) => c.name === Categories.selected);
-        if (cat && !cat.directComponents) {
-            if (cat.subcategories.length > 0 && cat.name !== 'Modules') {
-                const navRect = getModuleNavRect(panel);
-                let currentY = navRect.y + 4;
-                const subcategoriesToDraw = ['All', ...cat.subcategories];
-
-                for (const subcat of subcategoriesToDraw) {
-                    const buttonRect = {
-                        x: navRect.x + 2,
-                        y: currentY,
-                        width: navRect.width - 4,
-                        height: SUBCATEGORY_BUTTON_HEIGHT,
-                    };
-                    if (isInside(mouseX, mouseY, buttonRect)) {
-                        const newSubcatName = subcat === 'All' ? null : subcat;
-                        if (Categories.selectedSubcategory !== newSubcatName) {
-                            const oldRect = Categories.selectedSubcategoryButton || buttonRect;
-                            Categories.selectedSubcategory = newSubcatName;
-                            invalidateContentHeightCache();
-                            invalidateLayoutCache();
-                            Categories.subcatTransitionStart = Date.now();
-                            Categories.subcatTransitionProgress = 0;
-                            Categories.animationRect = {
-                                startX: oldRect.x,
-                                startY: oldRect.y,
-                                startWidth: oldRect.width,
-                                startHeight: oldRect.height,
-                                endX: buttonRect.x,
-                                endY: buttonRect.y,
-                                endWidth: buttonRect.width,
-                                endHeight: buttonRect.height,
-                                x: oldRect.x,
-                                y: oldRect.y,
-                                width: oldRect.width,
-                                height: oldRect.height,
-                            };
-                            Categories.selectedSubcategoryButton = buttonRect;
-                            resetCategoryScroll();
-                        }
-                        playClickSound();
-                        return;
-                    }
-                    currentY += SUBCATEGORY_BUTTON_HEIGHT + SUBCATEGORY_BUTTON_SPACING;
-                }
-            }
-
-            for (const layout of cachedItemLayouts) {
-                if (isInside(mouseX, mouseY, layout.rect)) {
-                    Categories.optionsReturnCategory = null;
-                    Categories.transitionType = 'page';
-                    Categories.transitionDirection = 1;
-                    Categories.transitionProgress = 0;
-                    Categories.transitionStart = Date.now();
-                    Categories.selectedItem = layout.item;
-                    playClickSound();
-                    return;
-                }
-            }
-        }
-    }
-
     if (Categories.currentPage === 'options' && !isInsidePanel && !isInside(mouseX, mouseY, leftPanel)) {
-        if (Categories.optionsReturnCategory && Categories.optionsReturnCategory !== Categories.selected) {
-            const oldRect = getCategorySelectionRect(Categories.selected);
-            const newRect = getCategorySelectionRect(Categories.optionsReturnCategory);
-            Categories.catAnimationRect = {
-                startX: oldRect.x,
-                startY: oldRect.y,
-                endX: newRect.x,
-                endY: newRect.y,
-                width: oldRect.width,
-                height: oldRect.height,
-                startRadius: oldRect.radius || 8,
-                endRadius: newRect.radius || 8,
-                radius: oldRect.radius || 8,
-            };
-            Categories.catTransitionStart = Date.now();
-        }
-        Categories.transitionType = 'page';
-        Categories.transitionDirection = -1;
-        Categories.transitionProgress = 0;
-        Categories.transitionStart = Date.now();
+        returnFromOptions();
     }
 };
 
@@ -541,9 +420,6 @@ export const updateCategoryTransitions = () => {
             Categories.transitionProgress = 1;
             Categories.previousSelected = null;
             Categories.transitionType = null;
-            return true;
         }
-        return true;
     }
-    return false;
 };

@@ -17,7 +17,7 @@ import { loadSettings } from './GuiSave';
 import { MacroState } from '../utils/MacroState';
 import { globalAssetsDir, ScriptKey } from '../utils/Constants';
 import { Categories } from './categories/CategorySystem';
-import { drawSubcategoryButtons, getModuleBorderColor, getModuleNavButtonRect, getModuleNavRect, getModuleNavScrollX } from './categories/CategoryRenderer';
+import { drawSubcategoryButtons, getModuleBorderColor, getModuleNavButtons, getModuleNavRect } from './categories/CategoryRenderer';
 import { Utils } from '../utils/Utils';
 import { v5Command } from '../utils/V5Commands';
 
@@ -217,8 +217,6 @@ export const macroToggleGui = {
     },
 
     handleClick(mouseX, mouseY) {
-        const panel = GuiRectangles.RightPanel;
-        const inset = PADDING * Math.max(0, Math.min(1, (panel.width - MIN_PANEL_WIDTH) / (MAX_PANEL_WIDTH - MIN_PANEL_WIDTH)));
         if (isInside(mouseX, mouseY, layout.settings)) {
             GuiState.macroToggleOpen = false;
             setQueryFocused(false);
@@ -226,16 +224,11 @@ export const macroToggleGui = {
         }
         if (isInside(mouseX, mouseY, layout.nav)) {
             setQueryFocused(false);
-            const scrollX = getModuleNavScrollX(macroCategory, false, macroCategoryState, inset, SETTINGS_NAV_WIDTH);
-            const subcategories = ['All', ...macroCategory.subcategories];
-            const index = subcategories.findIndex((subcategory, i) =>
-                isInside(mouseX, mouseY, {
-                    ...getModuleNavButtonRect(macroCategory, i, 0, inset),
-                    x: getModuleNavButtonRect(macroCategory, i, 0, inset).x - scrollX,
-                })
+            const selected = getModuleNavButtons(macroCategory, layout.nav).find((button) =>
+                isInside(mouseX + macroCategoryState.subcatScrollX, mouseY, button)
             );
-            if (index !== -1) {
-                macroCategoryState.selectedSubcategory = index ? subcategories[index] : null;
+            if (selected) {
+                macroCategoryState.selectedSubcategory = selected.name === 'All' ? null : selected.name;
                 scrollY = 0;
             }
             return;
