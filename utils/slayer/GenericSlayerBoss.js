@@ -85,7 +85,7 @@ export class GenericSlayerBoss {
             return this.terrain.hit(target, reach, this.terrain.eye(false, from));
         }
         const reach = CombatBot.getMeleeReach();
-        const current = this.terrain.hit(target, reach, player.getEyePosition(), true);
+        const current = this.terrain.hit(target, reach, player.getEyePosition(), () => CombatBot.isAimedAt(target, reach));
         if (!this.config.sneak) return current;
         const crouching = Player.isSneaking();
         const crouched = crouching ? current : this.terrain.hit(target, reach, this.terrain.eye(true));
@@ -121,7 +121,7 @@ export class GenericSlayerBoss {
         if (hit) {
             this.terrain.retryPathAt = 0;
             if (sneak) setSneak(!!hit.sneak);
-            if (this.trackForAttack(target, hit)) CombatBot.engage(position, distance, hit.distance);
+            if (this.trackForAttack(target, hit)) CombatBot.engage(position, distance, hit);
             else this.terrain.hold();
             return true;
         }

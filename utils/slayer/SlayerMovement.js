@@ -68,22 +68,8 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
     const exit = jumpFrom(player.getX(), player.getZ(), body);
     if (exit || !stuck) return exit;
 
-    // Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
-    if (path && path.length) {
-        const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 1.5);
-        if (index >= 0) {
-            for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
-                const point = path[i];
-                const x = point.x + 0.5;
-                const z = point.z + 0.5;
-                const dx = x - player.getX();
-                const dz = z - player.getZ();
-                const length = Math.hypot(dx, dz);
-                if (point.y + 1 !== floor || length < 1 || length > 5.5 || !clear(body.expandTowards(dx, 0, dz))) continue;
-                if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
-            }
-        }
-    }
+    const walk = findWalkExit(player, path, safeStep);
+    if (walk) return walk;
 
     // A trench can have headroom only at the other end. Walk there only if it has a usable exit.
     for (const [dx, dz] of SIDES) {
@@ -100,6 +86,27 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
     return null;
 }
 
+// Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
+export function findWalkExit(player, path, safeStep) {
+    if (!path || !path.length) return null;
+    const floor = player.getY();
+    const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 1.5);
+    if (index < 0) return null;
+    const body = player.getBoundingBox();
+    const world = World.getWorld();
+    for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
+        const point = path[i];
+        const x = point.x + 0.5;
+        const z = point.z + 0.5;
+        const dx = x - player.getX();
+        const dz = z - player.getZ();
+        const length = Math.hypot(dx, dz);
+        if (point.y + 1 !== floor || length < 1 || length > 5.5 || !world.noBlockCollision(player, body.expandTowards(dx, 0, dz))) continue;
+        if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
+    }
+    return null;
+}
+
 // Check the player's width along the next stride. A clear eye-level ray can still hide a step or a hole.
 export function stride(player, dx, dz, length, drop, canJump, safeStep = null, start = null) {
     const world = World.getWorld();
@@ -112,14 +119,23 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
     const samples = Math.ceil(length / 0.4);
     for (let i = 1; i <= samples; i++) {
         const offset = (length * i) / samples;
-        if (safeStep && !safeStep({ x: x + dx * offset, y: player.getY(), z: z + dz * offset })) return BLOCKED;
+        if (safeStep && !safeStep({ x: x + dx * offset, y: body.minY, z: z + dz * offset })) return BLOCKED;
         const ahead = body.move(dx * offset, 0, dz * offset);
         if (clear(ahead)) {
             if (clear(ahead.expandTowards(0, -drop, 0))) return BLOCKED;
             continue;
         }
-        if (clear(ahead.move(0, step, 0))) continue;
+        const raised = ahead.move(0, step, 0);
+        if (clear(raised)) {
+            // Several walkable treads in one stride can add up to more than maxUpStep().
+            const blocks = world.getBlockCollisions(player, raised.expandTowards(0, -step, 0));
+            const rise = step + VoxelShapes.collide(VERTICAL, raised, blocks, -step);
+            body = body.move(0, rise, 0);
+            continue;
+        }
         if (!canJump) return BLOCKED;
+        // A jump measured from the next tread can fall short when taken from the current floor.
+        if (body.minY > player.getY()) return WALK;
         const peak = jumpArc(player, player.getY()).peak;
         const overhead = world.getBlockCollisions(player, body.expandTowards(0, peak, 0));
         const rise = VoxelShapes.collide(VERTICAL, body, overhead, peak);
