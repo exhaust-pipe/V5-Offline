@@ -159,10 +159,11 @@ export class PackmasterBoss extends GenericSlayerBoss {
         return allowed;
     }
 
-    moveOnTerrain(target, position, canHit, distance) {
+    moveOnTerrain(target, position, canHit, distance, slide) {
         const blocker = canHit && this.aim?.sidestep && this.aim.blocker;
-        if (blocker && blocker.isAlive() && this.terrain.stepIntoView(target, false, CombatBot.getMeleeReach(), blocker.getBoundingBox())) return true;
-        return super.moveOnTerrain(target, position, canHit, distance);
+        if (blocker && blocker.isAlive() && this.terrain.stepIntoView(target, false, CombatBot.getMeleeReach(), { blocker: blocker.getBoundingBox() }))
+            return true;
+        return super.moveOnTerrain(target, position, canHit, distance, slide);
     }
 
     fightTarget(target) {
