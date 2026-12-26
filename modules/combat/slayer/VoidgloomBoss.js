@@ -9,7 +9,7 @@ import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { MeleeMovement } from '../../../utils/slayer/SlayerMovement';
 import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
-import { LaserMovement } from './LaserMovement';
+import { LaserMovement, protectLaserLanding } from './LaserMovement';
 import { VoidgloomGear } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
@@ -58,6 +58,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.status = 'Finding your Seraph';
         this.tracker = new VoidgloomTracker(this.config.tierName);
         this.lasers = null;
+        this.lastGround = null;
         this.movement = new VoidgloomMovement(this.config, this.gear);
         this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
@@ -67,6 +68,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     pause() {
+        this.lastGround = null;
         this.setMechanic(null);
         setSneak(false);
         Client.setKey('sprint', false);
@@ -96,6 +98,19 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     fightTarget(target) {
+        const player = Player.getPlayer();
+        if (!player) return true;
+        if (player.onGround()) this.lastGround = { x: player.getX(), y: player.getY(), z: player.getZ() };
+        const handled = this.handleMechanics(target);
+        if (!this.lastGround) return handled;
+        // A glyph can take over a laser jump or disappear halfway through a running jump.
+        const laserGlyph = this.mechanic === 'YANG_GLYPH' && this.lasers?.startedAt != null;
+        if (this.mechanic === 'RADIATION' || laserGlyph) this.lastGround.guard = true;
+        if (this.lastGround.guard) protectLaserLanding(player, this.lastGround);
+        return handled;
+    }
+
+    handleMechanics(target) {
         const position = CombatBot.getTargetPosition(target);
         const now = Date.now();
         const boss = target && target.toMC();

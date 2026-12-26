@@ -1,5 +1,6 @@
 import { Movement } from '../../../utils/player/Movement';
 import { jumpArc, MAX_DROP, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
+import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { CombatBot } from '../CombatBot';
 
 const CLEAR_HEIGHT = 7;
@@ -9,8 +10,78 @@ const STRAFE_HEIGHT = 4;
 const MIN_DISTANCE = 4;
 const STEP = 0.4;
 const STILL = { x: 0, z: 0 };
+const AIR_DRAG = 0.91;
+const AIR_INPUT = 0.02;
+const DEFAULT_FRICTION = 0.6;
+const GROUND_DRIFT = 1 / (1 - DEFAULT_FRICTION * AIR_DRAG);
+const EDGE_MARGIN = 0.35;
 const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
 const scanOpening = (option, visit) => scanGround(option, 0.8, safeStep, MAX_DROP, visit, true);
+const frictionBelow = (world, player) => world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
+
+export function protectLaserLanding(player, ground) {
+    const grounded = player.onGround();
+    const jump = grounded && Client.isKeyDown('space');
+    const forward = Number(Client.isKeyDown('w')) - Number(Client.isKeyDown('s'));
+    const side = Number(Client.isKeyDown('d')) - Number(Client.isKeyDown('a'));
+    const vx = Player.getMotionX();
+    const vz = Player.getMotionZ();
+    if (grounded && !forward && !side && !vx && !vz) return;
+
+    const world = World.getWorld();
+    const friction = grounded ? frictionBelow(world, player) : 1;
+    const drag = friction * AIR_DRAG;
+    let landing = 1;
+    let stop = 1 / (1 - drag);
+    if (!grounded || jump) {
+        // The takeoff tick still uses ground friction. Leave room to slide after touching down.
+        const ticks = jumpArc(player, ground.y).ticks - 1;
+        const remaining = AIR_DRAG ** ticks;
+        landing = 1 + drag * ((1 - remaining) / (1 - AIR_DRAG));
+        stop = landing + drag * remaining * GROUND_DRIFT;
+    }
+
+    const x = player.getX();
+    const z = player.getZ();
+    const feet = player
+        .getBoundingBox()
+        .deflate(0.18, 0, 0.18)
+        .setMinY(ground.y - MAX_DROP - 0.01)
+        .setMaxY(ground.y);
+    const supported = (dx, dz) => safeStep({ x: x + dx, y: ground.y, z: z + dz }) && !world.noBlockCollision(player, feet.move(dx, 0, dz));
+    const safe = (speedX, speedZ) => {
+        const speed = Math.hypot(speedX, speedZ);
+        if (!speed) return supported(0, 0);
+        const padded = stop + Math.min(stop, EDGE_MARGIN / speed);
+        return supported(speedX * landing, speedZ * landing) && supported(speedX * stop, speedZ * stop) && supported(speedX * padded, speedZ * padded);
+    };
+    if (forward || side) {
+        const yaw = (Player.getYaw() * Math.PI) / 180;
+        const angle = yaw + Math.atan2(side, forward);
+        const sprint = forward > 0 && (player.isSprinting() || Client.isKeyDown('sprint'));
+        const impulse = jump && sprint ? 0.2 : 0;
+        const speed = grounded ? player.getSpeed() * (DEFAULT_FRICTION / friction) ** 3 : AIR_INPUT * (sprint ? 1.3 : 1);
+        const dx = vx - Math.sin(angle) * speed - Math.sin(yaw) * impulse;
+        const dz = vz + Math.cos(angle) * speed + Math.cos(yaw) * impulse;
+        if (safe(dx, dz)) return;
+        Client.stopMovement();
+        Client.setKey('sprint', false);
+    }
+
+    if (safe(vx, vz)) {
+        if (jump) Client.setKey('space', true);
+        return;
+    }
+    if (grounded) {
+        Client.stopMovement();
+        Client.setKey('sprint', false);
+        setSneak(true);
+        return;
+    }
+    // Releasing keys cannot cancel existing velocity, even outside the optional strafe window.
+    if (supported(0, 0)) Movement.setKeysForStraightLineCoords(x - vx, player.getY(), z - vz, false, false);
+    else if (ground.x !== x || ground.z !== z) Movement.setKeysForStraightLineCoords(ground.x, player.getY(), ground.z, false, false);
+}
 
 function directions(center, rotation, previous) {
     const dx = Player.getX() - center.x;
@@ -40,7 +111,7 @@ export class LaserMovement {
     move(center, lasers, jump, now) {
         Client.stopMovement();
         Client.setKey('sprint', false);
-        Client.setKey('shift', false);
+        setSneak(false);
         const player = Player.getPlayer();
         const grounded = player.onGround();
         const takeoff = this.takeoff;
@@ -76,8 +147,7 @@ export class LaserMovement {
                 return this.seekOpening(options, height, arc.height, now);
             }
             if (jump) {
-                const friction = this.world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
-                arc.drag = friction * 0.91;
+                arc.drag = frictionBelow(this.world, player) * AIR_DRAG;
                 if (!this.predictLanding(STILL, arc, arc.height)) {
                     // Give momentum two ticks to decay, then move even if something keeps pushing us.
                     this.brakeAt ??= now;
@@ -197,15 +267,15 @@ export class LaserMovement {
 
     predictLanding(option, arc, height) {
         // Only commit one tick of input, then predict the remaining drift.
-        let vx = Player.getMotionX() + option.x * 0.02;
-        let vz = Player.getMotionZ() + option.z * 0.02;
+        let vx = Player.getMotionX() + option.x * AIR_INPUT;
+        let vz = Player.getMotionZ() + option.z * AIR_INPUT;
         let x = 0;
         let z = 0;
         let lastX = 0;
         let lastZ = 0;
         let traveled = 0;
         for (let tick = 0; tick < arc.ticks; tick++) {
-            const drag = tick === 0 ? (arc.drag ?? 0.91) : 0.91;
+            const drag = tick === 0 ? (arc.drag ?? AIR_DRAG) : AIR_DRAG;
             x += vx;
             z += vz;
             traveled += Math.hypot(vx, vz);
