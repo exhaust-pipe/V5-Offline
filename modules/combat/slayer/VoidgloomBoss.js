@@ -130,7 +130,10 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         }
         const radiation = startedAt !== null && now - startedAt >= LASER_ATTACK_WINDOW_MS;
         const distance = CombatBot.getDistanceToPlayer(position);
-        const head = this.tracker.gazeTarget(now);
+        const health = this.gear.healthRatio(now);
+        const deferGaze = startedAt !== null && !radiation && health > 0.5;
+        if (deferGaze) this.tracker.focus = null;
+        const head = deferGaze ? null : this.tracker.gazeTarget(now);
         if (radiation || head) {
             this.setMechanic(radiation ? 'RADIATION' : 'NUKEKUBI');
             this.status = radiation ? 'Radiation' : '';
@@ -143,7 +146,6 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             return this.defend(now, distance.distance);
         }
 
-        const health = this.gear.healthRatio(now);
         if (this.config.healing && health < 0.3 && now >= this.nextRecoveryAt) {
             this.recoverUntil = now + 900;
             this.nextRecoveryAt = now + 4000;

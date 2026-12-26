@@ -76,7 +76,11 @@ class EndermanSlayer extends SlayerMacro {
         bowAimOffset.precision = 2;
         Object.defineProperty(bowAimOffset, 'visible', { get: () => this.config.shortbow });
         this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
-        this.option('soulcry', 'Auto Soulcry', 'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry.');
+        this.option(
+            'soulcry',
+            'Auto Soulcry',
+            'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry. Skips hitshields when Bow Hitshield is enabled.'
+        );
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
         this.option('sneak', 'Final Destination', 'Stay sneaking during melee and bow hitshields, including abilities and hotbar swaps.');
         const warpTiming = 'Turn at Boss Rotation Speed, then wait for Slayer Click Delay before using an etherwarp-enabled AOTV or AOTE.';

@@ -7,8 +7,11 @@ const Guardian = net.minecraft.world.entity.monster.Guardian;
 const JUMP_BOOST = net.minecraft.world.effect.MobEffects.JUMP_BOOST;
 const RADIATION_TICKS = 160;
 const PHASE_COOLDOWN_MS = 10000;
+const MAX_STRAFE_DEGREES = 15;
 const bearing = (center, point) => (Math.atan2(point.z - center.z, point.x - center.x) * 180) / Math.PI;
 const radius = (center, point) => distance2D(center.x, center.z, point.x, point.z);
+const beamMargin = (distance) => (Math.atan2(0.45, Math.max(1, distance)) * 180) / Math.PI;
+const inRange = (beam, distance, y) => distance <= beam.reach + 0.8 && (beam.y === null || (beam.y - y >= -0.55 && beam.y - y <= 2.25));
 const eye = (entity) => ({ x: entity.getX(), y: entity.getEyeY(), z: entity.getZ() });
 
 function impactTicks(gap, rate, margin) {
@@ -31,6 +34,7 @@ export class VoidgloomLasers {
         this.mountId = null;
         this.nextPhaseAt = 0;
         this.samples = new Map();
+        this.beams = [];
         this.startedAt = null;
         this.rotation = 0;
         this.jumpAt = 0;
@@ -80,11 +84,14 @@ export class VoidgloomLasers {
         const angle = bearing(center, feet);
         const playerRate = this.angularRate('player', angle, now, 125);
         const bossRate = this.angularRate('boss', boss.getYRot(), now);
-        const margin = (Math.atan2(0.45, Math.max(1, distance)) * 180) / Math.PI;
+        const margin = beamMargin(distance);
+        this.beams.length = 0;
         let impact = Infinity;
         let spin = 0;
-        const consider = (beamAngle, rate, inRange) => {
-            const ticks = inRange ? impactTicks(wrapTo180(angle - beamAngle), rate - playerRate, margin) : Infinity;
+        const consider = (beamAngle, rate, y = null, reach = Infinity) => {
+            const beam = { angle: beamAngle, rate, y, reach };
+            this.beams.push(beam);
+            const ticks = inRange(beam, distance, feet.y) ? impactTicks(wrapTo180(angle - beamAngle), rate - playerRate, margin) : Infinity;
             if (Math.abs(rate) >= 0.2 && (!spin || ticks < impact)) spin = Math.sign(rate);
             impact = Math.min(impact, ticks);
         };
@@ -99,26 +106,44 @@ export class VoidgloomLasers {
             if (offset > 4 || foreign.some((other) => radius(other, nearestPoint(a, b, other)) < offset)) continue;
             live = true;
             const guardianId = guardian.getId();
-            const height = nearestPoint(a, b, feet).y - feet.y;
+            const height = nearestPoint(a, b, feet).y;
             for (const end of [a, b]) {
                 const reach = radius(center, end);
                 if (reach < 1.2) continue;
                 const id = guardianId * 2 + (end === a ? 0 : 1);
                 const beamAngle = bearing(center, end);
                 const rate = this.angularRate(id, beamAngle, now);
-                consider(beamAngle, rate, height >= -0.55 && height <= 2.25 && reach + 0.8 >= distance);
+                consider(beamAngle, rate, height, reach);
             }
         }
         if (!live && now - this.startedAt >= 1900) {
             for (let i = 0; i < 4; i++) {
-                consider(boss.getYRot() + 90 * i, bossRate, true);
+                consider(boss.getYRot() + 90 * i, bossRate);
             }
         }
         if (spin) this.rotation = spin;
         else if ((!live || !this.rotation) && Math.abs(bossRate) >= 0.2) this.rotation = Math.sign(bossRate);
         const boost = player.getEffect(JUMP_BOOST);
-        const lead = (boost ? (boost.getAmplifier() >= 2 ? 13 : 10) : 6) + Math.min(3, getPing() / 100);
-        return impact <= lead && player.onGround() && now >= this.jumpAt;
+        this.lead = (boost ? (boost.getAmplifier() >= 2 ? 13 : 10) : 6) + Math.min(3, getPing() / 100);
+        return impact <= this.lead && player.onGround() && now >= this.jumpAt;
+    }
+
+    canLand(center, takeoff, landing, ticks) {
+        const angle = bearing(center, landing);
+        const distance = radius(center, landing);
+        if (distance < radius(center, takeoff) || Math.abs(wrapTo180(angle - bearing(center, takeoff))) > MAX_STRAFE_DEGREES) return false;
+        const margin = beamMargin(distance);
+        let tracked = false;
+        for (const beam of this.beams) {
+            if (!inRange(beam, distance, landing.y)) continue;
+            if (Math.abs(beam.rate) < 0.2) return false;
+            const gap = wrapTo180(angle - beam.angle - beam.rate * ticks);
+            // Clear the passing beam before descending and leave time to jump over the next one.
+            const reserve = gap * beam.rate > 0 ? this.lead : 2;
+            if (Math.abs(gap) <= margin + Math.abs(beam.rate) * reserve) return false;
+            tracked = true;
+        }
+        return tracked;
     }
 
     jump(now) {

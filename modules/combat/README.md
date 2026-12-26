@@ -65,6 +65,8 @@ Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending
 - `Auto Healing` 在血量低于 85% 时尝试使用治疗杖，低于 45% 时优先使用 Zombie Sword。
 - `Auto Deployable` 在距 Boss 12 格内使用 Power Orb 或 Flare。同时开启自动治疗、血量低于 85% 且快捷栏有 Zombie Sword 时，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
 
+血量比例优先采用动作栏显示的当前值和上限。连续 2.5 秒没有收到有效读数时，改用角色的原版血量比例。
+
 各模块从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
 
 切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。百分比法力消耗按法力上限计算，溢出法力计入可用余额。
@@ -153,6 +155,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 追击超出近战范围的 Boss 时，若潜行会卡在边缘，模块会检查前方落脚点。确认落差不超过 5 格且有足够的停步空间时，会临时松开潜行，离开边缘后恢复。回血或单独注视头颅时，优先在同一高度后撤，无路时再检查低处的落脚点。
 
+同时开启 `Bow Hitshield` 和 `Auto Soulcry` 时，整轮破盾期间都会跳过 Soulcry，包括短弓暂时无法使用、改用近战的情况。破盾后恢复自动施放。
+
 Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
 
 两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。每次瞬移先按 `Boss Rotation Speed` 平滑转向，对准落点后再按 `Slayer Click Delay (ms)` 等待一段时间，然后右键。等待期间准星偏离落点时，重新对准后再计时。关闭 Boss 转速覆盖后，优先使用 Combat Bot 的自定义转速。两处覆盖都关闭时，使用全局转速。
@@ -161,11 +165,13 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 
 每个信标最多右键瞬移一次。远处的尝试若在点击前中断，靠近后遇到高台还能重新瞄准。一次瞬移最多等待 1.5 秒，并为步行预留至少 0.8 秒。瞬移超时、装备或法力暂时不可用、辐射期间或剩余时间不足以完成转向和点击时，模块会步行。
 
-确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时朝信标中心移动，不启动通用寻路。遇到凸起时，会把信标本身的高度算入落脚高度，根据实际跳跃提升和头顶净空判断能否跳上去。无法直接跳上或连续 0.45 秒没有靠近或升高时，会检查信标周围两圈的台阶，选定落点后分段上跳。起跳时会短暂保持跳跃键，避免切槽或取消瞬移打断跳跃。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
+确认 Yang Glyph 落地后，模块会停止追击 Boss，优先朝信标中心移动。视线被挡时会提前检查前方地形，按当前跳力和头顶净空判断能否翻越障碍。直线走不通或连续 0.45 秒没有进展时，会寻找通往信标或相邻落脚点的路线。绕行时可以先后退、再转弯或跳上台阶，直线可通后重新朝信标移动。
+
+靠近高处信标时，会把信标本身的高度算入落脚高度，必要时检查周围两圈的台阶，分段上跳。起跳时会短暂保持跳跃键，避免切槽或取消瞬移打断跳跃。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后停止绕行并恢复战斗。
 
 辐射识别参考 Skyblocker 的 [骑乘判定](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/mixins/EntityMixin.java#L57-L71) 和 [激光计时器](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/skyblock/slayers/boss/voidgloom/LazerTimer.java#L21-L32)。检测到自己的 Boss 骑上盔甲架时开始计时，每轮持续 160 个游戏刻（通常为 8 秒），从开始算起 10 秒内不重复触发。下坐骑、光束消失或进入破盾都不会重置计时。附近的守卫者光束只用于判断起跳和走位。
 
-前 2 秒继续攻击并跟踪光束，随后暂停近战、召唤和短弓射击，优先躲避激光。辐射结束后恢复攻击，若护盾仍在则继续破盾。期间信标仍然优先。
+前 2 秒继续攻击并跟踪光束。玩家血量高于 50% 时，先记录 Nukekubi 头颅，等进入躲避阶段再注视。血量为 50% 或更低时，仍会立即处理可注视的头颅。2 秒后暂停近战、召唤和短弓射击，边躲避激光边处理头颅。信标在两个阶段都优先处理。辐射结束后恢复攻击，若护盾仍在则继续破盾。
 
 躲避时会根据光束与玩家的相对转速、延迟和跳跃提升判断起跳时机。起跳前优先寻找从脚下起至少有 7 格净空的位置。检查头顶空间时，会在玩家碰撞箱四周各留出 0.15 格余量，并沿预计移动路径检查方块边角。激光临近时，如果当前位置能完成本次跳跃，就按时起跳。
 
@@ -173,7 +179,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 
 站在高台上时，会检查周围落差不超过 5 格的地面，按实际落脚高度判断净空，并根据速度和落差预留停步空间。走下高台并落稳后，再判断起跳时机。按下跳跃后未能离地或撞到顶时，会暂时避开原起跳点，在新的位置重新检查净空和落脚点。
 
-每次起跳时抽取一次 `Slayer Click Delay (ms)`。延迟结束且玩家脚底相对起跳点的高度超过 4 格时，就可以大致逆着激光旋转方向侧移。每刻检查障碍、惯性和预计落点，回落到 4 格或以下时松开移动键。激光躲避不依赖 `Extra Boss Movement`，信标出现时优先前往信标。
+每次起跳时抽取一次 `Slayer Click Delay (ms)`。延迟结束且脚底比起跳点高出 4 格以上时，才考虑逆着激光旋转方向侧移。起跳点或当前位置离 Boss 不足 4 格、移动受阻、预计会靠近 Boss，或无法确认能落在两束激光之间时，松开移动键。每刻都会把惯性算入预计落点，单次跳跃绕 Boss 的预计转角限制在 15° 内，并为下一次起跳留出时间。回落到 4 格或以下时停止侧移。激光躲避不依赖 `Extra Boss Movement`。
 
 出现 Nukekubi 头颅时会依次注视已经停止移动且视线可达的目标。具体时机取决于服务器名牌、实体和方块更新。
 
