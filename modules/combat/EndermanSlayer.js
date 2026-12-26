@@ -96,11 +96,11 @@ class EndermanSlayer extends SlayerMacro {
             if (isVoidReturn(from.x(), from.y(), from.z(), to.x(), to.y(), to.z())) this.voidReturnUntil = Math.max(Date.now(), this.readyAt) + 1500;
         }).setFilteredClass(ClientboundPlayerPositionPacket);
         this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule.tracker;
+            const tracker = this.bossModule?.tracker;
             if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
         }).setFilteredClass(ClientboundBlockUpdatePacket);
         this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule.tracker;
+            const tracker = this.bossModule?.tracker;
             if (tracker) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
         }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
     }

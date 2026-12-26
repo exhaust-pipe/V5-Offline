@@ -1,6 +1,7 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
+import { ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
 import { GuiStability } from '../player/GuiStability';
 import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
@@ -200,11 +201,11 @@ export class SlayerMacro extends ModuleBase {
             this.mobProgress = null;
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
-        const readVitals = (text) => this.bossModule.gear.readVitals(clean(text));
+        const readVitals = (text) => this.bossModule?.gear.readVitals(clean(text));
         this.on('actionBar', readVitals).setCriteria('${text}');
-        this.on('packetReceived', (packet) => readVitals(packet.text().getString())).setFilteredClass(
-            net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket
-        );
+        this.on('packetReceived', (packet) => {
+            if (packet instanceof ClientboundSetActionBarTextPacket) readVitals(packet.text().getString());
+        }).setFilteredClass(ClientboundSetActionBarTextPacket);
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
