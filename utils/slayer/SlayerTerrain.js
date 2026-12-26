@@ -67,13 +67,13 @@ export class SlayerTerrain {
         return null;
     }
 
-    stepIntoView(target, sneak, reach, blocker = null) {
+    stepIntoView(target, sneak, reach, blocker = null, distances = [0.15, 0.35, 0.65, 1.2]) {
         const player = Player.getPlayer();
         const entity = target.toMC ? target.toMC() : target;
         const box = entity.getBoundingBox();
         if (!player.onGround() || box.distanceToSqr(player.getEyePosition()) > reach * reach) return false;
         const options = movementDirections();
-        for (const distance of [0.15, 0.35, 0.65, 1.2]) {
+        for (const distance of distances) {
             for (const dir of options) {
                 const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
                 const eye = this.eye(sneak, point);

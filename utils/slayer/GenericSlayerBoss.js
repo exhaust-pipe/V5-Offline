@@ -19,7 +19,7 @@ export function readSlayerHealth(text) {
 }
 
 export function slayerOwner(label) {
-    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s\s+slayer\s+boss)\s*$/im);
+    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s?\s+slayer\s+boss)\s*$/im);
     return match ? (match[1] || match[2]).toLowerCase() : null;
 }
 

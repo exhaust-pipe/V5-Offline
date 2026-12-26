@@ -5,6 +5,7 @@
 | 模块                 | 可选等级 | 刷怪地点                                                            |
 | -------------------- | -------- | ------------------------------------------------------------------- |
 | Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避和核爆撤离                           |
+| Auto Spider Slayer   | I–V      | 默认 Spider Mound，也可选 Arachne's Burrow 或 Burning Desert        |
 | Auto Wolf Slayer     | I–V      | 默认 Ruins，也可选 Moonglade Marsh 的 Restless Cave                 |
 | Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
 
@@ -46,7 +47,7 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 ## Failsafe 处理
 
-三种 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
+各个 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
 
 | 选项                       | 默认值 | 作用                                                                   |
 | -------------------------- | ------ | ---------------------------------------------------------------------- |
@@ -56,11 +57,11 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
-在 Crypts 和 Ruins 通过 Hub Selector 换厅。在 Moonglade Marsh 则先执行 `/warp hub`，再用 `/warp galatea` 返回。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+在 Crypts 和 Ruins 通过 Hub Selector 换厅。在 Moonglade Marsh 则先执行 `/warp hub`，再用 `/warp galatea` 返回。Spider 和 Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回所选岛屿。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
 ## 自动部署、治疗与 Vitality
 
-三种 Slayer 的各等级 Boss 战都默认开启以下两项。请把要用的物品放进快捷栏。开启任一项时，模块会在接完任务后把电话临时换走的物品放回原槽。
+所有 Slayer 的各等级 Boss 战都默认开启以下两项。请把要用的物品放进快捷栏。开启任一项时，模块会在接完任务后把电话临时换走的物品放回原槽。
 
 - `Auto Healing` 在血量低于 85% 时尝试使用治疗杖，低于 45% 时优先使用 Zombie Sword。
 - `Auto Deployable` 在距 Boss 12 格内使用 Power Orb 或 Flare。同时开启自动治疗、血量低于 85% 且快捷栏有 Zombie Sword 时，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
@@ -91,6 +92,26 @@ V 级也使用通用的 `Auto Healing`，与 `T5 Survival` 分开设置。治疗
 诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
 
 T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
+
+## Tarantula Broodfather
+
+在 `Auto Spider Slayer` 中选择 `Slayer Tier` 和 `Farm Area`，把 `Slayer Weapon Slot` 设为近战武器所在的快捷栏槽。默认从 I 级开始。III–V 级还需在快捷栏的另一个位置备好弓和可用的箭。启动时若缺弓，模块会在接任务前停止。
+
+| 刷怪区               | 前往方式                                                           | 主要目标                          |
+| -------------------- | ------------------------------------------------------------------ | --------------------------------- |
+| Spider Mound（默认） | `/warp spider`，已在 Pathfinding 启用 `nest` 时优先用 `/warp nest` | 地表蜘蛛和 Broodmother            |
+| Arachne's Burrow     | `/warp spider`，已启用 `arachne` 时优先用 `/warp arachne`          | 洞穴内的蜘蛛，避开 Arachne 召唤区 |
+| Burning Desert       | `/warp crimson`，首次前往时可能分段寻路                            | Flaming Spider                    |
+
+刷怪阶段优先攻击 Slayer 小 Boss，V 级还会识别骷髅形态的 Primordial Jockey。进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
+
+- I–II 级全程近战。III–V 级遇到 `Web of Lies` 时，模块会根据孵化提示、Boss 停驻时新出现的蛛网或头顶的卵囊切弓。`Waiting for Egg Sacs` 表示正在等卵囊出现，约 6 秒仍未发现时恢复近战。
+- `Egg Sacs` 显示剩余卵囊数量和当前目标的血量。III、IV、V 级每轮分别有 2、3、4 个卵囊，每个分别有 3、6、9 点血。模块会优先选短弓，参考弓的物品说明、Duplex 和已射出的箭估算所需箭数。推荐 [Mosquito Shortbow](https://hypixelskyblock.minecraft.wiki/w/Mosquito_Shortbow) 或 [Spider Shortbow](https://hypixelskyblock.minecraft.wiki/w/Spider_Shortbow)。普通弓会拉满再放箭。
+- 看到 `Moving to see Egg Sacs` 时，模块会尝试走到能看见卵囊的安全位置。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。
+- `Bat Barrage` 仅在 IV–V 级显示，默认 `Ignore`。选择 `Bow` 会在等待卵囊时射击附近可见的蝙蝠。选择 `Giant's Sword + Bow` 时，若快捷栏有 [Giant's Sword](https://hypixelskyblock.minecraft.wiki/w/Giant%27s_Sword)，会先朝范围内的蝙蝠群尝试使用 Giant's Slam，再用弓射击。技能按 30 秒冷却处理。卵囊出现后优先射卵。
+- V 级第一形态倒下后继续寻找自己的 Conjoined Brood。第二形态恢复近战，收到任务完成消息或计分板结算后才计入一次击杀。
+
+刷怪目标、机制与传送点见社区 Wiki 的 [Spider Slayer](https://hypixelskyblock.minecraft.wiki/w/Spider_Slayer)、[Tarantula Broodfather](https://hypixelskyblock.minecraft.wiki/w/Tarantula_Broodfather) 和 [Fast Travel](https://hypixelskyblock.minecraft.wiki/w/Fast_Travel)。路线与阶段识别参考 OpenNebula 的 [刷怪区](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/core/SlayerAreaRegistry.java#L525-L545)、[蜘蛛战斗流程](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/TarantulaSlayerFeature.java) 和 [卵囊识别](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/tarantula/TarantulaEggScanner.java)。
 
 ## Sven Packmaster
 

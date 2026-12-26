@@ -977,10 +977,11 @@ class Combat extends ModuleBase {
                 if (config.labelCheck && !config.labelCheck(name)) continue;
 
                 const raw = entity.toMC();
-                const target =
+                let target =
                     raw instanceof ArmorStandEntity || raw instanceof TextDisplay
                         ? this.resolveNametagTarget(entity, nametagMobs, config.labelRange ?? NAMETAG_MOB_RANGE)
                         : entity;
+                if (target && config.labelTarget) target = config.labelTarget(name, target);
                 if (!target) continue;
                 const uuid = this.getTargetUuid(target);
                 if (!candidates.has(uuid)) continue;

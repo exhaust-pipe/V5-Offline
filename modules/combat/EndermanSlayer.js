@@ -1,5 +1,5 @@
 import { EndermanEntity } from '../../utils/Constants';
-import { ClientboundBlockUpdatePacket, ClientboundPlayerPositionPacket, ClientboundSectionBlocksUpdatePacket } from '../../utils/Packets';
+import { ClientboundPlayerPositionPacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
@@ -95,14 +95,7 @@ class EndermanSlayer extends SlayerMacro {
             const to = PositionMoveRotation.calculateAbsolute(pose, packet.change(), packet.relatives()).position();
             if (isVoidReturn(from.x(), from.y(), from.z(), to.x(), to.y(), to.z())) this.voidReturnUntil = Math.max(Date.now(), this.readyAt) + 1500;
         }).setFilteredClass(ClientboundPlayerPositionPacket);
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule?.tracker;
-            if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
-        }).setFilteredClass(ClientboundBlockUpdatePacket);
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule?.tracker;
-            if (tracker) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
-        }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
+        this.trackBossBlocks();
     }
 
     onEnable() {

@@ -69,6 +69,7 @@ export const ArmorStandEntity = net.minecraft.world.entity.decoration.ArmorStand
 export const WolfEntity = net.minecraft.world.entity.animal.wolf.Wolf;
 export const WolfVariants = net.minecraft.world.entity.animal.wolf.WolfVariants;
 export const ZombieEntity = net.minecraft.world.entity.monster.zombie.Zombie;
+export const SpiderEntity = net.minecraft.world.entity.monster.spider.Spider;
 export const EndermanEntity = Java.type(`net.minecraft.world.entity.monster.${IS_MC_26_3 ? 'Enderman' : 'EnderMan'}`);
 export const ShulkerEntity = net.minecraft.world.entity.monster.Shulker;
 export const BatEntity = net.minecraft.world.entity.ambient.Bat;

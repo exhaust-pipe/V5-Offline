@@ -1,7 +1,7 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
-import { ClientboundSetActionBarTextPacket } from '../Packets';
+import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket, ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
 import { GuiStability } from '../player/GuiStability';
 import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
@@ -171,20 +171,14 @@ export class SlayerMacro extends ModuleBase {
         slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
+        // Rhino only sees the subclass's overlayFields after super() returns.
+        const macro = this;
         this.createOverlay(
             [
                 {
                     title: 'Status',
-                    data: {
-                        State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
-                        Quest: () => this.questName || 'None',
-                        Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
-                        ...this.overlayFields(),
-                        'Bosses Slain': () => OverlayManager.getTrackedValue(this.oid, 'bossesSlain'),
-                        'Killed by Boss': () => OverlayManager.getTrackedValue(this.oid, 'bossDeaths'),
-                        'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
-                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
-                        'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
+                    get data() {
+                        return macro.overlayStatus();
                     },
                 },
             ],
@@ -209,6 +203,17 @@ export class SlayerMacro extends ModuleBase {
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
+    }
+
+    trackBossBlocks() {
+        this.on('packetReceived', (packet) => {
+            const tracker = this.bossModule?.tracker;
+            if (tracker && packet instanceof ClientboundBlockUpdatePacket) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
+        }).setFilteredClass(ClientboundBlockUpdatePacket);
+        this.on('packetReceived', (packet) => {
+            const tracker = this.bossModule?.tracker;
+            if (tracker && packet instanceof ClientboundSectionBlocksUpdatePacket) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
+        }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
     }
 
     option(key, title, description, initial = true) {
@@ -257,6 +262,20 @@ export class SlayerMacro extends ModuleBase {
         range.step = 0.1;
         range.precision = 1;
         update();
+    }
+
+    overlayStatus() {
+        return {
+            State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
+            Quest: () => this.questName || 'None',
+            Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
+            ...this.overlayFields(),
+            'Bosses Slain': () => OverlayManager.getTrackedValue(this.oid, 'bossesSlain'),
+            'Killed by Boss': () => OverlayManager.getTrackedValue(this.oid, 'bossDeaths'),
+            'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
+            'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
+            'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
+        };
     }
 
     overlayFields() {
@@ -513,6 +532,9 @@ export class SlayerMacro extends ModuleBase {
                 const inventory = Player.getInventory();
                 const weapon = inventory && inventory.getStackInSlot(this.combatSlot);
                 if (!weapon) return this.fail('Select an occupied Slayer Weapon Slot.');
+                const gear = this.bossModule.gear;
+                const issue = gear.hotbarIssue && gear.hotbarIssue(weapon);
+                if (issue) return this.fail(issue);
                 if (this.callMethod !== '/call') {
                     const phoneSlot = findFirstItem(inventory, this.callMethod);
                     if (phoneSlot < 0 || phoneSlot >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
@@ -658,21 +680,29 @@ export class SlayerMacro extends ModuleBase {
         this.transition(STATES.TRAVEL, minimum);
     }
 
+    travelPlan() {
+        return { goals: this.pathGoals };
+    }
+
     travel() {
         if (this.pathPending) {
             if (Date.now() >= this.deadline) this.fail(`Travel to ${this.destination} timed out. ${this.locationDetails(this.pathGoals)}`);
             return;
         }
+        const { goals, intermediate } = this.travelPlan();
         this.pathPending = true;
         this.pathAttempts++;
         this.deadline = Date.now() + 120000;
         const revision = this.revision;
         Pathfinder.findPath(
-            this.pathGoals,
+            goals,
             (success) => {
                 if (!this.enabled || this.state !== STATES.TRAVEL || this.revision !== revision) return;
                 this.pathPending = false;
-                if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
+                if (success && intermediate) {
+                    this.pathAttempts = 0;
+                    this.defer(0, true);
+                } else if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
                 else {
                     const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
                     if (this.pathAttempts >= MAX_ATTEMPTS) this.travelFailed(reason);
@@ -685,7 +715,8 @@ export class SlayerMacro extends ModuleBase {
             {
                 walkArrivalRadius: this.afterTravel === STATES.CALL ? 5 : 2,
                 walkArrivalHeightTolerance: this.afterTravel === STATES.CALL ? 5 : null,
-                allowWarpStarts: !this.pathFromPlayer,
+                allowWarpStarts: !this.pathFromPlayer && !intermediate,
+                silent: !!intermediate,
             }
         );
     }
