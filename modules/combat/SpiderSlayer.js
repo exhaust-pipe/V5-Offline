@@ -7,9 +7,12 @@ import { subArea } from '../../utils/Utils';
 import { spiderBody, TarantulaBoss } from './slayer/TarantulaBoss';
 
 const Skeleton = net.minecraft.world.entity.monster.skeleton.Skeleton;
+const WitherBoss = net.minecraft.world.entity.boss.wither.WitherBoss;
 const CachedWorld = com.chattriggers.ctjs.api.world.pathfinding.CachedWorld;
 const DEN = "Spider's Den";
+const DESERT = 'Burning Desert';
 const MINIBOSSES = ['Tarantula Vermin', 'Tarantula Beast', 'Mutant Tarantula', 'Primordial Jockey', 'Primordial Viscount'];
+const DESERT_PRIORITY = ['Vanquisher', ...MINIBOSSES];
 const SPIDERS = ['Splitter Spider', 'Weaver Spider', 'Dasher Spider', 'Voracious Spider', 'Spider Jockey'];
 const AREAS = {
     'Spider Mound': {
@@ -27,11 +30,11 @@ const AREAS = {
         boundaryCheck: (x, y, z) =>
             x >= -350 && x <= -170 && y >= 35 && y <= 85 && z >= -325 && z <= -150 && !(x >= -316 && x <= -254 && z >= -205) && (x < -240 || y < 75),
     },
-    'Burning Desert': {
+    [DESERT]: {
         island: 'Crimson Isle',
         warp: 'crimson',
         destination: [-485, 93, -720],
-        names: ['Flaming Spider', ...MINIBOSSES],
+        names: ['Flaming Spider', ...DESERT_PRIORITY],
         boundaryCheck: (x, y, z) => x >= -605 && x <= -395 && y >= 70 && y <= 135 && z >= -905 && z <= -625,
     },
 };
@@ -82,10 +85,13 @@ class SpiderSlayer extends SlayerMacro {
             requireOwner: true,
             immediateBoss: true,
             restoreDisplacedItem: true,
-            priorityNames: MINIBOSSES,
             labelRange: 1.8,
             labelCheck: (name) => !name.includes('primordial broodmother'),
-            labelTarget: (name, target) => (name.includes('primordial jockey') ? target : spiderBody(target)),
+            labelTarget: (name, target) => {
+                const isWither = target.toMC() instanceof WitherBoss;
+                if (name.includes('vanquisher') !== isWither) return null;
+                return isWither || name.includes('primordial jockey') ? target : spiderBody(target);
+            },
             checkVisibility: false,
         });
         this.farmArea = 'Spider Mound';
@@ -97,6 +103,11 @@ class SpiderSlayer extends SlayerMacro {
             'Uses /warp spider or /warp crimson. Enable nest or arachne under Pathfinding if unlocked. Applies on the next start.',
             this.farmArea
         );
+        const areaLimit = this.addAreaPlayerLimit(
+            2,
+            'Maximum players in the Burning Desert, including yourself. Other players count only if present at two consecutive quest starts. 0 disables this check.'
+        );
+        Object.defineProperty(areaLimit, 'visible', { get: () => this.farmArea === DESERT });
         this.bats = 'Ignore';
         const bats = this.addMultiToggle(
             'Bat Barrage',
@@ -112,16 +123,38 @@ class SpiderSlayer extends SlayerMacro {
 
     onEnable() {
         const tier = this.tier;
+        const desert = this.farmArea === DESERT;
         Object.assign(this.config, AREAS[this.farmArea], {
             area: this.farmArea,
+            priorityNames: desert ? DESERT_PRIORITY : MINIBOSSES,
             bats: tier >= 4 && this.bats !== 'Ignore',
             slam: tier >= 4 && this.bats === "Giant's Sword + Bow",
             entityCheck: (mob) => {
+                if (mob instanceof WitherBoss) return desert;
                 if (!(mob instanceof SpiderEntity)) return tier === 5 && mob instanceof Skeleton;
                 return !mob.isPassenger() && (Math.abs(mob.getY() - Player.getY()) < 7 || Player.getPlayer().hasLineOfSight(mob));
             },
         });
         super.onEnable();
+    }
+
+    resetIsland() {
+        this.previousPlayers = null;
+        this.areaPlayers = null;
+    }
+
+    checkPopulation(stage, newQuest) {
+        if (stage !== 'quest' || this.config.area !== DESERT || !this.onIsland()) return false;
+        // Rechecking an ongoing quest after a travel retry must not count as another quest start.
+        if (!newQuest && this.previousPlayers) return false;
+        const players = new Set(this.getAreaPlayers().map((player) => String(player.getUUID())));
+        players.delete(String(Player.getUUID()));
+        let count = this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ()) ? 1 : 0;
+        for (const id of players) {
+            if (this.previousPlayers?.has(id)) count++;
+        }
+        this.previousPlayers = players;
+        return this.checkAreaPopulation(count);
     }
 
     onQuestLine(message) {
@@ -156,7 +189,9 @@ class SpiderSlayer extends SlayerMacro {
     }
 
     overlayFields() {
-        return { Area: () => this.config.area || this.farmArea };
+        const fields = { Area: () => this.config.area || this.farmArea };
+        if (this.config.area === DESERT) fields['Area Players'] = () => this.areaPlayers ?? 'Unknown';
+        return fields;
     }
 }
 

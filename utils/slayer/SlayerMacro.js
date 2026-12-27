@@ -171,19 +171,8 @@ export class SlayerMacro extends ModuleBase {
         slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
-        // Rhino only sees the subclass's overlayFields after super() returns.
-        const macro = this;
-        this.createOverlay(
-            [
-                {
-                    title: 'Status',
-                    get data() {
-                        return macro.overlayStatus();
-                    },
-                },
-            ],
-            { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } }
-        );
+        // Register the counters before ModuleBase starts the timer. The selected area determines the rows on enable.
+        this.createOverlay([], { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } });
 
         // Publish target changes before Combat Bot can click on the previous tick's target.
         this.on('tick', () => this.tick())
@@ -219,6 +208,18 @@ export class SlayerMacro extends ModuleBase {
     option(key, title, description, initial = true) {
         this.config[key] = initial;
         this.addToggle(title, (value) => (this.config[key] = !!value), description, initial);
+    }
+
+    addAreaPlayerLimit(initial, description) {
+        this.maxAreaPlayers = initial;
+        return this.addSlider(
+            'Slayer Area Player Limit',
+            0,
+            5,
+            initial,
+            (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, initial))))),
+            description
+        );
     }
 
     addRotationSettings(phase, defaultEnabled) {
@@ -286,6 +287,7 @@ export class SlayerMacro extends ModuleBase {
         if (activeSlayer) return this.fail(`Stop ${activeSlayer.name} first.`);
         if (CombatBot.enabled && CombatBot.isParentManaged) return this.fail('Combat Bot is already managed by another macro.');
         if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Slayer.');
+        this.createOverlay([{ title: 'Status', data: this.overlayStatus() }]);
         const BossModule = this.config.bossModules?.[this.tier] || this.config.bossModule || GenericSlayerBoss;
         const tierName = TIERS[this.tier - 1];
         this.questName = `${this.config.boss} ${tierName}`;
@@ -607,6 +609,19 @@ export class SlayerMacro extends ModuleBase {
 
     checkPopulation() {
         return false;
+    }
+
+    getAreaPlayers() {
+        return World.getAllPlayers().filter(
+            (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
+        );
+    }
+
+    checkAreaPopulation(count = this.getAreaPlayers().length) {
+        this.areaPlayers = count;
+        if (this.maxAreaPlayers <= 0 || count <= this.maxAreaPlayers) return false;
+        this.switchLobby(`${this.config.area} has ${count} players (limit ${this.maxAreaPlayers}).`);
+        return true;
     }
 
     atFarmArea() {
@@ -1102,6 +1117,7 @@ export class SlayerMacro extends ModuleBase {
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
         this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
+        if (phase === STATES.MOBS && !this.pendingFailsafe && this.checkPopulation('quest', newQuest)) return;
         this.combatOptions = {
             rotation: this.mobRotation,
             roam: true,

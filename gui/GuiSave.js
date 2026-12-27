@@ -177,6 +177,7 @@ function migrateAutoSlayer(settings) {
         if (settings[name]) continue;
         const common = { ...legacy };
         delete common['Slayer Tier'];
+        delete common['Slayer Area Player Limit'];
         settings[name] = common;
     }
 
