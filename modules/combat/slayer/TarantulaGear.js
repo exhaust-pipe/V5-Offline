@@ -4,11 +4,43 @@ import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { SlayerGear } from '../../../utils/slayer/SlayerGear';
 import { findAbilitySlot } from '../../../utils/slayer/SlayerItems';
+import { isLineClear } from '../../../utils/slayer/SlayerTerrain';
 import { CombatBot } from '../CombatBot';
 
 const isBow = (item) => item && item.type.getRegistryName() === 'minecraft:bow';
 const BOW_AIM_COS = Math.cos((1.5 * Math.PI) / 180);
 const GROUP_AIM_COS = Math.cos((0.5 * Math.PI) / 180);
+const ARROW_OFFSET = 0.1;
+const ARROW_SPEED = 3;
+const EGG_OFFSETS = [
+    [0, 0.125, 0],
+    [0, -0.125, 0],
+    [0.125, 0, 0],
+    [-0.125, 0, 0],
+    [0, 0, 0.125],
+    [0, 0, -0.125],
+];
+
+function bowAim(eye, point) {
+    const ticks = eye.distanceTo(point) / ARROW_SPEED;
+    return point.add(0, Math.min(0.8, ARROW_OFFSET + 0.025 * ticks * (ticks - 1)), 0);
+}
+
+export function canShootEgg(eye, point, player) {
+    if (!isLineClear(eye, point, player)) return false;
+    // At a ledge the eyes can clear the lip while the arrow hits it on its first tick.
+    const start = eye.add(0, -ARROW_OFFSET, 0);
+    const velocity = bowAim(eye, point).subtract(eye).normalize().scale(ARROW_SPEED);
+    return isLineClear(start, start.add(velocity), player);
+}
+
+export function exposedEggPoint(eye, center, player) {
+    for (const [x, y, z] of EGG_OFFSETS) {
+        const point = center.add(x, y, z);
+        if (canShootEgg(eye, point, player)) return point;
+    }
+    return null;
+}
 
 function findBow(combatSlot) {
     const inventory = Player.getInventory();
@@ -77,9 +109,7 @@ export class TarantulaGear extends SlayerGear {
     aimBow(point, fire, now, grouped = false) {
         const player = Player.getPlayer();
         const eye = player.getEyePosition();
-        // Full-draw arrows start just below the eyes and fall 0.05 blocks/tick².
-        const ticks = eye.distanceTo(point) / 3;
-        const aim = point.add(0, Math.min(0.8, 0.1 + 0.025 * ticks * (ticks - 1)), 0);
+        const aim = bowAim(eye, point);
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
         if (!this.bow.held || !fire || now < this.cooldowns.bow || now < this.drawFailedUntil) {
             this.releaseBow();
@@ -91,9 +121,9 @@ export class TarantulaGear extends SlayerGear {
             this.drawFailedUntil = now + 1500;
             return false;
         }
-        // Yaw is undefined for sacs directly overhead after a jump onto the player.
+        // The game's look vector can be shorter than cos(0.5°) even at perfect alignment.
         const direction = aim.subtract(eye).normalize();
-        if (player.getLookAngle().dot(direction) < (grouped ? GROUP_AIM_COS : BOW_AIM_COS)) return false;
+        if (player.getLookAngle().normalize().dot(direction) < (grouped ? GROUP_AIM_COS : BOW_AIM_COS)) return false;
         if (this.bow.short) {
             if (player.isUsingItem()) return false;
             CombatBot.clickMouse(now, 100);

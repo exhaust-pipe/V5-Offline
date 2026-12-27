@@ -8,6 +8,11 @@ const STANDING = net.minecraft.world.entity.Pose.STANDING;
 const VIEW_STEPS = [0.15, 0.35, 0.65, 1.2];
 const SLIDE_STEPS = [...VIEW_STEPS, 1.6];
 
+export function isLineClear(eye, aim, player = Player.getPlayer()) {
+    const hit = World.getWorld().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+    return String(hit.getType()) === 'MISS';
+}
+
 export function setSneak(pressed) {
     // With toggle sneak, another press flips the state and releasing the key alone does nothing.
     if (pressed && Client.isKeyDown('shift')) return;
@@ -38,10 +43,7 @@ export class SlayerTerrain {
     }
 
     canSeeWhileSneaking(boss, point) {
-        const player = Player.getPlayer();
-        const eye = this.eye(true, point);
-        const hit = World.getWorld().clip(new ClipContext(eye, boss.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return String(hit.getType()) === 'MISS';
+        return isLineClear(this.eye(true, point), boss.getEyePosition());
     }
 
     hit(target, reach, eye, checkAim = null) {
@@ -69,7 +71,15 @@ export class SlayerTerrain {
         return null;
     }
 
-    stepIntoView(target, sneak, reach, { blocker = null, slide = false, distances } = {}) {
+    stepIntoView(target, sneak, reach, options) {
+        const step = this.findViewStep(target, sneak, reach, options);
+        if (!step) return false;
+        Client.setKey('sprint', false);
+        Movement.setKeysForStraightLine(step.turn, false, false);
+        return true;
+    }
+
+    findViewStep(target, sneak, reach, { blocker = null, slide = false, distances, canHit = null } = {}) {
         const player = Player.getPlayer();
         const entity = target.toMC ? target.toMC() : target;
         const box = entity.getBoundingBox();
@@ -92,13 +102,16 @@ export class SlayerTerrain {
                 }
                 const point = { x: player.getX() + dx, y: player.getY(), z: player.getZ() + dz };
                 const eye = this.eye(sneak, point);
-                const hit = this.hit(target, reach, eye);
-                if (!hit) continue;
-                if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || entity.getEyePosition()).isPresent())) continue;
+                // A visible corner of the melee hitbox can still leave the bow's target behind a block.
+                if (canHit) {
+                    if (!canHit(eye)) continue;
+                } else {
+                    const hit = this.hit(target, reach, eye);
+                    if (!hit) continue;
+                    if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || entity.getEyePosition()).isPresent())) continue;
+                }
                 if (stride(player, dx / distance, dz / distance, distance, 0.65, false, this.safeStep) !== WALK) continue;
-                Client.setKey('sprint', false);
-                Movement.setKeysForStraightLine(dir.turn, false, false);
-                return true;
+                return { ...point, turn: dir.turn };
             }
         }
         return false;
@@ -206,7 +219,7 @@ export class SlayerTerrain {
         return true;
     }
 
-    keepDistance(target, distance, minimum) {
+    keepDistance(target, distance, minimum, allowDrop = true) {
         this.hold();
         if (distance >= minimum || !Player.getPlayer().onGround()) return;
         const dx = Player.getX() - target.x;
@@ -215,7 +228,8 @@ export class SlayerTerrain {
         const options = movementDirections()
             .filter((dir) => away(dir) >= -0.01)
             .sort((a, b) => away(b) - away(a));
-        const step = options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || options.find((dir) => scanGround(dir, 1.6, this.safeStep));
+        const step =
+            options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || (allowDrop && options.find((dir) => scanGround(dir, 1.6, this.safeStep)));
         if (step) Movement.setKeysForStraightLine(step.turn, false, false);
     }
 }

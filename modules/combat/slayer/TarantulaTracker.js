@@ -1,18 +1,20 @@
-import { ArmorStandEntity, BatEntity, Blocks, ClipContext, TextDisplay } from '../../../utils/Constants';
+import { ArmorStandEntity, BatEntity, Blocks, TextDisplay } from '../../../utils/Constants';
 import { getHeadTexture } from '../../../utils/HeadTexture';
 import { angleToPlayer } from '../../../utils/Math';
 import { slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
 import { CombatBot } from '../CombatBot';
+import { canShootEgg, exposedEggPoint } from './TarantulaGear';
 
 const HEAD = net.minecraft.world.entity.EquipmentSlot.HEAD;
 const EGG_TEXTURE = '4ceb0ed8fc2272b3d3d820676d52a38e7b2e8da8c687a233e0dabaa16c0e96df';
 const EGG_LABEL = /(\d+)s\s+(\d+)\s*\/\s*(\d+)\b/i;
 const EGG_GROUP_DISTANCE = 0.5;
 const EGG_GRACE_MS = 250;
+const EGG_LABEL_GRACE_MS = 2000;
 const BROODFATHER = /\b(tarantula|primordial) broodfather(?:\s+([ivx]+)\b)?/i;
 const CONJOINED = /\bconjoined brood\b|^dinnerbone$/i;
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const aboveNest = (point, base) => point.y - base.y >= 6 && point.y - base.y <= 12 && flat(point, base) <= 4.5;
+const aboveNest = (point, base) => point.y - base.y >= 6 && point.y - base.y <= 12 && Math.abs(point.x - base.x) <= 4.5 && Math.abs(point.z - base.z) <= 4.5;
 const nearWeb = (base, web) =>
     Math.abs(web.x - Math.floor(base.x)) <= 3 && Math.abs(web.z - Math.floor(base.z)) <= 3 && Math.abs(web.y - Math.floor(base.y)) <= 1;
 
@@ -23,11 +25,16 @@ export function isBroodLabel(text, tier) {
     return !match[2] || match[2].toUpperCase() === tier;
 }
 
-function readEgg(columns, entity, point, text, maxHp) {
+function readEgg(columns, entity, point, text, maxHp, previous, now) {
     const label = text.match(EGG_LABEL);
     const timed = label && Number(label[3]) === maxHp && Number(label[2]) <= maxHp;
     const skull = entity instanceof ArmorStandEntity && getHeadTexture(entity.getItemBySlot(HEAD)) === EGG_TEXTURE;
-    if (!skull && !timed) return;
+    const unconfirmed = !skull && !timed;
+    if (unconfirmed) {
+        // A live marker can lose its name between updates. Never carry it over to another entity or location.
+        if (label || !previous || now - previous.confirmedAt >= EGG_LABEL_GRACE_MS || !entity.isAlive()) return;
+        if (!previous.entity.getUUID().equals(entity.getUUID()) || previous.aim.distanceTo(entity.getEyePosition()) > 0.1) return;
+    }
     // The timer can be on a separate display above several stacked skulls.
     const key = [point.x, point.z].join(',');
     const column = columns.get(key) || { point };
@@ -35,9 +42,10 @@ function readEgg(columns, entity, point, text, maxHp) {
         column.hp = Number(label[2]);
         column.seconds = Number(label[1]);
     }
-    if (!column.entity || (skull && (!column.skull || point.y > column.entity.getY()))) {
+    if (!column.entity || column.unconfirmed || (skull && (!column.skull || point.y > column.entity.getY()))) {
         column.entity = entity;
         column.skull = skull;
+        column.unconfirmed = unconfirmed;
     }
     columns.set(key, column);
 }
@@ -61,10 +69,9 @@ function eggShot(first, candidates, player) {
     }
     if (targets.length > 1) {
         const aim = sum.scale(1 / targets.length);
-        const hit = World.getWorld().clip(new ClipContext(player.getEyePosition(), aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        if (String(hit.getType()) === 'MISS') return { targets, aim };
+        if (canShootEgg(player.getEyePosition(), aim, player)) return { targets, aim };
     }
-    return { targets: [first], aim: first.aim };
+    return { targets: [first], aim: first.exposed || first.aim };
 }
 
 export class TarantulaTracker {
@@ -143,7 +150,7 @@ export class TarantulaTracker {
             const egg = scanEggs && (aboveNest(point, position) || (landing && aboveNest(point, landing)));
             if (!egg && !nearBody && !nearLanding) return;
             const text = CombatBot.getCleanEntityName(entity);
-            if (egg) readEgg(columns, entity, point, text, this.maxEggHp);
+            if (egg) readEgg(columns, entity, point, text, this.maxEggHp, this.eggs.get(entity.getId()), now);
             if (!nearBody && !nearLanding) return;
             const offset = nearBody ? flat(point, position) : Infinity;
             const owner = slayerOwner(text);
@@ -180,23 +187,22 @@ export class TarantulaTracker {
         if (!columns.size && !this.waitUntil) return;
         const next = new Map();
         let nest = position;
-        columns.forEach(({ point, entity, hp, seconds }) => {
+        columns.forEach(({ point, entity, hp, seconds, unconfirmed }) => {
             const base = aboveNest(point, position) ? position : landing;
             if (foreign.some((other) => flat(point, other) < flat(point, base) + 0.5)) return;
             const id = entity.getId();
-            // A stale timer display can linger after the hatch. Leave room for server lag.
-            let hatches = this.hatchTimes.get(id) ?? Infinity;
-            if (seconds != null) {
-                hatches = hp === 0 ? now : Math.min(hatches, now + (seconds + 2) * 1000);
-                this.hatchTimes.set(id, hatches);
-            }
-            if (now >= hatches) return;
+            // The server countdown can stall or restart. Only a zero timer can age out a live sac.
+            if (hp === 0) this.hatchTimes.set(id, now);
+            else if (seconds > 0) this.hatchTimes.delete(id);
+            else if (seconds === 0 && !this.hatchTimes.has(id)) this.hatchTimes.set(id, now + EGG_LABEL_GRACE_MS);
+            if (now >= (this.hatchTimes.get(id) ?? Infinity)) return;
             if (base === landing) nest = landing;
             const previous = this.eggs.get(id);
             const health = hp ?? previous?.hp ?? this.maxEggHp;
             const shots = updateShots(previous, health, now);
-            const pending = shots.reduce((sum, shot) => sum + shot.damage, 0) >= health;
-            next.set(id, { id, entity, aim: entity.getEyePosition(), hp: health, shots, pending });
+            const confirmedAt = unconfirmed ? previous.confirmedAt : now;
+            const pending = unconfirmed || shots.reduce((sum, shot) => sum + shot.damage, 0) >= health;
+            next.set(id, { id, entity, aim: entity.getEyePosition(), hp: health, shots, pending, confirmedAt });
         });
         this.eggs = next;
         if (next.size) {
@@ -217,9 +223,17 @@ export class TarantulaTracker {
 
     selectEggShot() {
         const player = Player.getPlayer();
+        const eye = player.getEyePosition();
         const visible = [];
         for (const egg of this.eggs.values()) {
-            if (player.hasLineOfSight(egg.entity)) visible.push(egg);
+            if (canShootEgg(eye, egg.aim, player)) visible.push(egg);
+        }
+        // Keep grouping and midpoint calculations based on the actual centers.
+        if (!visible.length) {
+            for (const egg of this.eggs.values()) {
+                egg.exposed = exposedEggPoint(eye, egg.aim, player);
+                if (egg.exposed) visible.push(egg);
+            }
         }
         const ready = visible.filter((egg) => !egg.pending);
         // Keep aiming while the server confirms the last arrows, without firing extras.
