@@ -93,7 +93,6 @@ export class HubSlayerMacro extends SlayerMacro {
         this.questVerified = false;
         this.selectorClicks = 0;
         this.selectorAimed = false;
-        if (Client.isInGui()) closeInventory();
         const npc = this.findSelector();
         const position = npc ? CombatBot.getTargetPosition(npc) : { x: HUB_SELECTOR[0], y: HUB_SELECTOR[1], z: HUB_SELECTOR[2] };
         this.pathTo(CombatBot.buildPathGoals(position), SELECTOR, 'Hub Selector');

@@ -327,6 +327,7 @@ export class SlayerMacro extends ModuleBase {
         this.resetIsland();
         this.questVerified = false;
         this.questPhase = null;
+        this.staleScoreboardPhase = null;
         this.recoveringSlayer = false;
         Mouse.ungrab();
         this.stopCombat();
@@ -366,7 +367,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     recoverSlayer(reason, questFailed = false) {
-        if (this.recoveringSlayer && !this.pathPending) return;
+        if (this.recoveringSlayer && !this.pathPending && this.state !== STATES.LOBBY) return;
         this.recoveringSlayer = true;
         // Quest failure can arrive before the death message or tick, and recovery clears the target.
         this.failedBoss =
@@ -376,7 +377,7 @@ export class SlayerMacro extends ModuleBase {
         if (questFailed && this.questVerified && this.autoSlayer.afterFailure) this.resumeAfterFailure = true;
         this.questVerified = false;
         this.questPhase = null;
-        this.staleScoreboardPhase = null;
+        this.staleScoreboardPhase = this.failedBoss ? this.scoreboardPhase() : null;
         this.menuAttempts = 0;
         this.warpAttempts = 0;
         this.cancelPhoneSwap();
@@ -467,13 +468,14 @@ export class SlayerMacro extends ModuleBase {
 
     inBossPhase() {
         if (this.state === STATES.BOSS || this.pendingBoss || this.phoneSwap?.phase === STATES.BOSS) return true;
-        return (this.scoreboardPhase(true) || this.questPhase) === STATES.BOSS;
+        return (this.activeScoreboardPhase(true) || this.questPhase) === STATES.BOSS;
     }
 
     canSwitchLobby() {
+        if (this.recoveringSlayer) return false;
         const travelingToFarm = this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL;
         if (!travelingToFarm && ![STATES.MOBS, STATES.CALL].includes(this.state)) return false;
-        return !this.restartQuestPending && !Client.isInGui() && this.onIsland();
+        return !this.restartQuestPending && !Client.isInGui() && (this.onIsland() || (this.pendingLobbySwitch && getArea() === 'unknown'));
     }
 
     onServerRestart() {
@@ -539,6 +541,7 @@ export class SlayerMacro extends ModuleBase {
                 return;
             }
             this.recoveringSlayer = false;
+            if (this.handlePendingAction()) return;
         }
 
         if (this.state === STATES.MOBS || this.state === STATES.BOSS) return this.tickCombat(guiReady);
@@ -576,10 +579,17 @@ export class SlayerMacro extends ModuleBase {
                 break;
             }
             case STATES.ISLAND:
+                if (this.recoveringSlayer && !player.onGround()) return;
                 this.checkIsland();
                 break;
             case STATES.LOBBY:
-                if (this.config.island !== 'Hub' && Client.isInGui()) break;
+                if (Client.isInGui()) {
+                    if (guiReady && this.isSlayerGui(this.guiStability.guiName) && player.containerMenu.getCarried().isEmpty()) {
+                        closeInventory();
+                        this.defer(0, true);
+                    }
+                    return;
+                }
                 this.switchLobby(this.pendingLobbySwitch);
                 this.pendingLobbySwitch = null;
                 break;
@@ -1129,8 +1139,8 @@ export class SlayerMacro extends ModuleBase {
         this.stopCombat();
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
-        this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
-        if (phase === STATES.MOBS && !this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('quest', newQuest)) return;
+        if (!newQuest) this.staleScoreboardPhase = null;
+        else if (this.activeScoreboardPhase() === STATES.COMPLETE) this.staleScoreboardPhase = STATES.COMPLETE;
         this.combatOptions = {
             rotation: this.mobRotation,
             roam: true,
@@ -1143,6 +1153,7 @@ export class SlayerMacro extends ModuleBase {
             travelClicks: true,
             blacklistOnPathFailure: true,
         };
+        if (phase === STATES.MOBS && !this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('quest', newQuest)) return;
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
         ensureHeldSlot(this.combatSlot);
         if (autoRestart || switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
@@ -1151,6 +1162,14 @@ export class SlayerMacro extends ModuleBase {
         } else this.defer();
         this.enterState(phase);
         this.bossStartedAt = this.readyAt;
+    }
+
+    activeScoreboardPhase(requireProgress = false) {
+        const phase = this.scoreboardPhase(requireProgress);
+        // Quest completion chat can arrive before the previous boss disappears from the scoreboard.
+        if (phase === this.staleScoreboardPhase) return null;
+        this.staleScoreboardPhase = null;
+        return phase;
     }
 
     scoreboardPhase(requireProgress = false) {
@@ -1200,10 +1219,7 @@ export class SlayerMacro extends ModuleBase {
             }
             if (CombatBot.isCombatTargetCandidate(CombatBot.target, true)) this.lastMobTarget = CombatBot.target;
         }
-        let phase = this.scoreboardPhase();
-        // The previous quest can still be visible when the next one starts.
-        if (phase === this.staleScoreboardPhase) phase = null;
-        else this.staleScoreboardPhase = null;
+        const phase = this.activeScoreboardPhase();
         if (phase === STATES.COMPLETE) return this.finishQuest();
         if (this.state === STATES.MOBS && (phase === STATES.BOSS || this.pendingBoss)) {
             this.startCombat(STATES.BOSS);
@@ -1274,9 +1290,10 @@ export class SlayerMacro extends ModuleBase {
     finishQuest() {
         if (this.state !== STATES.MOBS && this.state !== STATES.BOSS) return;
         if (this.state === STATES.MOBS && !this.pendingBoss && Date.now() - this.lastCompletedAt < DUPLICATE_COMPLETION_MS) {
-            this.staleScoreboardPhase = this.scoreboardPhase();
+            if (this.scoreboardPhase() === STATES.COMPLETE) this.staleScoreboardPhase = STATES.COMPLETE;
             return;
         }
+        this.staleScoreboardPhase = this.scoreboardPhase();
         this.lastCompletedAt = Date.now();
         OverlayManager.incrementTrackedValue(this.oid, 'bossesSlain');
         this.questPhase = null;
@@ -1315,6 +1332,7 @@ export class SlayerMacro extends ModuleBase {
         this.stopCombat();
         this.phoneSwap = null;
         this.questVerified = false;
+        this.staleScoreboardPhase = null;
         this.resetIsland();
         resetAreaCache();
         this.transition(starting ? STATES.STARTING : STATES.ISLAND, 5000);

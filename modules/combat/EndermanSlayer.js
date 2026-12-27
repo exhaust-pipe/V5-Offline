@@ -135,8 +135,10 @@ class EndermanSlayer extends SlayerMacro {
     tickRoute() {
         this.route.tick();
         if (this.route.switchLobby) {
+            const reason = 'Dragon gate is still blocked.';
             this.route = null;
-            this.pendingLobbySwitch = 'Dragon gate is still blocked.';
+            if (this.inBossPhase()) this.pendingLobbySwitch = reason;
+            else this.queueLobbySwitch(reason);
             return;
         }
         if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());

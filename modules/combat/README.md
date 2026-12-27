@@ -61,7 +61,9 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
-所有 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。等待期间若生成 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
+所有 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。上一轮残留的 Boss 计分板不会打断倒计时。等待期间若生成新 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
+
+换厅等待期间若弹出迟到的 Maddox 或 Slayer 菜单，模块会等界面稳定且鼠标上没有物品后关闭菜单。若在等待期间死亡，模块会先等复活保护结束并确认落地，再重新计时。
 
 Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 先执行 `/warp hub`，再用 `/warp galatea` 返回。Spider 和 Enderman 先执行 `/warp hub`，再返回所选岛屿。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
@@ -169,7 +171,7 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 在 Void Sepulture 刷怪、巡逻或追击 Boss 时，寻路会尽量绕开 `(-567, 6, -319)` 的回程门。若战斗中从这里传回入口附近，模块会暂停追击并重新进门。若在入口中心停留 0.8 秒仍未传送，会检查周围落脚点，尝试走出再进入。回到墓地后继续原战斗阶段，保留 Boss 和信标计时。这次往返不增加 Slayer 的退出值，通用传送提示仍可能出现。
 
-从大坑前往龙巢或 Hideout 会经过 `(-594, 21, -275)` 附近的龙门。门关闭时，模块会切到 `Slayer Weapon Slot`，对准门体按 Combat Bot 的点击速度连续左击。通道打开后立即继续走。到门前 20 秒仍未通过时，会经 `/warp hub` 返回末地。计分板可读时会核对大厅编号，回到原大厅则重试，连续最多换 4 次。
+从大坑前往龙巢或 Hideout 会经过 `(-594, 21, -275)` 附近的龙门。门关闭时，模块会切到 `Slayer Weapon Slot`，对准门体按 Combat Bot 的点击速度连续左击。通道打开后立即继续走。到门前 20 秒仍未通过时，即使 Tab 暂时缺少区域信息，也会安排换厅，经 `/warp hub` 返回末地。计分板可读时会核对大厅编号，回到原大厅则重试，连续最多换 4 次。
 
 刷怪优先处理区域内的 Voidling Devotee、Voidling Radical、Voidcrazed Maniac 和匹配的 Special Zealot。进入 Boss 阶段后，连续两次确认归属名牌对应自己的末影人，才开始攻击。浮窗显示当前阶段、剩余 Hits 或信标倒计时，以及从名牌读到的血量。
 
