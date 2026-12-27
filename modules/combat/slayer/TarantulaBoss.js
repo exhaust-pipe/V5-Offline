@@ -13,12 +13,12 @@ const EGG_HEALTH = { III: 3, IV: 6, V: 9 };
 const BOW_REACH = 24;
 const BOW_SIGHT = { slide: true, distances: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.6, 2.4, 4, 6] };
 
-// A nameplate can be closer to the cave spider or skeleton riding the attackable body.
-export function spiderBody(target) {
+// A nameplate can be closer to the rider. Primordial Jockeys reverse the usual spider and skeleton roles.
+export function spiderBody(target, bodyClass = SpiderEntity) {
     const mob = target.toMC();
     const mount = mob.getVehicle();
-    if (mount instanceof SpiderEntity && mount.isAlive()) return Entity.fromMC(mount);
-    return mob instanceof SpiderEntity ? target : null;
+    if (mount instanceof bodyClass && mount.isAlive()) return Entity.fromMC(mount);
+    return mob instanceof bodyClass ? target : null;
 }
 
 export class TarantulaBoss extends GenericSlayerBoss {

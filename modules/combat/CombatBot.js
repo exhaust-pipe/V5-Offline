@@ -1010,8 +1010,9 @@ class Combat extends ModuleBase {
         const priority = new Map();
         for (const entity of entities) {
             try {
-                const name = this.getCleanEntityName(entity);
-                if (!names.some((candidate) => name.includes(candidate)) || this.isTargetNameBlacklisted(entity)) continue;
+                const alias = config.mobAlias?.(entity.toMC());
+                const name = alias ?? this.getCleanEntityName(entity);
+                if (!names.some((candidate) => name.includes(candidate)) || this.isTargetNameBlacklisted(entity, alias)) continue;
                 if (config.labelCheck && !config.labelCheck(name)) continue;
 
                 const raw = entity.toMC();
@@ -1117,11 +1118,11 @@ class Combat extends ModuleBase {
         return [...new Map(targets.map((target) => [this.getTargetUuid(target), target])).values()].filter((target) => !this.isTargetNameBlacklisted(target));
     }
 
-    isTargetNameBlacklisted(target) {
+    isTargetNameBlacklisted(target, alias = null) {
         if (!this.targetNameBlacklist.length) return false;
         try {
             const name = this.getCleanEntityName(target);
-            return this.targetNameBlacklist.some((blocked) => name.includes(blocked));
+            return this.targetNameBlacklist.some((blocked) => name.includes(blocked) || (alias && alias.includes(blocked)));
         } catch (e) {
             return false;
         }

@@ -11,7 +11,8 @@ const WitherBoss = net.minecraft.world.entity.boss.wither.WitherBoss;
 const CachedWorld = com.chattriggers.ctjs.api.world.pathfinding.CachedWorld;
 const DEN = "Spider's Den";
 const DESERT = 'Burning Desert';
-const MINIBOSSES = ['Tarantula Vermin', 'Tarantula Beast', 'Mutant Tarantula', 'Primordial Jockey', 'Primordial Viscount'];
+const PRIMORDIAL_JOCKEY = 'primordial jockey';
+const MINIBOSSES = ['Tarantula Vermin', 'Tarantula Beast', 'Mutant Tarantula', PRIMORDIAL_JOCKEY, 'Primordial Viscount'];
 const DESERT_PRIORITY = ['Vanquisher', ...MINIBOSSES];
 const SPIDERS = ['Splitter Spider', 'Weaver Spider', 'Dasher Spider', 'Voracious Spider', 'Spider Jockey'];
 const AREAS = {
@@ -38,6 +39,11 @@ const AREAS = {
         boundaryCheck: (x, y, z) => x >= -605 && x <= -395 && y >= 70 && y <= 135 && z >= -905 && z <= -625,
     },
 };
+
+function mountedJockeyName(mob) {
+    // The rider and mount can arrive before the floating nameplate.
+    if (mob instanceof SpiderEntity && mob.getVehicle() instanceof Skeleton && mob.isAlive()) return PRIMORDIAL_JOCKEY;
+}
 
 function waypoint(x, y, z) {
     const world = World.getWorld();
@@ -90,7 +96,8 @@ class SpiderSlayer extends SlayerMacro {
             labelTarget: (name, target) => {
                 const isWither = target.toMC() instanceof WitherBoss;
                 if (name.includes('vanquisher') !== isWither) return null;
-                return isWither || name.includes('primordial jockey') ? target : spiderBody(target);
+                if (isWither) return target;
+                return spiderBody(target, name.includes(PRIMORDIAL_JOCKEY) ? Skeleton : SpiderEntity);
             },
             checkVisibility: false,
         });
@@ -127,6 +134,7 @@ class SpiderSlayer extends SlayerMacro {
         Object.assign(this.config, AREAS[this.farmArea], {
             area: this.farmArea,
             priorityNames: desert ? DESERT_PRIORITY : MINIBOSSES,
+            mobAlias: tier === 5 ? mountedJockeyName : null,
             bats: tier >= 4 && this.bats !== 'Ignore',
             slam: tier >= 4 && this.bats === "Giant's Sword + Bow",
             entityCheck: (mob) => {

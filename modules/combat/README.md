@@ -112,7 +112,9 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 浮窗的 `Area Players` 超过上限时，模块会经 Hub 返回 Crimson Isle 换厅。默认设置下，自己和一位连续出现的玩家可以继续刷怪，有两位其他玩家连续出现才会换厅。
 
-刷怪阶段优先攻击 Slayer 小 Boss，在 Burning Desert 也会优先清理 [Vanquisher](https://hypixelskyblock.minecraft.wiki/w/Vanquisher)。V 级还会识别骷髅形态的 Primordial Jockey。进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
+刷怪阶段优先攻击 Slayer 小 Boss，在 Burning Desert 也会优先清理 [Vanquisher](https://hypixelskyblock.minecraft.wiki/w/Vanquisher)。V 级的 [Primordial Jockey](https://hypixelskyblock.minecraft.wiki/w/Primordial_Jockey) 是蜘蛛骑骷髅，模块会锁定下方的骷髅，即使名牌还没出现或暂时消失。普通 Spider Jockey 是骷髅骑蜘蛛，模块会锁定下方的蜘蛛。
+
+进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
 
 - I–II 级全程近战。III–V 级每轮 `Web of Lies` 收到孵化提示或检测到停驻的 Boss 附近有新蛛网时，开始计算 `Slayer Action Delay (s)`。期间照常近战、追击和走位，到时切弓预瞄。若约 6 秒仍未发现卵囊，本轮等待结束。
 - 卵囊提前出现或未收到预瞄信号时，只等一次 `Slayer Click Delay (ms)` 就切弓射击。已在预瞄时直接瞄准卵囊。同一轮的重复提示、连续跳跃和新增卵囊不会重置计时。Boss 重跳时，模块会检查新落点及其斜上方。
