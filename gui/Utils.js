@@ -192,6 +192,17 @@ export const drawText = (text, x, y, size, color, align = 17) => {
 
 export const getTextWidth = (text, size) => Render2D.textWidth(text, size, DEFAULT_FONT);
 
+export const wrapTitle = (title, maxWidth) =>
+    title.split(' ').reduce(
+        (lines, word) => {
+            const line = lines[lines.length - 1];
+            if (line && getTextWidth(`${line} ${word}`, FontSizes.REGULAR) > maxWidth) lines.push(word);
+            else lines[lines.length - 1] = line ? `${line} ${word}` : word;
+            return lines;
+        },
+        ['']
+    );
+
 export const drawCenteredText = (text, x, width, fontSize, color, yOffset) => {
     drawText(text, x + width / 2, yOffset, fontSize, color, 18);
 };
@@ -212,11 +223,11 @@ export const drawCircularImage = (path, x, y, size, alpha = 1) => {
 };
 
 export const scissor = (x, y, w, h) => {
-    Render2D.scissor(x, y, w, h);
+    Render2D.pushScissor(x, y, w, h);
 };
 
 export const resetScissor = () => {
-    Render2D.resetScissor();
+    Render2D.popScissor();
 };
 
 export const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);

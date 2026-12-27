@@ -888,6 +888,30 @@ class Finder {
         return this.isBlockWalkable(x, groundY + 1, z) && this.isBlockWalkable(x, groundY + 2, z);
     }
 
+    nearbyWalkGoals(point) {
+        const [x, y, z] = point;
+        const goals = [];
+        for (const offset of [
+            [0, 0],
+            [-1, 0],
+            [1, 0],
+            [0, -1],
+            [0, 1],
+        ]) {
+            const gx = x + offset[0];
+            const gz = z + offset[1];
+            for (const ground of [y - 1, y, y + 1]) {
+                if (!this.isWalkColumnValid(gx, ground, gz)) continue;
+                goals.push([gx, ground, gz]);
+                break;
+            }
+        }
+        if (!goals.length) return [point];
+        const world = World.getWorld();
+        const dry = goals.filter(([gx, ground, gz]) => !world.isWaterAt(new BP(gx, ground + 1, gz)));
+        return dry.length ? dry : goals;
+    }
+
     handleStartPointWarp(result) {
         if (!this.selectedStartCandidate) {
             this.selectedStartCandidate = this.resolvePathStartCandidate(result);

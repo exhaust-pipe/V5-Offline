@@ -133,8 +133,7 @@ export class TextInput {
             this.scrollX = Math.max(0, Math.min(this.scrollX, maxScroll));
         }
 
-        Render2D.save();
-        Render2D.scissor(boxX + valuePadding, boxY, visibleWidth, boxHeight);
+        Render2D.pushScissor(boxX + valuePadding, boxY, visibleWidth, boxHeight);
 
         const textDrawX = boxX + valuePadding - this.scrollX;
         const textDrawY = boxY + boxHeight / 2;
@@ -160,7 +159,7 @@ export class TextInput {
             }
         }
 
-        Render2D.restore();
+        Render2D.popScissor();
 
         const componentRect = {
             x: this.x,

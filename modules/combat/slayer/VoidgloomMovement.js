@@ -49,6 +49,7 @@ export class VoidgloomMovement {
     stop() {
         if (this.warping) FastEtherwarp.cancel(false);
         this.warping = false;
+        this.approach?.stop();
         CombatBot.cancelPath();
         this.approach = null;
         stopMovement(this.config.sneak);
@@ -155,8 +156,11 @@ export class VoidgloomMovement {
                 } else if (gap <= 4 && tooHigh && this.stepForGlyphSight(glyph, now)) return;
             }
         }
-        if (!this.approach || this.approach.glyph !== glyph) this.approach = new GlyphApproach(glyph);
+        if (this.approach?.glyph !== glyph) {
+            this.approach?.stop();
+            this.approach = new GlyphApproach(glyph);
+        }
         ensureHeldSlot(this.config.combatSlot);
-        this.approach.move(now, this.config.bossRotation);
+        this.approach.move(now, this.config.bossRotation, visibleBlock(x, y, z));
     }
 }

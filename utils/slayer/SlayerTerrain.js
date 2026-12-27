@@ -1,11 +1,17 @@
-import { CombatBot } from '../../modules/combat/CombatBot';
 import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../Constants';
 import { Movement } from '../player/Movement';
 import { clamp } from '../Utils';
-import { BLOCKED, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
+import { BLOCKED, clipMotion, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
 
 const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
 const STANDING = net.minecraft.world.entity.Pose.STANDING;
+const VIEW_STEPS = [0.15, 0.35, 0.65, 1.2];
+const SLIDE_STEPS = [...VIEW_STEPS, 1.6];
+
+export function isLineClear(eye, aim, player = Player.getPlayer()) {
+    const hit = World.getWorld().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+    return String(hit.getType()) === 'MISS';
+}
 
 export function setSneak(pressed) {
     // With toggle sneak, another press flips the state and releasing the key alone does nothing.
@@ -37,18 +43,15 @@ export class SlayerTerrain {
     }
 
     canSeeWhileSneaking(boss, point) {
-        const player = Player.getPlayer();
-        const eye = this.eye(true, point);
-        const hit = World.getWorld().clip(new ClipContext(eye, boss.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return String(hit.getType()) === 'MISS';
+        return isLineClear(this.eye(true, point), boss.getEyePosition());
     }
 
-    hit(target, reach, eye, current = false) {
-        const boss = target.toMC();
+    hit(target, reach, eye, checkAim = null) {
+        const boss = target.toMC ? target.toMC() : target;
         const box = boss.getBoundingBox();
         const distance = Math.sqrt(box.distanceToSqr(eye));
         if (distance > reach) return null;
-        if (current && CombatBot.isAimedAt(target, reach)) return { distance };
+        if (checkAim && checkAim()) return { distance };
         const player = Player.getPlayer();
         const world = World.getWorld();
         const head = boss.getEyePosition();
@@ -68,28 +71,67 @@ export class SlayerTerrain {
         return null;
     }
 
-    stepIntoView(target, sneak, reach, blocker = null) {
+    stepIntoView(target, sneak, reach, options) {
+        const step = this.findViewStep(target, sneak, reach, options);
+        if (!step) return false;
+        Client.setKey('sprint', false);
+        Movement.setKeysForStraightLine(step.turn, false, false);
+        return true;
+    }
+
+    findViewStep(target, sneak, reach, { blocker = null, slide = false, distances, canHit = null } = {}) {
         const player = Player.getPlayer();
-        const box = target.toMC().getBoundingBox();
-        if (!player.onGround() || box.distanceToSqr(player.getEyePosition()) > reach * reach) return false;
+        const entity = target.toMC ? target.toMC() : target;
+        const box = entity.getBoundingBox();
+        if (!player.onGround()) return false;
+        const gap = Math.sqrt(box.distanceToSqr(player.getEyePosition())) - reach;
+        if (gap > 0 && !slide) return false;
         const options = movementDirections();
-        for (const distance of [0.15, 0.35, 0.65, 1.2]) {
+        const steps = distances ?? (slide ? SLIDE_STEPS : VIEW_STEPS);
+        for (const distance of steps) {
+            if (distance < gap) continue;
             for (const dir of options) {
-                const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
+                let dx = dir.x * distance;
+                let dz = dir.z * distance;
+                if (slide) {
+                    // The near face can be in reach before a visible hit point is, so keep sliding along the wall.
+                    const delta = clipMotion(player, new Vec3d(dx, 0, dz));
+                    dx = delta.x();
+                    dz = delta.z();
+                    if (!dx && !dz) continue;
+                }
+                const point = { x: player.getX() + dx, y: player.getY(), z: player.getZ() + dz };
                 const eye = this.eye(sneak, point);
-                const hit = this.hit(target, reach, eye);
-                if (!hit) continue;
-                if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || target.toMC().getEyePosition()).isPresent())) continue;
-                if (stride(player, dir.x, dir.z, distance, 0.65, false, this.safeStep) !== WALK) continue;
-                Client.setKey('sprint', false);
-                Movement.setKeysForStraightLine(dir.turn, false, false);
-                return true;
+                // A visible corner of the melee hitbox can still leave the bow's target behind a block.
+                if (canHit) {
+                    if (!canHit(eye)) continue;
+                } else {
+                    const hit = this.hit(target, reach, eye);
+                    if (!hit) continue;
+                    if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || entity.getEyePosition()).isPresent())) continue;
+                }
+                if (stride(player, dx / distance, dz / distance, distance, 0.65, false, this.safeStep) !== WALK) continue;
+                return { ...point, turn: dir.turn };
             }
         }
         return false;
     }
 
-    approach(position, sneak, recovering) {
+    followOnFoot(position) {
+        const player = Player.getPlayer();
+        if (!player.onGround()) return false;
+        const dx = position.x - player.getX();
+        const dz = position.z - player.getZ();
+        const toward = (dir) => dir.x * dx + dir.z * dz;
+        const [dir] = movementDirections().sort((a, b) => toward(b) - toward(a));
+        // Once we can hit, only follow along a clear stride. Never jump or detour to close the last gap.
+        if (stride(player, dir.x, dir.z, 1.2, 0.65, false, this.safeStep) !== WALK) return false;
+        Movement.setKeysForStraightLine(dir.turn, false, false);
+        Client.setKey('sprint', true);
+        return true;
+    }
+
+    approach(position, sneak, recovering, distanceToReach = 1.2) {
         const player = Player.getPlayer();
         Client.setKey('space', false);
         if (!player.onGround()) {
@@ -100,19 +142,33 @@ export class SlayerTerrain {
         const dx = position.x - player.getX();
         const dz = position.z - player.getZ();
         const toward = (dir) => dir.x * dx + dir.z * dz;
+        const minimum = recovering ? -0.01 : Math.max(0.01, Math.hypot(dx, dz) * 0.25);
         const drop = Math.min(MAX_DROP, Math.max(0, player.getY() - position.y));
+        // A short final stride can put a mob within reach on this side of a low wall.
+        const length = clamp(distanceToReach, 0.05, 1.2);
+        let move = null;
         for (const dir of movementDirections().sort((a, b) => toward(b) - toward(a))) {
-            if (toward(dir) < (recovering ? -0.01 : 0.01)) break;
-            const step = stride(player, dir.x, dir.z, 1.2, 0.65, true, this.safeStep);
-            if (step === BLOCKED && (drop <= 0.65 || !scanGround(dir, 1.2, this.safeStep, drop))) continue;
-            if (sneak) setSneak(step === WALK && !this.shouldStepDown(player, dir));
-            Movement.setKeysForStraightLine(dir.turn, false, false);
-            Client.setKey('sprint', !recovering && step === WALK);
-            Client.setKey('space', step === JUMP);
-            return true;
+            const progress = toward(dir);
+            if (progress < minimum || (move && progress < move.progress * 0.5)) break;
+            // Compare the same forward progress so a diagonal cannot hide a wall just beyond its shorter reach.
+            const probe = move ? (length * move.progress) / progress : length;
+            const step = stride(player, dir.x, dir.z, probe, 0.65, !move, this.safeStep);
+            if (step === BLOCKED && (drop <= 0.65 || !scanGround(dir, Math.max(1.2, probe), this.safeStep, drop))) continue;
+            move = { dir, step, progress };
+            if (step !== JUMP || recovering) break;
         }
-        this.hold();
-        return false;
+        if (!move) {
+            this.hold();
+            return false;
+        }
+        const { dir, step } = move;
+        // A standing jump can land short of a ledge at the far end of the stride.
+        const jump = step === JUMP && (player.horizontalCollision || Player.getMotionX() * dir.x + Player.getMotionZ() * dir.z >= 0.08);
+        if (sneak) setSneak(step === WALK && !this.shouldStepDown(player, dir));
+        Movement.setKeysForStraightLine(dir.turn, false, false);
+        Client.setKey('sprint', !recovering && step === WALK);
+        Client.setKey('space', jump);
+        return true;
     }
 
     shouldStepDown(player, dir) {
@@ -163,7 +219,7 @@ export class SlayerTerrain {
         return true;
     }
 
-    keepDistance(target, distance, minimum) {
+    keepDistance(target, distance, minimum, allowDrop = true) {
         this.hold();
         if (distance >= minimum || !Player.getPlayer().onGround()) return;
         const dx = Player.getX() - target.x;
@@ -172,7 +228,8 @@ export class SlayerTerrain {
         const options = movementDirections()
             .filter((dir) => away(dir) >= -0.01)
             .sort((a, b) => away(b) - away(a));
-        const step = options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || options.find((dir) => scanGround(dir, 1.6, this.safeStep));
+        const step =
+            options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || (allowDrop && options.find((dir) => scanGround(dir, 1.6, this.safeStep)));
         if (step) Movement.setKeysForStraightLine(step.turn, false, false);
     }
 }

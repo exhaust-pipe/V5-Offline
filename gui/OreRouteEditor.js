@@ -31,7 +31,6 @@ const ROUTE_MENU_VISIBLE_ROWS = 10;
 const routeEditorGui = new Gui();
 
 let oreMiner = null;
-let renderRegistration = null;
 let routeName = 'route';
 let scrollY = 0;
 let expandedWaypoint = -1;
@@ -354,8 +353,7 @@ const drawWaypointList = (mouseX, mouseY, rect) => {
     scrollY = clamp(scrollY, 0, Math.max(0, contentHeight - rect.height));
     layout.list = rect;
 
-    Render2D.save();
-    Render2D.scissor(rect.x, rect.y, rect.width, rect.height);
+    Render2D.pushScissor(rect.x, rect.y, rect.width, rect.height);
     let y = rect.y - scrollY;
     waypoints.forEach((waypoint, index) => {
         const height = waypointHeight(waypoint, index);
@@ -415,7 +413,7 @@ const drawWaypointList = (mouseX, mouseY, rect) => {
         }
         y += height + 4;
     });
-    Render2D.restore();
+    Render2D.popScissor();
 
     if (!waypoints.length) drawText('Add a Tp or Walk waypoint to begin.', rect.x + 12, rect.y + 18, FontSizes.REGULAR, THEME.TEXT_MUTED);
 };
@@ -677,15 +675,7 @@ routeEditorGui.registerScrolled((mouseX, mouseY, direction) => {
     if (layout.list && isInside(mouseX, mouseY, layout.list)) scrollY = Math.max(0, scrollY - direction * ROW_HEIGHT * 2);
 });
 
-routeEditorGui.registerOpened(() => {
-    if (!renderRegistration) renderRegistration = Render2D.registerV5Render(renderEditor);
-});
-
 routeEditorGui.registerClosed(() => {
-    if (renderRegistration) {
-        Render2D.unregisterV5Render(renderRegistration);
-        renderRegistration = null;
-    }
     commitField();
     routesOpen = false;
     if (!mineableEditMode) {
@@ -721,14 +711,13 @@ register('guiKey', (char, keyCode, gui, event) => {
     cancel(event);
 });
 
-const renderEditor = () => {
-    if (!routeEditorGui.isOpen()) return;
+routeEditorGui.registerDraw((mouseX, mouseY) => {
     try {
-        drawEditor(Client.getMouseX(), Client.getMouseY());
+        drawEditor(mouseX, mouseY);
     } catch (error) {
         console.error('[Ore Route Editor] Render error:', error);
     }
-};
+});
 
 export const oreRouteEditor = {
     open(module) {

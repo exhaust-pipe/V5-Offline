@@ -1,6 +1,7 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
+import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket, ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
 import { GuiStability } from '../player/GuiStability';
 import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
@@ -175,25 +176,8 @@ export class SlayerMacro extends ModuleBase {
         slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
-        this.createOverlay(
-            [
-                {
-                    title: 'Status',
-                    data: {
-                        State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
-                        Quest: () => this.questName || 'None',
-                        Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
-                        ...this.overlayFields(),
-                        'Bosses Slain': () => OverlayManager.getTrackedValue(this.oid, 'bossesSlain'),
-                        'Killed by Boss': () => OverlayManager.getTrackedValue(this.oid, 'bossDeaths'),
-                        'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
-                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
-                        'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
-                    },
-                },
-            ],
-            { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } }
-        );
+        // Register the counters before ModuleBase starts the timer. The selected area determines the rows on enable.
+        this.createOverlay([], { sessionTrackedValues: { bossesSlain: 0, bossDeaths: 0 } });
 
         // Publish target changes before Combat Bot can click on the previous tick's target.
         this.on('tick', () => this.tick())
@@ -205,15 +189,42 @@ export class SlayerMacro extends ModuleBase {
             this.mobProgress = null;
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
-        this.on('actionBar', (text) => this.bossModule.gear.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
+        const readVitals = (text) => this.bossModule?.gear.readVitals(clean(text));
+        this.on('actionBar', readVitals).setCriteria('${text}');
+        this.on('packetReceived', (packet) => {
+            if (packet instanceof ClientboundSetActionBarTextPacket) readVitals(packet.text().getString());
+        }).setFilteredClass(ClientboundSetActionBarTextPacket);
         this.on('chat', (event) => this.onChat(clean(event.message.getUnformattedText())));
         this.on('worldUnload', () => this.onWorldChange());
         this.on('worldLoad', () => this.onWorldChange());
     }
 
+    trackBossBlocks() {
+        this.on('packetReceived', (packet) => {
+            const tracker = this.bossModule?.tracker;
+            if (tracker && packet instanceof ClientboundBlockUpdatePacket) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
+        }).setFilteredClass(ClientboundBlockUpdatePacket);
+        this.on('packetReceived', (packet) => {
+            const tracker = this.bossModule?.tracker;
+            if (tracker && packet instanceof ClientboundSectionBlocksUpdatePacket) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
+        }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
+    }
+
     option(key, title, description, initial = true) {
         this.config[key] = initial;
         this.addToggle(title, (value) => (this.config[key] = !!value), description, initial);
+    }
+
+    addAreaPlayerLimit(initial, description) {
+        this.maxAreaPlayers = initial;
+        return this.addSlider(
+            'Slayer Area Player Limit',
+            0,
+            5,
+            initial,
+            (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, initial))))),
+            description
+        );
     }
 
     addRotationSettings(phase, defaultEnabled) {
@@ -259,6 +270,20 @@ export class SlayerMacro extends ModuleBase {
         update();
     }
 
+    overlayStatus() {
+        return {
+            State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
+            Quest: () => this.questName || 'None',
+            Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
+            ...this.overlayFields(),
+            'Bosses Slain': () => OverlayManager.getTrackedValue(this.oid, 'bossesSlain'),
+            'Killed by Boss': () => OverlayManager.getTrackedValue(this.oid, 'bossDeaths'),
+            'No-Target Attempts': () => `${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}`,
+            'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingFailsafe === 'lobby' ? ' (pending)' : ''}`,
+            'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}${this.pendingFailsafe === 'exit' ? ' (pending)' : ''}`,
+        };
+    }
+
     overlayFields() {
         return {};
     }
@@ -267,6 +292,7 @@ export class SlayerMacro extends ModuleBase {
         if (activeSlayer) return this.fail(`Stop ${activeSlayer.name} first.`);
         if (CombatBot.enabled && CombatBot.isParentManaged) return this.fail('Combat Bot is already managed by another macro.');
         if (!Player.getPlayer() || !World.getWorld()) return this.fail('Join SkyBlock before starting Slayer.');
+        this.createOverlay([{ title: 'Status', data: this.overlayStatus() }]);
         const BossModule = this.config.bossModules?.[this.tier] || this.config.bossModule || GenericSlayerBoss;
         const tierName = TIERS[this.tier - 1];
         this.questName = `${this.config.boss} ${tierName}`;
@@ -522,6 +548,9 @@ export class SlayerMacro extends ModuleBase {
                 const inventory = Player.getInventory();
                 const weapon = inventory && inventory.getStackInSlot(this.combatSlot);
                 if (!weapon) return this.fail('Select an occupied Slayer Weapon Slot.');
+                const gear = this.bossModule.gear;
+                const issue = gear.hotbarIssue && gear.hotbarIssue(weapon);
+                if (issue) return this.fail(issue);
                 if (this.callMethod !== '/call') {
                     const phoneSlot = findFirstItem(inventory, this.callMethod);
                     if (phoneSlot < 0 || phoneSlot >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
@@ -601,6 +630,19 @@ export class SlayerMacro extends ModuleBase {
         return false;
     }
 
+    getAreaPlayers() {
+        return World.getAllPlayers().filter(
+            (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
+        );
+    }
+
+    checkAreaPopulation(count = this.getAreaPlayers().length) {
+        this.areaPlayers = count;
+        if (this.maxAreaPlayers <= 0 || count <= this.maxAreaPlayers) return false;
+        this.queueLobbySwitch(`${this.config.area} has ${count} players (limit ${this.maxAreaPlayers}).`);
+        return true;
+    }
+
     atFarmArea() {
         return this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ());
     }
@@ -666,21 +708,29 @@ export class SlayerMacro extends ModuleBase {
         else this.transition(STATES.TRAVEL, minimum);
     }
 
+    travelPlan() {
+        return { goals: this.pathGoals };
+    }
+
     travel() {
         if (this.pathPending) {
             if (Date.now() >= this.deadline) this.fail(`Travel to ${this.destination} timed out. ${this.locationDetails(this.pathGoals)}`);
             return;
         }
+        const { goals, intermediate } = this.travelPlan();
         this.pathPending = true;
         this.pathAttempts++;
         this.deadline = Date.now() + 120000;
         const revision = this.revision;
         Pathfinder.findPath(
-            this.pathGoals,
+            goals,
             (success) => {
                 if (!this.enabled || this.state !== STATES.TRAVEL || this.revision !== revision) return;
                 this.pathPending = false;
-                if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
+                if (success && intermediate) {
+                    this.pathAttempts = 0;
+                    this.defer(0, true);
+                } else if (success) this.transition(this.afterTravel, 0, this.afterTravel !== STATES.CALL);
                 else {
                     const reason = `No path to ${this.destination} (${this.pathAttempts}/${MAX_ATTEMPTS}). ${this.locationDetails(this.pathGoals)}`;
                     if (this.pathAttempts >= MAX_ATTEMPTS) this.travelFailed(reason);
@@ -693,7 +743,8 @@ export class SlayerMacro extends ModuleBase {
             {
                 walkArrivalRadius: this.afterTravel === STATES.CALL ? 5 : 2,
                 walkArrivalHeightTolerance: this.afterTravel === STATES.CALL ? 5 : null,
-                allowWarpStarts: !this.pathFromPlayer,
+                allowWarpStarts: !this.pathFromPlayer && !intermediate,
+                silent: !!intermediate,
             }
         );
     }
@@ -1079,6 +1130,7 @@ export class SlayerMacro extends ModuleBase {
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
         this.staleScoreboardPhase = newQuest ? this.scoreboardPhase() : null;
+        if (phase === STATES.MOBS && !this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('quest', newQuest)) return;
         this.combatOptions = {
             rotation: this.mobRotation,
             roam: true,

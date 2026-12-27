@@ -1,4 +1,3 @@
-import { BP } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
@@ -12,28 +11,6 @@ const WALL_X = [-630, -629, -631];
 const WALL_Z = 46;
 const near = (point, radius, height) =>
     Math.hypot(Player.getX() - point[0], Player.getZ() - point[2]) <= radius && Math.abs(Player.getY() - point[1]) <= height;
-
-function walkGoals(point) {
-    const [x, y, z] = point;
-    const goals = [];
-    for (const [dx, dz] of [
-        [0, 0],
-        [-1, 0],
-        [1, 0],
-        [0, -1],
-        [0, 1],
-    ]) {
-        for (const ground of [y - 1, y, y + 1]) {
-            if (!Pathfinder.isWalkColumnValid(x + dx, ground, z + dz)) continue;
-            goals.push([x + dx, ground, z + dz]);
-            break;
-        }
-    }
-    if (!goals.length) return [point];
-    const world = World.getWorld();
-    const dry = goals.filter(([gx, ground, gz]) => !world.isWaterAt(new BP(gx, ground + 1, gz)));
-    return dry.length ? dry : goals;
-}
 
 export function inRestlessFarm(config) {
     return near(config.destination, 5, 5) || (config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ()) && subArea() === 'Restless Cave');
@@ -116,7 +93,7 @@ export class RestlessCaveRoute {
         this.status = `Walking to ${name} (${this.pathAttempts}/${MAX_ATTEMPTS})`;
         this.pathDeadline = now + 60000;
         // A neighboring goal can be one block away from the route's arrival check.
-        Pathfinder.findPath(walkGoals(point), null, {
+        Pathfinder.findPath(Pathfinder.nearbyWalkGoals(point), null, {
             allowWarpStarts: false,
             walkArrivalRadius: radius - 1,
             walkArrivalHeightTolerance: height - 1,

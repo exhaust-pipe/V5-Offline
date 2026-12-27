@@ -173,10 +173,12 @@ function migrateAutoSlayer(settings) {
     for (const name of ['Auto Zombie Slayer', 'Auto Wolf Slayer']) {
         settings[name] ??= legacy;
     }
-    if (!settings['Auto Enderman Slayer']) {
-        const enderman = { ...legacy };
-        delete enderman['Slayer Tier'];
-        settings['Auto Enderman Slayer'] = enderman;
+    for (const name of ['Auto Spider Slayer', 'Auto Enderman Slayer']) {
+        if (settings[name]) continue;
+        const common = { ...legacy };
+        delete common['Slayer Tier'];
+        delete common['Slayer Area Player Limit'];
+        settings[name] = common;
     }
 
     // Sharing a key would start two macros on the same press.

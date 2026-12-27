@@ -14,23 +14,13 @@ import {
     setTextInputArea,
     startTextInput,
     stopTextInput,
+    wrapTitle,
 } from '../Utils';
 import { ScriptKey } from '../../utils/Constants';
 import { setTooltip } from '../core/GuiTooltip';
 import { GuiState } from '../core/GuiState';
 
 const allSliders = [];
-
-const wrapTitle = (title, maxWidth) =>
-    title.split(' ').reduce(
-        (lines, word) => {
-            const line = lines[lines.length - 1];
-            if (line && getTextWidth(`${line} ${word}`, FontSizes.REGULAR) > maxWidth) lines.push(word);
-            else lines[lines.length - 1] = line ? `${line} ${word}` : word;
-            return lines;
-        },
-        ['']
-    );
 
 export class Slider {
     constructor(title, min = 0, max = 100, x, y, width = 100, height = 5, value = 50, callback = null, isRange = false) {

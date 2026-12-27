@@ -16,7 +16,6 @@ export class HubSlayerMacro extends SlayerMacro {
     constructor(config) {
         super({ ...config, island: 'Hub' });
         this.maxPlayers = 5;
-        this.maxAreaPlayers = 1;
         this.hubLimit = this.addSlider(
             'Slayer Hub Player Limit',
             0,
@@ -25,12 +24,8 @@ export class HubSlayerMacro extends SlayerMacro {
             (value) => (this.maxPlayers = Math.max(0, Math.min(60, Math.round(finiteNumber(value, 5))))),
             'Maximum Hub population, including yourself. Checked on entering a Hub and after each completed quest. Uses the Hub Selector to find a small random Hub. 0 disables this check.'
         );
-        this.areaLimit = this.addSlider(
-            'Slayer Area Player Limit',
-            0,
-            5,
+        this.areaLimit = this.addAreaPlayerLimit(
             1,
-            (value) => (this.maxAreaPlayers = Math.max(0, Math.min(5, Math.round(finiteNumber(value, 1))))),
             'Maximum loaded players in the Slayer area on the Hub, including yourself and excluding NPCs. Checked on arrival and after each completed quest. 0 disables this check.'
         );
     }
@@ -70,7 +65,7 @@ export class HubSlayerMacro extends SlayerMacro {
     }
 
     checkPopulation(stage) {
-        if (this.config.island !== 'Hub' || !this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
+        if (stage === 'quest' || this.config.island !== 'Hub' || !this.onIsland() || (stage !== 'completed' && this.inBossPhase())) return false;
         if (stage === 'area') return this.areaPlayers === null && this.checkAreaPopulation();
         const count = this.readPopulation();
         if (this.maxPlayers > 0 && stage === 'island') {
@@ -90,15 +85,6 @@ export class HubSlayerMacro extends SlayerMacro {
             return true;
         }
         return stage === 'completed' && this.checkAreaPopulation();
-    }
-
-    checkAreaPopulation() {
-        this.areaPlayers = World.getAllPlayers().filter(
-            (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
-        ).length;
-        if (this.maxAreaPlayers <= 0 || this.areaPlayers <= this.maxAreaPlayers) return false;
-        this.queueLobbySwitch(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
-        return true;
     }
 
     switchLobby(reason) {

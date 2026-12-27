@@ -5,6 +5,7 @@
 | 模块                 | 可选等级 | 刷怪地点                                                            |
 | -------------------- | -------- | ------------------------------------------------------------------- |
 | Auto Zombie Slayer   | I–V      | Crypts，V 级可独立配置 TNT 闪避和核爆撤离                           |
+| Auto Spider Slayer   | I–V      | 默认 Spider Mound，也可选 Arachne's Burrow 或 Burning Desert        |
 | Auto Wolf Slayer     | I–V      | 默认 Ruins，也可选 Moonglade Marsh 的 Restless Cave                 |
 | Auto Enderman Slayer | I–IV     | 默认 Void Sepulture，也可选 Zealot Bruiser Hideout 或 Dragon's Nest |
 
@@ -26,8 +27,11 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
 - `Slayer Action Delay (s)` 可设为 0–5 秒，步长 0.1 秒，默认在 1–3 秒之间随机取值。发送命令、赶路、切换任务和换厅时使用此延迟。
 - `Slayer Click Delay (ms)` 可设为 100–1000 毫秒，默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。等待 Soulcry 或 ME SMASH HEAD 就绪时可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
-- Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
+- Combat Bot 近战时按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。刷怪时，若瞄准的位置被方块遮挡，会在跟踪同一目标的过程中转向露出的部位，保留俯仰限速和随机偏移节奏。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 刷怪时，在同一优先级内先攻击准星下的有效目标。当前目标仍可近战时保持锁定，否则优先攻击近战范围内最近的可见目标，即使正在寻路也会切换。近战距离会检查玩家眼睛到目标碰撞箱的距离，避免隔着栅栏过早停止寻路。
+- 刷怪和追击常规 Boss 时，如果走几步就能在矮墙前命中，会提前结束寻路，走到攻击范围内。遇到栅栏挡路时，会沿原路线寻找能步行到达的拐点。
+- Combat Bot 和 Slayer 刷怪时，即使已经能命中，只要前方可以安全直走，仍会跟进到水平距离 2.8 格以内再松开移动键。若最后一步需要跳跃或绕行，会留在当前位置攻击。低帧率下会等视角转向可命中的目标，避免误触发脱困跳跃。
+- 换怪或目标横移时，如果正面受阻且无法直接命中，Combat Bot、Slayer 刷怪和常规 Boss 近战会尝试沿墙走一小步再攻击。
 - 陷入四面受阻的 1×1 坑且无法直接攻击时，会根据跳跃提升、头顶空间和落脚点选择出口。卡住 1.5 秒或寻路失败时，会尝试跳上相邻平台、沿原路线绕开障碍，或在前后左右 3 格内寻找能走到的起跳点。
 - 连续 10 秒没有明显位移、目标受伤或击杀时，会尝试返回刷怪区。原地跳跃和反复换怪不会重置计时。若返回刷怪区连续寻路失败 4 次，会尝试传送到对应岛屿后再返回。传送重试耗尽时会提示并停止。
 - 跳跃造成的短暂高度差或视线遮挡不会触发重新选怪。落地后立即重新判断，离地保护最长 1.5 秒。怪物死亡、离开区域或出现优先目标时仍会正常换怪。
@@ -47,7 +51,7 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 ## Failsafe 处理
 
-三种 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
+各个 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
 
 | 选项                       | 默认值 | 作用                                                                   |
 | -------------------------- | ------ | ---------------------------------------------------------------------- |
@@ -57,16 +61,18 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
-三种 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。等待期间若生成 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
+所有 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。等待期间若生成 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
 
-Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 和末地先执行 `/warp hub`，再用 `/warp galatea` 或相应的末地传送命令返回。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 先执行 `/warp hub`，再用 `/warp galatea` 返回。Spider 和 Enderman 先执行 `/warp hub`，再返回所选岛屿。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
 ## 自动部署、治疗与 Vitality
 
-三种 Slayer 的各等级 Boss 战都默认开启以下两项。请把要用的物品放进快捷栏。开启任一项时，模块会在接完任务后把电话临时换走的物品放回原槽。
+所有 Slayer 的各等级 Boss 战都默认开启以下两项。请把要用的物品放进快捷栏。开启任一项时，模块会在接完任务后把电话临时换走的物品放回原槽。
 
 - `Auto Healing` 在血量低于 85% 时尝试使用治疗杖，低于 45% 时优先使用 Zombie Sword。
 - `Auto Deployable` 在距 Boss 12 格内使用 Power Orb 或 Flare。同时开启自动治疗、血量低于 85% 且快捷栏有 Zombie Sword 时，部署前会按剑的实际消耗预留一次急救所需的 Vitality。余额不够时推迟部署。
+
+血量比例优先采用动作栏显示的当前值和上限。连续 2.5 秒没有收到有效读数时，改用角色的原版血量比例。
 
 各模块从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
 
@@ -92,6 +98,40 @@ V 级也使用通用的 `Auto Healing`，与 `T5 Survival` 分开设置。治疗
 诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
 
 T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
+
+## Tarantula Broodfather
+
+在 `Auto Spider Slayer` 中选择 `Slayer Tier` 和 `Farm Area`，把 `Slayer Weapon Slot` 设为近战武器所在的快捷栏槽。默认从 I 级开始。III–V 级还需在快捷栏的另一个位置备好弓和可用的箭。启动时若缺弓，模块会在接任务前停止。
+
+| 刷怪区               | 前往方式                                                           | 主要目标                          |
+| -------------------- | ------------------------------------------------------------------ | --------------------------------- |
+| Spider Mound（默认） | `/warp spider`，已在 Pathfinding 启用 `nest` 时优先用 `/warp nest` | 地表蜘蛛和 Broodmother            |
+| Arachne's Burrow     | `/warp spider`，已启用 `arachne` 时优先用 `/warp arachne`          | 洞穴内的蜘蛛，避开 Arachne 召唤区 |
+| Burning Desert       | `/warp crimson`，首次前往时可能分段寻路                            | Flaming Spider 和 Vanquisher      |
+
+Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色已在刷怪区范围内落地，且计分板显示 Spider Mound 或距离目标不超过 8 格，就会跳过寻路，直接联系 Maddox。
+
+选择 Burning Desert 时显示 `Slayer Area Player Limit`，默认 2，范围 0–5，设为 0 关闭人数换厅。每个任务开始刷怪时记录一次区域内已加载的玩家。自己在区域内时计 1 人，其他玩家只有同一 UUID 连续两次出现才计入，NPC 不计。首次接手进行中的任务会记录一次，原任务寻路重试不重复记录，换厅后重新开始统计。
+
+浮窗的 `Area Players` 超过上限时，模块会经 Hub 返回 Crimson Isle 换厅。默认设置下，自己和一位连续出现的玩家可以继续刷怪，有两位其他玩家连续出现才会换厅。
+
+刷怪阶段优先攻击 Slayer 小 Boss，在 Burning Desert 也会优先清理 [Vanquisher](https://hypixelskyblock.minecraft.wiki/w/Vanquisher)。V 级的 [Primordial Jockey](https://hypixelskyblock.minecraft.wiki/w/Primordial_Jockey) 是蜘蛛骑骷髅，模块会锁定下方的骷髅，即使名牌还没出现或暂时消失。普通 Spider Jockey 是骷髅骑蜘蛛，模块会锁定下方的蜘蛛。
+
+进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
+
+- I–II 级全程近战。III–V 级每轮 `Web of Lies` 收到孵化提示或检测到停驻的 Boss 附近有新蛛网时，开始计算 `Slayer Action Delay (s)`。期间照常近战、追击和走位，到时切弓预瞄。若约 6 秒仍未发现卵囊，本轮等待结束。
+- 卵囊提前出现或未收到预瞄信号时，只等一次 `Slayer Click Delay (ms)` 就切弓射击。已在预瞄时直接瞄准卵囊。同一轮的重复提示、连续跳跃和新增卵囊不会重置计时。Boss 重跳时，模块会检查新落点及其斜上方。
+- 上方有方块时，卵囊可能只比 Boss 略高。清完高处的卵囊后，模块会继续射击低处的卵囊。只要卵囊仍有血量且倒计时大于零，即使被平台挡住或倒计时刷新，也会继续追踪。
+- 多个可见卵囊两两相距小于 0.5 格时，优先朝它们的中心射击。中心被挡时改为单独瞄准。HUD 中的 `6+6 HP` 表示同时瞄准两个各有 6 点血的卵囊。模块会分别记录每个卵囊的预计伤害，按实际剩余血量补射。
+- `Egg Sacs` 显示剩余卵囊数量和当前目标的血量。III、IV、V 级每轮分别有 2、3、4 个卵囊，每个分别有 3、6、9 点血。模块会优先选短弓，参考弓的物品说明、Duplex 和已射出的箭估算所需箭数。推荐 [Mosquito Shortbow](https://hypixelskyblock.minecraft.wiki/w/Mosquito_Shortbow) 或 [Spider Shortbow](https://hypixelskyblock.minecraft.wiki/w/Spider_Shortbow)。普通弓会拉满再放箭。
+- 近距离射击时，卵囊后方的墙不会触发走位。若右键会与卵囊的盔甲架交互，模块会先安全拉开距离再射击。
+- 预瞄后退时会避开平台落差。卵囊中心被挡时，模块会检查露出的部分和箭射出时的路径。出现 `Moving to see Egg Sacs` 时，会在 6 格内寻找安全射位，必要时沿墙移动或潜行微调。若掉到低处且下层没有射位，会持弓尝试跳回平台。
+- 若卵囊的名牌和头颅标记暂时都无法识别，但同一实体仍在原位，模块会保留目标最多 2 秒，等标记恢复后再射击。卵囊消失或血量归零时会停止瞄准它。
+- 切弓时会停止近战追击和绕障。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。
+- `Bat Barrage` 仅在 IV–V 级显示，默认 `Ignore`。选择 `Bow` 会在等待卵囊时射击附近可见的蝙蝠。选择 `Giant's Sword + Bow` 时，若快捷栏有 [Giant's Sword](https://hypixelskyblock.minecraft.wiki/w/Giant%27s_Sword)，会先朝范围内的蝙蝠群尝试使用 Giant's Slam，再用弓射击。技能按 30 秒冷却处理。卵囊出现后优先射卵。
+- V 级第一形态倒下后继续寻找自己的 Conjoined Brood。第二形态恢复近战，收到任务完成消息或计分板结算后才计入一次击杀。
+
+刷怪目标、机制与传送点见社区 Wiki 的 [Spider Slayer](https://hypixelskyblock.minecraft.wiki/w/Spider_Slayer)、[Tarantula Broodfather](https://hypixelskyblock.minecraft.wiki/w/Tarantula_Broodfather) 和 [Fast Travel](https://hypixelskyblock.minecraft.wiki/w/Fast_Travel)。路线与阶段识别参考 OpenNebula 的 [刷怪区](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/core/SlayerAreaRegistry.java#L525-L545)、[蜘蛛战斗流程](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/TarantulaSlayerFeature.java) 和 [卵囊识别](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/tarantula/TarantulaEggScanner.java)。
 
 ## Sven Packmaster
 
@@ -156,6 +196,8 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 追击超出近战范围的 Boss 时，若潜行会卡在边缘，模块会检查前方落脚点。确认落差不超过 5 格且有足够的停步空间时，会临时松开潜行，离开边缘后恢复。回血或单独注视头颅时，优先在同一高度后撤，无路时再检查低处的落脚点。
 
+同时开启 `Bow Hitshield` 和 `Auto Soulcry` 时，整轮破盾期间都会跳过 Soulcry，包括短弓暂时无法使用、改用近战的情况。破盾后恢复自动施放。
+
 Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击。到时松开左键并选中武士刀，下一刻确认武器就绪后右键。近战槽就是武士刀时，右键后的下一刻即可继续按原点击速度攻击。需要换回近战武器时，等切槽完成再攻击。
 
 两项瞬移都需要带 Etherwarp 的 AOTV 或 AOTE。每次瞬移先按 `Boss Rotation Speed` 平滑转向，对准落点后再按 `Slayer Click Delay (ms)` 等待一段时间，然后右键。等待期间准星偏离落点时，重新对准后再计时。关闭 Boss 转速覆盖后，优先使用 Combat Bot 的自定义转速。两处覆盖都关闭时，使用全局转速。
@@ -164,19 +206,23 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 
 每个信标最多右键瞬移一次。远处的尝试若在点击前中断，靠近后遇到高台还能重新瞄准。一次瞬移最多等待 1.5 秒，并为步行预留至少 0.8 秒。瞬移超时、装备或法力暂时不可用、辐射期间或剩余时间不足以完成转向和点击时，模块会步行。
 
-确认 Yang Glyph 落地后，模块会停止追击 Boss。步行时朝信标中心移动，不启动通用寻路。遇到凸起时，会把信标本身的高度算入落脚高度，根据实际跳跃提升和头顶净空判断能否跳上去。无法直接跳上或连续 0.45 秒没有靠近或升高时，会检查信标周围两圈的台阶，选定落点后分段上跳。起跳时会短暂保持跳跃键，避免切槽或取消瞬移打断跳跃。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后恢复战斗。
+确认 Yang Glyph 落地后，模块会停止追击 Boss，优先朝信标中心移动。视线被挡时会提前检查前方地形，按当前跳力和头顶净空判断能否翻越障碍。直线走不通或连续 0.45 秒没有进展时，会寻找通往信标或相邻落脚点的路线。绕行时可以先后退、再转弯或跳上台阶，直线可通后重新朝信标移动。
+
+靠近高处信标时，会把信标本身的高度算入落脚高度，必要时检查周围两圈的台阶，分段上跳。起跳时会短暂保持跳跃键，避免切槽或取消瞬移打断跳跃。孤立高台没有台阶时，会尝试靠近并在跳跃可及的范围内接触信标侧面。前往低处的信标时，会检查信标旁的地面，最多允许下降 5 格。Boss 短暂离开视野不会打断已确认的信标。信标消失或倒计时结束后停止绕行并恢复战斗。
 
 辐射识别参考 Skyblocker 的 [骑乘判定](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/mixins/EntityMixin.java#L57-L71) 和 [激光计时器](https://github.com/SkyblockerMod/Skyblocker/blob/67c8eccaa6a63a6712470ea4f3626f93e45ec2b3/src/main/java/de/hysky/skyblocker/skyblock/slayers/boss/voidgloom/LazerTimer.java#L21-L32)。检测到自己的 Boss 骑上盔甲架时开始计时，每轮持续 160 个游戏刻（通常为 8 秒），从开始算起 10 秒内不重复触发。下坐骑、光束消失或进入破盾都不会重置计时。附近的守卫者光束只用于判断起跳和走位。
 
-前 2 秒继续攻击并跟踪光束，随后暂停近战、召唤和短弓射击，优先躲避激光。辐射结束后恢复攻击，若护盾仍在则继续破盾。期间信标仍然优先。
+前 2 秒继续攻击并跟踪光束。玩家血量高于 50% 时，先记录 Nukekubi 头颅，等进入躲避阶段再注视。血量为 50% 或更低时，仍会立即处理可注视的头颅。2 秒后暂停近战、召唤和短弓射击，边躲避激光边处理头颅。信标在两个阶段都优先处理。辐射结束后恢复攻击，若护盾仍在则继续破盾。
 
 躲避时会根据光束与玩家的相对转速、延迟和跳跃提升判断起跳时机。起跳前优先寻找从脚下起至少有 7 格净空的位置。检查头顶空间时，会在玩家碰撞箱四周各留出 0.15 格余量，并沿预计移动路径检查方块边角。激光临近时，如果当前位置能完成本次跳跃，就按时起跳。
 
-信标消失后若仍在躲避激光，模块会在落稳后重新检查头顶净空。低顶下无法起跳时，会沿有支撑的方向寻找出口。在窄道里转向 Boss 时，即使移动方向斜对着墙，也会检查能否沿墙走出去。找不到直接出口时，优先探索新位置，必要时沿原路退回。
+激光期间追信标和躲避激光共用最近一次站稳的位置。起跳前和腾空时都会根据当前速度、移动按键和冲刺起跳的惯性，检查预计落点和停步位置。预计会冲出平台且下方 5 格内没有支撑时，先松开方向键，必要时推迟起跳或在空中反向减速。即使信标在半空中消失、侧移延迟尚未结束或已开始回落，防坠落检查也会持续到落地。
+
+落稳后若仍在躲避激光，模块会重新检查头顶净空。低顶下无法起跳时，会沿有支撑的方向寻找出口。在窄道里转向 Boss 时，即使移动方向斜对着墙，也会检查能否沿墙走出去。找不到直接出口时，优先探索新位置，必要时沿原路退回。
 
 站在高台上时，会检查周围落差不超过 5 格的地面，按实际落脚高度判断净空，并根据速度和落差预留停步空间。走下高台并落稳后，再判断起跳时机。按下跳跃后未能离地或撞到顶时，会暂时避开原起跳点，在新的位置重新检查净空和落脚点。
 
-每次起跳时抽取一次 `Slayer Click Delay (ms)`。延迟结束且玩家脚底相对起跳点的高度超过 4 格时，就可以大致逆着激光旋转方向侧移。每刻检查障碍、惯性和预计落点，回落到 4 格或以下时松开移动键。激光躲避不依赖 `Extra Boss Movement`，信标出现时优先前往信标。
+每次起跳时抽取一次 `Slayer Click Delay (ms)`。延迟结束且脚底比起跳点高出 4 格以上时，才考虑逆着激光旋转方向侧移。起跳点或当前位置离 Boss 不足 4 格、移动受阻、预计会靠近 Boss，或无法确认能落在两束激光之间时，放弃侧移。每刻都会把惯性算入预计落点，单次跳跃绕 Boss 的预计转角限制在 15° 内，并为下一次起跳留出时间。回落到 4 格或以下时停止侧移。激光躲避不依赖 `Extra Boss Movement`。
 
 出现 Nukekubi 头颅时会依次注视已经停止移动且视线可达的目标。具体时机取决于服务器名牌、实体和方块更新。
 

@@ -16,6 +16,7 @@ export class VoidgloomGear extends SlayerGear {
     }
 
     useOffense(now, distance, tracker, health) {
+        if (this.config.shortbow && tracker.hits) return false;
         if (this.config.soulcry && this.use(now, 'soulcry', () => soulcrySlot(this.config.combatSlot), SOULCRY_COOLDOWN_MS, 200, true)) return true;
         if (this.config.buffs && !tracker.hits && distance < 4.5 && health >= 0.6) {
             if (this.use(now, 'tuba', () => findAbilitySlot('Weird Tuba'), 20100, 200)) return true;

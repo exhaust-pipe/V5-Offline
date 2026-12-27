@@ -23,6 +23,7 @@ export const ClientboundDisconnectPacket = net.minecraft.network.protocol.common
 export const ClientboundSetEntityMotionPacket = net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 export const ClientboundLoginPacket = net.minecraft.network.protocol.game.ClientboundLoginPacket;
 export const ClientboundSystemChatPacket = net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+export const ClientboundSetActionBarTextPacket = net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
 export const ClientboundLoginDisconnectPacket = net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 export const ClientboundOpenScreenPacket = net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 export const ClientboundLevelParticlesPacket = net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;

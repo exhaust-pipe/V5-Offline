@@ -19,7 +19,7 @@ export function readSlayerHealth(text) {
 }
 
 export function slayerOwner(label) {
-    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s\s+slayer\s+boss)\s*$/im);
+    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s?\s+slayer\s+boss)\s*$/im);
     return match ? (match[1] || match[2]).toLowerCase() : null;
 }
 
@@ -85,7 +85,7 @@ export class GenericSlayerBoss {
             return this.terrain.hit(target, reach, this.terrain.eye(false, from));
         }
         const reach = CombatBot.getMeleeReach();
-        const current = this.terrain.hit(target, reach, player.getEyePosition(), true);
+        const current = this.terrain.hit(target, reach, player.getEyePosition(), () => CombatBot.isAimedAt(target, reach));
         if (!this.config.sneak) return current;
         const crouching = Player.isSneaking();
         const crouched = crouching ? current : this.terrain.hit(target, reach, this.terrain.eye(true));
@@ -106,8 +106,9 @@ export class GenericSlayerBoss {
         const detour = CombatBot.needsDetour(position, distance);
         const sneak = this.config.sneak;
         const hit = !detour && this.meleeHit(target);
-        if (Pathfinder.isPathing()) {
-            if (!hit || Aote.originalSlot !== -1) {
+        const canWalk = !hit && !detour && CombatBot.canWalkIntoReach(position, distance);
+        if (Pathfinder.isPathing() || CombatBot.mobExit) {
+            if (Aote.originalSlot !== -1 || (!hit && !canWalk)) {
                 if (sneak) setSneak(false);
                 this.gear.pending = null;
                 return Aote.originalSlot === -1 && !ensureHeldSlot(this.config.combatSlot);
@@ -121,31 +122,37 @@ export class GenericSlayerBoss {
         if (hit) {
             this.terrain.retryPathAt = 0;
             if (sneak) setSneak(!!hit.sneak);
-            if (this.trackForAttack(target, hit)) CombatBot.engage(position, distance, hit.distance);
+            if (this.trackForAttack(target, hit)) CombatBot.engage(position, distance, hit);
             else this.terrain.hold();
             return true;
         }
 
         CombatBot.trackTarget();
-        if (!detour && this.moveOnTerrain(target, position, false, distance)) return true;
         const recovering = now < this.terrain.retryPathAt;
-        if (recovering || (!detour && !CombatBot.needsPath(distance))) {
+        const direct = canWalk || (!detour && !CombatBot.needsPath(distance));
+        const slide = direct && !canWalk && !recovering && distance.distance <= CombatBot.attackRange + 0.35;
+        if (!detour && this.moveOnTerrain(target, position, false, distance, slide)) {
+            if (slide) CombatBot.setState('FIGHTING');
+            return true;
+        }
+        if (recovering || direct) {
             CombatBot.setState('FIGHTING');
-            if (this.terrain.approach(position, sneak, recovering) || recovering) return true;
+            const gap = recovering ? undefined : CombatBot.getMeleeGap(target);
+            if (this.terrain.approach(position, sneak, recovering, gap) || recovering) return true;
         }
         if (sneak) setSneak(false);
         this.terrain.hold();
-        CombatBot.startPath(position);
+        CombatBot.startPath(position, direct);
         return true;
     }
 
-    moveOnTerrain(target, position, canHit, distance = CombatBot.getDistanceToPlayer(position)) {
+    moveOnTerrain(target, position, canHit, distance = CombatBot.getDistanceToPlayer(position), slide = false) {
         if (this.terrain.stepOffPane(position)) {
             if (this.config.sneak) setSneak(false);
             return true;
         }
         if (canHit) return !!this.meleeMovement && this.meleeMovement.move(target, position, distance);
-        if (!this.terrain.stepIntoView(target, this.config.sneak, CombatBot.getMeleeReach())) return false;
+        if (!this.terrain.stepIntoView(target, this.config.sneak, CombatBot.getMeleeReach(), { slide })) return false;
         if (this.config.sneak) setSneak(true);
         return true;
     }

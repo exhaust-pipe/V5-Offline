@@ -19,7 +19,8 @@ class Controller extends ModuleBase {
             hideInModules: true,
         });
 
-        let sectionName = 'Macro Controllers';
+        const sectionName = 'Macro Controllers';
+        const settings = getConfigFile('config.json')?.[sectionName];
 
         this.savedPerspective = null;
         this.activePerspective = 'Off';
@@ -32,7 +33,7 @@ class Controller extends ModuleBase {
             true,
             () => this.updatePerspective(),
             'Automatically switches camera mode while a macro is running.',
-            getConfigFile('config.json')?.['Macro Controllers']?.['Auto-Perspective'] === true ? 'Third Person Back' : 'Off',
+            settings?.['Auto-Perspective'] === true ? 'Third Person Back' : 'Off',
             sectionName
         );
 
@@ -52,6 +53,22 @@ class Controller extends ModuleBase {
             'Off',
             sectionName
         );
+
+        if ('setPausedModOverlays' in Client) {
+            const mods = ['SkyHanni', 'Skyblocker', 'SkyOcean', 'SkyblockAddons', 'SkyDiao'];
+            const saved = settings?.['Pause Mod Overlays'];
+            const allDisabled = Array.isArray(saved) && saved.every((option) => option?.enabled === false);
+            const overlays = this.addDirectMultiToggle(
+                'Pause Mod Overlays',
+                mods,
+                false,
+                (options) => Client.setPausedModOverlays(options.filter((option) => option.enabled).map((option) => option.name.toLowerCase())),
+                'Pause selected HUD elements, world markers and related scans while a macro runs. Your mod settings stay unchanged.',
+                allDisabled ? [] : mods,
+                sectionName
+            );
+            overlays.callback(overlays.options);
+        }
     }
 
     updatePerspective(reset = false) {

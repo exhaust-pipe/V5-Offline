@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+Do not modify the root `README.md` or `README_zh.md` unless the user explicitly requests changes to them.
+
 Note: DO NOT WRITE "// ponytail:" COMMENTS. IF YOU WRITE A COMMENT (which should be a rare once every few hundred lines occurance), IT SHOULD DESCRIBE WHY THE CODE IS THERE, NOT WHAT IT DOES. NO EXCEPTIONS. DO NOT EVER WRITE "PONYTAIL" IN THE CODEBASE.
 
 ## Project Structure & Module Organization
