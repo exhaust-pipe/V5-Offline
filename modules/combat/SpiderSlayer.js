@@ -15,7 +15,7 @@ const AREAS = {
     'Spider Mound': {
         island: DEN,
         warp: 'nest',
-        destination: [-191, 106, -309],
+        destination: [-186, 87, -302],
         names: [...SPIDERS, 'Broodmother', 'Cave Spider', ...MINIBOSSES],
         boundaryCheck: (x, y, z) => x >= -240 && x <= -135 && y >= 75 && y <= 185 && z >= -360 && z <= -245,
     },
