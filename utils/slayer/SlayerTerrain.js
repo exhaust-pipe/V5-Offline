@@ -103,6 +103,20 @@ export class SlayerTerrain {
         return false;
     }
 
+    followOnFoot(position) {
+        const player = Player.getPlayer();
+        if (!player.onGround()) return false;
+        const dx = position.x - player.getX();
+        const dz = position.z - player.getZ();
+        const toward = (dir) => dir.x * dx + dir.z * dz;
+        const [dir] = movementDirections().sort((a, b) => toward(b) - toward(a));
+        // Once we can hit, only follow along a clear stride. Never jump or detour to close the last gap.
+        if (stride(player, dir.x, dir.z, 1.2, 0.65, false, this.safeStep) !== WALK) return false;
+        Movement.setKeysForStraightLine(dir.turn, false, false);
+        Client.setKey('sprint', true);
+        return true;
+    }
+
     approach(position, sneak, recovering, distanceToReach = 1.2) {
         const player = Player.getPlayer();
         Client.setKey('space', false);

@@ -220,7 +220,7 @@ function constrainJitter(player, eyes, eye, box, reach) {
     };
 }
 
-export function getMeleeAngles(entity, reach) {
+export function getMeleeAngles(entity, reach, exposedPoint = null) {
     const player = Player.getPlayer();
     const target = entity?.toMC ? entity.toMC() : entity;
     const box = target?.getBoundingBox();
@@ -233,11 +233,12 @@ export function getMeleeAngles(entity, reach) {
     const hit = rayBoxInterval(eye, playerLookDirection(player), box, reach);
     if (hit) {
         if (unobstructed(player, hit)) return { ...current, constrainJitter: constrainJitter(player, eyes, eye, box, reach) };
-        const dx = target.getX() - eye.x;
-        const dz = target.getZ() - eye.z;
+        const point = exposedPoint || target.getEyePosition();
+        const dx = point.x() - eye.x;
+        const dz = point.z() - eye.z;
         return {
             yaw: (Math.atan2(-dx, dz) * 180) / Math.PI,
-            pitch: (Math.atan2(eye.y - target.getEyeY(), Math.hypot(dx, dz)) * 180) / Math.PI,
+            pitch: (Math.atan2(eye.y - point.y(), Math.hypot(dx, dz)) * 180) / Math.PI,
         };
     }
 

@@ -39,6 +39,7 @@ const BLACKHOLE_TEXTURES = new Set([
 // Rhino can dereference null even with optional chaining in an if condition.
 const EMPTY_TARGET_OPTIONS = Object.freeze({});
 const ATTACK_REACH = 4;
+const FOLLOW_DISTANCE = 2.8;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
 const REPATH_DISTANCE = 7;
@@ -105,6 +106,7 @@ class Combat extends ModuleBase {
         this.targets = [];
         this.target = null;
         this.trackedTarget = null;
+        this.meleeAim = { reach: 0, point: null };
         this.pursuitProgress = null;
         this.terrain = new SlayerTerrain((point) => this.isRoamPositionSafe(point) && !this.crossesAvoidPoint(point));
         this.mobExit = null;
@@ -384,7 +386,7 @@ class Combat extends ModuleBase {
     }
 
     needsDetour(position, distance) {
-        return distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
+        return distance.distanceFlat > FOLLOW_DISTANCE && this.crossesAvoidPoint(position);
     }
 
     needsPath(distance) {
@@ -504,13 +506,16 @@ class Combat extends ModuleBase {
         return !!this.terrain.hit(this.target, this.getMeleeReach(true), eye);
     }
 
-    trackTarget(aim = null) {
-        if (!this.target || (!aim && this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target))) return;
+    trackTarget(hit = null) {
+        if (!this.target) return;
+        // Keep the same rotation and jitter while the visible part of the hitbox changes.
+        this.meleeAim.reach = hit ? this.getMeleeReach(true) : this.getMeleeReach();
+        this.meleeAim.point = hit?.aim;
+        if (this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target)) return;
         const rotationSpeed = this.externalTargetOptions.rotation?.rotationSpeed ?? (this.overrideRotationSpeed ? this.combatRotationSpeed : null);
         const options = rotationSpeed ? { rotationSpeed } : { speedMultiplier: 0.9 };
-        if (aim) return Rotations.lookAtVector(aim, { ...options, precision: 0.25 });
         options.entityJitter = this.targetLockJitter;
-        options.meleeReach = this.getMeleeReach();
+        options.meleeAim = this.meleeAim;
         if (Rotations.trackEntity(this.target, options)) this.trackedTarget = this.target;
     }
 
@@ -541,12 +546,14 @@ class Combat extends ModuleBase {
 
     engage(position, distance, hit = null) {
         this.setState(STATES.FIGHTING);
-        this.trackTarget(hit?.aim);
+        this.trackTarget(hit);
 
         const move = this.externalTargetOptions.moveInMelee;
         if (typeof move !== 'function' || !move(this.target, position, distance)) {
-            if (hit || this.crossesAvoidPoint(position)) this.terrain.hold();
-            else if (!this.terrain.approach(position, false, false, this.getMeleeGap(this.target))) return this.startPath(position, true);
+            if (this.crossesAvoidPoint(position)) this.terrain.hold();
+            else if (hit) {
+                if (distance.distanceFlat <= FOLLOW_DISTANCE || !this.terrain.followOnFoot(position)) this.terrain.hold();
+            } else if (!this.terrain.approach(position, false, false, this.getMeleeGap(this.target))) return this.startPath(position, true);
         }
 
         const attackDistance = hit ? hit.distance : distance.distance;
@@ -838,12 +845,8 @@ class Combat extends ModuleBase {
         const inReach = (target) => {
             const position = this.getTargetPosition(target);
             if (!position) return null;
-            if (target !== aimed && this.externalTargetOptions.recover && this.sameTarget(target, this.target)) {
-                // At low frame rates a visible mob can be within reach before the camera finishes turning.
-                if (!Rotations.isTrackingEntity(this.target)) return null;
-                const turn = Rotations.getTargetShift({ yaw: Player.getYaw(), pitch: Player.getPitch() });
-                if (turn <= Rotations.getPrecision()) return null;
-            }
+            const recovering = this.externalTargetOptions.recover && target !== aimed && this.sameTarget(target, this.target);
+            if (recovering && !Rotations.isTurningToEntity(this.target)) return null;
             const hit = this.terrain.hit(target, reach, eyes, () => this.isAimedAt(target, reach));
             if (!hit) return null;
             const distance = this.getDistanceToPlayer(position);

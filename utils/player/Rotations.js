@@ -104,11 +104,19 @@ class RotationController {
     // MAKE SURE YOU ONLY CALL THIS ONCE PER ENTITY. REPEATDLY CALLING trackEntity EVERY TICK CAUSES IT TO BREAK.
     trackEntity(entity, options = {}) {
         if (!this.isEntityUsable(entity)) return false;
-        return this.start({ type: 'entity', value: entity, meleeReach: options.meleeReach }, options);
+        const meleeAim = options.meleeAim ?? (options.meleeReach ? { reach: options.meleeReach } : null);
+        return this.start({ type: 'entity', value: entity, meleeAim }, options);
     }
 
     isTrackingEntity(entity) {
         return this.request?.type === 'entity' && this.request.value === entity;
+    }
+
+    isTurningToEntity(entity) {
+        if (!this.isTrackingEntity(entity)) return false;
+        // The last turn can reach its angle a frame before Minecraft updates the crosshair.
+        if (this.targetAngles.melee) return !this.targetAngles.constrainJitter;
+        return this.getTargetShift({ yaw: Player.getYaw(), pitch: Player.getPitch() }) > this.getPrecision();
     }
 
     onComplete(callback, name = null) {
@@ -355,8 +363,8 @@ class RotationController {
         if (request.type === 'angles') return request.value;
         if (request.type === 'vector') return this.getAnglesFromVector(request.value);
         if (request.type === 'entity') {
-            if (request.meleeReach) {
-                const angles = getMeleeAngles(request.value, request.meleeReach);
+            if (request.meleeAim) {
+                const angles = getMeleeAngles(request.value, request.meleeAim.reach, request.meleeAim.point);
                 if (angles) return { ...angles, melee: true };
             }
             const aimPoint = this.getAimPoint(request.value);
