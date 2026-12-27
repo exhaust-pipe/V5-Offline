@@ -28,6 +28,7 @@ on:
             - '!.github/**'
             - '!.vscode/**'
             - '!.AI_work/**'
+            - '!migrations/**'
             - '!.gitignore'
             - '!.gitattributes'
             - '!.prettierrc.json'

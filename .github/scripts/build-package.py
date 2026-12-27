@@ -5,7 +5,7 @@ import subprocess
 import sys
 import zipfile
 
-EXCLUDED_DIRS = {'.github', '.vscode', '.AI_work'}
+EXCLUDED_DIRS = {'.github', '.vscode', '.AI_work', 'migrations'}
 EXCLUDED_FILES = {
     '.gitignore',
     '.gitattributes',
