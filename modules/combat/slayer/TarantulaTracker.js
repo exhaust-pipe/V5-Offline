@@ -1,4 +1,4 @@
-import { ArmorStandEntity, BatEntity, Blocks, TextDisplay } from '../../../utils/Constants';
+import { ArmorStandEntity, BatEntity, Blocks, ClipContext, TextDisplay } from '../../../utils/Constants';
 import { getHeadTexture } from '../../../utils/HeadTexture';
 import { angleToPlayer } from '../../../utils/Math';
 import { slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
@@ -7,6 +7,8 @@ import { CombatBot } from '../CombatBot';
 const HEAD = net.minecraft.world.entity.EquipmentSlot.HEAD;
 const EGG_TEXTURE = '4ceb0ed8fc2272b3d3d820676d52a38e7b2e8da8c687a233e0dabaa16c0e96df';
 const EGG_LABEL = /(\d+)s\s+(\d+)\s*\/\s*(\d+)\b/i;
+const EGG_GROUP_DISTANCE = 0.5;
+const EGG_GRACE_MS = 250;
 const BROODFATHER = /\b(tarantula|primordial) broodfather(?:\s+([ivx]+)\b)?/i;
 const CONJOINED = /\bconjoined brood\b|^dinnerbone$/i;
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -45,10 +47,28 @@ function updateShots(previous, hp, now) {
     return shots;
 }
 
+function eggShot(first, candidates, player) {
+    const targets = [first];
+    let sum = first.aim;
+    for (const egg of candidates) {
+        // A chain of close neighbors can put the outer sacs too far apart for one arrow.
+        if (egg === first || targets.some((other) => other.aim.distanceTo(egg.aim) >= EGG_GROUP_DISTANCE)) continue;
+        targets.push(egg);
+        sum = sum.add(egg.aim);
+    }
+    if (targets.length > 1) {
+        const aim = sum.scale(1 / targets.length);
+        const hit = World.getWorld().clip(new ClipContext(player.getEyePosition(), aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (String(hit.getType()) === 'MISS') return { targets, aim };
+    }
+    return { targets: [first], aim: first.aim };
+}
+
 export class TarantulaTracker {
     constructor(config) {
         this.tier = config.tierName;
         this.maxEggHp = config.eggHealth;
+        this.actionDelay = config.actionDelay;
         this.bats = config.bats;
         this.conjoined = false;
         this.eggs = new Map();
@@ -56,16 +76,23 @@ export class TarantulaTracker {
         this.endWave();
     }
 
+    beginWave(now) {
+        if (this.waitUntil) return;
+        this.shootAt = now + this.actionDelay();
+        this.waitUntil = now + 6000;
+    }
+
     endWave() {
         this.eggs.clear();
         this.focus = null;
+        this.shooting = false;
         this.waitUntil = 0;
         this.webAt = 0;
     }
 
     onChat(message) {
         if (this.maxEggHp && !this.conjoined && /^You need to kill the Broodfather['’]s hatchlings before it can be damaged again!$/i.test(message)) {
-            this.waitUntil ||= Date.now() + 6000;
+            this.beginWave(Date.now());
         }
     }
 
@@ -134,7 +161,7 @@ export class TarantulaTracker {
             this.stationaryAt = now;
             this.webAt = 0;
         }
-        if (now - this.stationaryAt >= 1750 && now - this.webAt <= 2500) this.waitUntil ||= now + 6000;
+        if (now - this.stationaryAt >= 1750 && now - this.webAt <= 2500) this.beginWave(now);
         if (!columns.size && !this.waitUntil) return;
         const next = new Map();
         columns.forEach(({ point, entity, hp, seconds }) => {
@@ -151,35 +178,46 @@ export class TarantulaTracker {
             const health = hp ?? previous?.hp ?? this.maxEggHp;
             const shots = updateShots(previous, health, now);
             const pending = shots.reduce((sum, shot) => sum + shot.damage, 0) >= health;
-            next.set(id, { id, entity, hp: health, shots, pending });
+            next.set(id, { id, entity, aim: entity.getEyePosition(), hp: health, shots, pending });
         });
         this.eggs = next;
-        if (next.size) this.waitUntil = now + 250;
-        else if (this.waitUntil && now >= this.waitUntil) this.endWave();
-        else if (this.bats && this.waitUntil > now + 250) this.trackBats(boss);
+        if (next.size) {
+            this.beginWave(now);
+            this.waitUntil = now + EGG_GRACE_MS;
+        } else {
+            if (now >= this.waitUntil) return this.endWave();
+            // Keep the current phase across a brief gap in marker updates, even if the delay expires.
+            if (this.waitUntil <= now + EGG_GRACE_MS) return;
+        }
+        this.shooting = now >= this.shootAt;
+        if (this.shooting && !next.size && this.bats) this.trackBats(boss);
     }
 
-    selectEgg() {
+    selectEggShot() {
+        const player = Player.getPlayer();
+        const visible = [];
+        for (const egg of this.eggs.values()) {
+            if (player.hasLineOfSight(egg.entity)) visible.push(egg);
+        }
+        const ready = visible.filter((egg) => !egg.pending);
+        // Keep aiming while the server confirms the last arrows, without firing extras.
+        const candidates = ready.length ? ready : visible;
         let best = null;
         let turn = Infinity;
-        let pending = null;
-        for (const egg of this.eggs.values()) {
-            if (!Player.getPlayer().hasLineOfSight(egg.entity)) continue;
-            if (egg.pending) {
-                if (!pending || egg.id === this.focus) pending = egg;
-                continue;
+        for (const egg of candidates) {
+            const shot = eggShot(egg, candidates, player);
+            if (shot.targets.length === candidates.length) {
+                best = shot;
+                break;
             }
-            if (egg.id === this.focus) return egg;
-            const angle = angleToPlayer(egg.entity.getEyePosition()).distance;
-            if (angle < turn) {
+            const angle = egg.id === this.focus ? -1 : angleToPlayer(shot.aim).distance;
+            if (!best || shot.targets.length > best.targets.length || (shot.targets.length === best.targets.length && angle < turn)) {
                 turn = angle;
-                best = egg;
+                best = shot;
             }
         }
-        // Keep aiming at the last sac until server-side damage arrives.
-        best ||= pending;
-        this.focus = best?.id;
-        return best;
+        this.focus = best ? best.targets[0].id : null;
+        return best && { ...best, fire: ready.length > 0 };
     }
 
     trackBats(boss) {

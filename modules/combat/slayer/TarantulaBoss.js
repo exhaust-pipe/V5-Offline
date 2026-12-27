@@ -67,7 +67,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
             return super.fightTarget(null);
         }
         const distance = CombatBot.getDistanceToPlayer(position);
-        if (this.tracker.waitUntil) return this.shootEggs(target.toMC(), position, distance, now);
+        if (this.tracker.shooting) return this.shootEggs(target.toMC(), position, distance, now);
         this.gear.putAwayBow();
         this.config.boss = this.tracker.conjoined ? 'Conjoined Brood' : 'Tarantula Broodfather';
         this.status = this.config.boss + ' melee';
@@ -80,14 +80,14 @@ export class TarantulaBoss extends GenericSlayerBoss {
         pauseMelee();
         this.meleeMovement?.reset();
         const tracker = this.tracker;
-        const egg = tracker.selectEgg();
+        const shot = tracker.selectEggShot();
         const bat = tracker.bat;
-        const aim = egg ? egg.entity.getEyePosition() : bat ? bat.getEyePosition() : boss.position().add(0, 9.7, 0);
-        if (egg) this.status = 'Egg Sacs: ' + tracker.eggs.size + ' (' + egg.hp + ' HP)';
+        const aim = shot ? shot.aim : bat ? bat.getEyePosition() : boss.position().add(0, 9.7, 0);
+        if (shot) this.status = 'Egg Sacs: ' + tracker.eggs.size + ' (' + shot.targets.map((egg) => egg.hp).join('+') + ' HP)';
         else if (tracker.eggs.size) this.status = 'Moving to see Egg Sacs';
         else this.status = bat ? 'Clearing bats' : 'Waiting for Egg Sacs';
         this.terrain.hold();
-        if (!egg) this.moveForBow(position, distance.distanceFlat);
+        if (!shot) this.moveForBow(position, distance.distanceFlat);
         if (this.gear.support(now, distance.distance, tracker)) {
             this.gear.releaseBow();
             if (this.gear.pending?.key === 'slam') this.status = "Giant's Slam";
@@ -97,8 +97,9 @@ export class TarantulaBoss extends GenericSlayerBoss {
             this.status = 'Missing hotbar bow';
             return true;
         }
-        if (this.gear.aimBow(aim, egg ? !egg.pending : !!bat, now) && egg) {
-            egg.shots.push({ damage: this.gear.bow.damage, until: now + 600 });
+        const fire = shot ? shot.fire : !!bat;
+        if (this.gear.aimBow(aim, fire, now, shot && shot.targets.length > 1) && shot) {
+            for (const egg of shot.targets) egg.shots.push({ damage: this.gear.bow.damage, until: now + 600 });
         }
         if (now < this.gear.drawFailedUntil) this.status = 'Cannot draw bow (check arrows)';
         return true;

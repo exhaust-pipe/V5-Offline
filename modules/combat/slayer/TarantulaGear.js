@@ -70,7 +70,7 @@ export class TarantulaGear extends SlayerGear {
         return true;
     }
 
-    aimBow(point, fire, now) {
+    aimBow(point, fire, now, grouped = false) {
         const player = Player.getPlayer();
         // Full-draw arrows start just below the eyes and fall 0.05 blocks/tick².
         const ticks = player.getEyePosition().distanceTo(point) / 3;
@@ -86,7 +86,7 @@ export class TarantulaGear extends SlayerGear {
             this.drawFailedUntil = now + 1500;
             return false;
         }
-        if (angleToPlayer(aim).distance >= 1.5) return false;
+        if (angleToPlayer(aim).distance >= (grouped ? 0.5 : 1.5)) return false;
         if (this.bow.short) {
             if (player.isUsingItem()) return false;
             CombatBot.clickMouse(now, 100);
