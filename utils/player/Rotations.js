@@ -185,8 +185,8 @@ class RotationController {
         }
 
         const melee = this.targetAngles.melee;
-        const remainder = this.request.meleeRemainder;
-        this.request.meleeRemainder = null;
+        const remainder = this.request.stepRemainder;
+        this.request.stepRemainder = null;
         const now = Date.now();
         const deltaTime = this.lastTime > 0 ? Math.max(0, (now - this.lastTime) / 1000) : 0;
         this.updateEntityJitter(deltaTime, now);
@@ -237,20 +237,23 @@ class RotationController {
         if (melee) {
             const limit = MELEE_PITCH_SPEED * Math.min(deltaTime, 0.05);
             pitchStep = clamp(pitchStep, -limit, limit);
-            if (deltaYaw && remainder) yawStep += remainder.yaw;
-            if (deltaPitch && remainder) pitchStep += remainder.pitch;
         } else {
             const curve = this.getCurveOffset(this.getProgress(distance));
             yawStep += curve.x * ratio;
             pitchStep += curve.y * ratio;
+        }
+        // A high frame rate can keep both axes below half a mouse step until the rounding error is carried forward.
+        const carryStep = melee || (this.request.type === 'vector' && ratio < 1);
+        if (carryStep && remainder) {
+            if (deltaYaw) yawStep += remainder.yaw;
+            if (deltaPitch) pitchStep += remainder.pitch;
         }
         const nextYaw = current.yaw + yawStep;
         const nextPitch = clampPitch(current.pitch + pitchStep);
 
         if (Number.isFinite(nextYaw) && Number.isFinite(nextPitch)) {
             const applied = this.applyRotation(nextYaw, nextPitch);
-            // At high frame rates a correction can be smaller than one mouse step.
-            if (melee && applied) this.request.meleeRemainder = { yaw: angleDifference(nextYaw, applied.yaw), pitch: nextPitch - applied.pitch };
+            if (carryStep && applied) this.request.stepRemainder = { yaw: angleDifference(nextYaw, applied.yaw), pitch: nextPitch - applied.pitch };
             if (jitter && applied && Math.hypot(angleDifference(targetYaw, nextYaw), targetPitch - nextPitch) <= this.getPrecision()) {
                 this.onReachedTarget();
             }
@@ -321,6 +324,8 @@ class RotationController {
 
         const shouldReset =
             !sameSource || !this.targetAngles || (nextRequest.type !== 'entity' && this.getTargetShift(nextTarget) > TARGET_SHIFT_RESET_DEGREES);
+
+        if (!shouldReset && nextRequest.type === 'vector') nextRequest.stepRemainder = this.request.stepRemainder;
 
         if (!this.request || !sameSource) {
             syncFromPlayer();
