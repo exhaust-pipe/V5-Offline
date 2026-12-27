@@ -43115,6 +43115,8 @@ declare global {
               setSpectatedEntity(value: net.minecraft.world.entity.LivingEntity | null | undefined): void;
               currentGui: com.chattriggers.ctjs.api.client.Client$CurrentGuiWrapper;
               camera: com.chattriggers.ctjs.api.client.Client$CameraWrapper;
+              setPausedModOverlays(modIds: Array<string>): void;
+              shouldPauseModOverlays(modId: string): boolean;
               setCameraRotation(yaw: number, pitch: number): void;
               clearCameraRotation(): void;
               getCameraYaw(): number | null | undefined;
@@ -43323,6 +43325,8 @@ declare global {
               setSpectatedEntity(value: net.minecraft.world.entity.LivingEntity | null | undefined): void;
               currentGui: com.chattriggers.ctjs.api.client.Client$CurrentGuiWrapper;
               camera: com.chattriggers.ctjs.api.client.Client$CameraWrapper;
+              setPausedModOverlays(modIds: Array<string>): void;
+              shouldPauseModOverlays(modId: string): boolean;
               setCameraRotation(yaw: number, pitch: number): void;
               clearCameraRotation(): void;
               getCameraYaw(): number | null | undefined;

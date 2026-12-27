@@ -52,6 +52,20 @@ class Controller extends ModuleBase {
             'Off',
             sectionName
         );
+
+        if ('setPausedModOverlays' in Client) {
+            const mods = ['SkyHanni', 'Skyblocker', 'SkyOcean', 'SkyblockAddons'];
+            const overlays = this.addDirectMultiToggle(
+                'Pause Mod Overlays',
+                mods,
+                false,
+                (options) => Client.setPausedModOverlays(options.filter((option) => option.enabled).map((option) => option.name.toLowerCase())),
+                'Pause selected HUD elements, world markers and related scans while a macro runs. Your mod settings stay unchanged.',
+                mods,
+                sectionName
+            );
+            overlays.callback(overlays.options);
+        }
     }
 
     updatePerspective(reset = false) {
