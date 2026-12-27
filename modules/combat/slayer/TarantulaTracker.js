@@ -12,6 +12,9 @@ const EGG_GRACE_MS = 250;
 const BROODFATHER = /\b(tarantula|primordial) broodfather(?:\s+([ivx]+)\b)?/i;
 const CONJOINED = /\bconjoined brood\b|^dinnerbone$/i;
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const aboveNest = (point, base) => point.y - base.y >= 6 && point.y - base.y <= 12 && flat(point, base) <= 4.5;
+const nearWeb = (base, web) =>
+    Math.abs(web.x - Math.floor(base.x)) <= 3 && Math.abs(web.z - Math.floor(base.z)) <= 3 && Math.abs(web.y - Math.floor(base.y)) <= 1;
 
 export function isBroodLabel(text, tier) {
     if (CONJOINED.test(text)) return tier === 'V';
@@ -69,6 +72,7 @@ export class TarantulaTracker {
         this.tier = config.tierName;
         this.maxEggHp = config.eggHealth;
         this.actionDelay = config.actionDelay;
+        this.clickDelay = config.clickDelay;
         this.bats = config.bats;
         this.conjoined = false;
         this.eggs = new Map();
@@ -76,36 +80,36 @@ export class TarantulaTracker {
         this.endWave();
     }
 
-    beginWave(now) {
+    beginPreAim(now) {
         if (this.waitUntil) return;
-        this.shootAt = now + this.actionDelay();
+        this.preAimAt = now + this.actionDelay();
         this.waitUntil = now + 6000;
     }
 
     endWave() {
         this.eggs.clear();
         this.focus = null;
-        this.shooting = false;
+        this.preAimAt = null;
+        this.shootAt = null;
+        this.aiming = false;
         this.waitUntil = 0;
-        this.webAt = 0;
+        this.landing = null;
+        this.web = null;
     }
 
     onChat(message) {
         if (this.maxEggHp && !this.conjoined && /^You need to kill the Broodfather['’]s hatchlings before it can be damaged again!$/i.test(message)) {
-            this.beginWave(Date.now());
+            this.beginPreAim(Date.now());
         }
     }
 
     blockUpdate(pos, state) {
         if (!this.maxEggHp || this.conjoined || !Blocks.COBWEB.equals(state.getBlock())) return;
         // Section updates reuse the packet's mutable BlockPos.
-        const x = pos.getX();
-        const y = pos.getY();
-        const z = pos.getZ();
-        const now = Date.now();
+        const web = { x: pos.getX(), y: pos.getY(), z: pos.getZ(), at: Date.now() };
         Client.scheduleTask(() => {
-            const p = this.anchor;
-            if (p && Math.abs(x - Math.floor(p.x)) <= 3 && Math.abs(z - Math.floor(p.z)) <= 3 && Math.abs(y - Math.floor(p.y)) <= 1) this.webAt = now;
+            const player = CombatBot.getTargetPosition(Player.getPlayer());
+            if ((this.anchor && nearWeb(this.anchor, web)) || (player && nearWeb(player, web))) this.web = web;
         });
     }
 
@@ -115,57 +119,70 @@ export class TarantulaTracker {
         const world = World.getWorld();
         const username = Player.getName().toLowerCase();
         const scanEggs = this.maxEggHp && !this.conjoined;
-        const area = scanEggs ? boss.getBoundingBox().inflate(9, 4, 9).expandTowards(0, 9, 0) : boss.getBoundingBox().inflate(2, 5, 2);
+        if (!this.anchor || flat(this.anchor, position) > 0.75 || Math.abs(this.anchor.y - position.y) > 0.2) {
+            // A failed spin can jump back to the player before the body and its labels agree on the landing.
+            if (this.anchor && this.preAimAt != null && this.shootAt == null) this.landing = CombatBot.getTargetPosition(Player.getPlayer());
+            this.anchor = position;
+            this.stationaryAt = now;
+        }
+        const landing = this.landing && flat(this.landing, position) <= 12 && Math.abs(this.landing.y - position.y) <= 8 ? this.landing : null;
+        let area = scanEggs ? boss.getBoundingBox().inflate(9, 4, 9).expandTowards(0, 9, 0) : boss.getBoundingBox().inflate(2, 5, 2);
+        if (landing) area = area.expandTowards(landing.x - position.x, landing.y - position.y, landing.z - position.z);
         const foreign = [];
         const columns = new Map();
         let owned = false;
         let otherOwner = false;
         let closestLabel = Infinity;
+        let labelId = null;
         let secondForm = false;
         const read = (entity) => {
             const point = CombatBot.getTargetPosition(entity);
             if (!point) return;
-            const offset = flat(point, position);
-            const dy = point.y - position.y;
-            if (Math.abs(dy) <= 5) {
-                const text = CombatBot.getCleanEntityName(entity);
-                const owner = slayerOwner(text);
-                if (owner === username && offset < 1.5) owned = true;
-                if (owner && owner !== username) {
-                    if (offset < 0.9) otherOwner = true;
-                    foreign.push(point);
-                } else if (BROODFATHER.test(text) || CONJOINED.test(text)) {
-                    if (offset > 1.5 || !isBroodLabel(text, this.tier)) foreign.push(point);
-                    else if (offset < closestLabel) {
-                        closestLabel = offset;
-                        secondForm = CONJOINED.test(text);
-                    }
+            const nearBody = Math.abs(point.y - position.y) <= 5;
+            const nearLanding = landing && Math.abs(point.y - landing.y) <= 5;
+            const egg = scanEggs && (aboveNest(point, position) || (landing && aboveNest(point, landing)));
+            if (!egg && !nearBody && !nearLanding) return;
+            const text = CombatBot.getCleanEntityName(entity);
+            if (egg) readEgg(columns, entity, point, text, this.maxEggHp);
+            if (!nearBody && !nearLanding) return;
+            const offset = nearBody ? flat(point, position) : Infinity;
+            const owner = slayerOwner(text);
+            if (owner === username && offset < 1.5) owned = true;
+            if (owner && owner !== username) {
+                if (offset < 0.9) otherOwner = true;
+                foreign.push(point);
+            } else if (BROODFATHER.test(text) || CONJOINED.test(text)) {
+                if (!isBroodLabel(text, this.tier)) foreign.push(point);
+                else if (offset > 1.5) {
+                    // Our own nameplate can still be at the previous landing for several ticks.
+                    if (entity.getId() !== this.labelId) foreign.push(point);
+                } else if (offset < closestLabel) {
+                    labelId = entity.getId();
+                    closestLabel = offset;
+                    secondForm = CONJOINED.test(text);
                 }
-            } else if (scanEggs && dy >= 6 && dy <= 12 && offset <= 4.5) {
-                readEgg(columns, entity, point, CombatBot.getCleanEntityName(entity), this.maxEggHp);
             }
         };
         for (const stand of world.getEntitiesOfClass(ArmorStandEntity, area)) read(stand);
         for (const display of world.getEntitiesOfClass(TextDisplay, area)) read(display);
+        if (owned && labelId != null) this.labelId = labelId;
         this.ownerMismatch = otherOwner && !owned;
         if (this.ownerMismatch) {
             this.anchor = null;
+            this.labelId = null;
             this.conjoined = false;
             return this.endWave();
         }
         if (this.tier === 'V' && (secondForm || CONJOINED.test(CombatBot.getCleanEntityName(boss)))) this.conjoined = true;
         if (this.conjoined || !this.maxEggHp) return this.endWave();
 
-        if (!this.anchor || flat(this.anchor, position) > 0.75 || Math.abs(this.anchor.y - position.y) > 0.2) {
-            this.anchor = position;
-            this.stationaryAt = now;
-            this.webAt = 0;
-        }
-        if (now - this.stationaryAt >= 1750 && now - this.webAt <= 2500) this.beginWave(now);
+        if (this.web && now - this.stationaryAt >= 1750 && now - this.web.at <= 2500 && nearWeb(position, this.web)) this.beginPreAim(now);
         if (!columns.size && !this.waitUntil) return;
         const next = new Map();
+        let nest = position;
         columns.forEach(({ point, entity, hp, seconds }) => {
-            if (foreign.some((other) => flat(point, other) < flat(point, position) + 0.5)) return;
+            const base = aboveNest(point, position) ? position : landing;
+            if (foreign.some((other) => flat(point, other) < flat(point, base) + 0.5)) return;
             const id = entity.getId();
             // A stale timer display can linger after the hatch. Leave room for server lag.
             let hatches = this.hatchTimes.get(id) ?? Infinity;
@@ -174,6 +191,7 @@ export class TarantulaTracker {
                 this.hatchTimes.set(id, hatches);
             }
             if (now >= hatches) return;
+            if (base === landing) nest = landing;
             const previous = this.eggs.get(id);
             const health = hp ?? previous?.hp ?? this.maxEggHp;
             const shots = updateShots(previous, health, now);
@@ -182,15 +200,19 @@ export class TarantulaTracker {
         });
         this.eggs = next;
         if (next.size) {
-            this.beginWave(now);
+            if (this.shootAt == null) {
+                // Early sacs replace the remaining pre-aim delay once, including when the warning was missed.
+                this.shootAt = this.preAimAt == null || now < this.preAimAt ? now + this.clickDelay() : now;
+                this.landing = nest;
+            }
             this.waitUntil = now + EGG_GRACE_MS;
         } else {
             if (now >= this.waitUntil) return this.endWave();
             // Keep the current phase across a brief gap in marker updates, even if the delay expires.
-            if (this.waitUntil <= now + EGG_GRACE_MS) return;
+            if (this.shootAt != null) return;
         }
-        this.shooting = now >= this.shootAt;
-        if (this.shooting && !next.size && this.bats) this.trackBats(boss);
+        this.aiming = now >= (this.shootAt ?? this.preAimAt);
+        if (this.aiming && !next.size && this.bats) this.trackBats(boss);
     }
 
     selectEggShot() {

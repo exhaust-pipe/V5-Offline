@@ -110,7 +110,8 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 刷怪阶段优先攻击 Slayer 小 Boss，V 级还会识别骷髅形态的 Primordial Jockey。进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
 
-- I–II 级全程近战。III–V 级每轮 `Web of Lies` 首次检测到孵化提示、Boss 停驻时新出现的蛛网或头顶的卵囊时，模块会抽取一次 `Slayer Action Delay (s)`。等待期间照常近战、追击和走位，延迟结束后才切弓。同一轮的后续提示和新增卵囊不会重新计时。若约 6 秒仍未发现卵囊，本轮等待结束。
+- I–II 级全程近战。III–V 级每轮 `Web of Lies` 收到孵化提示或检测到停驻的 Boss 附近有新蛛网时，开始计算 `Slayer Action Delay (s)`。期间照常近战、追击和走位，到时切弓预瞄。若约 6 秒仍未发现卵囊，本轮等待结束。
+- 卵囊提前出现或未收到预瞄信号时，只等一次 `Slayer Click Delay (ms)` 就切弓射击。已在预瞄时直接瞄准卵囊。同一轮的重复提示、连续跳跃和新增卵囊不会重置计时。Boss 重跳到玩家附近时，模块会检查新落点上方，并继续追踪已经确认的卵囊。
 - 多个可见卵囊两两相距小于 0.5 格时，优先朝它们的中心射击。中心被挡时改为单独瞄准。HUD 中的 `6+6 HP` 表示同时瞄准两个各有 6 点血的卵囊。模块会分别记录每个卵囊的预计伤害，按实际剩余血量补射。
 - `Egg Sacs` 显示剩余卵囊数量和当前目标的血量。III、IV、V 级每轮分别有 2、3、4 个卵囊，每个分别有 3、6、9 点血。模块会优先选短弓，参考弓的物品说明、Duplex 和已射出的箭估算所需箭数。推荐 [Mosquito Shortbow](https://hypixelskyblock.minecraft.wiki/w/Mosquito_Shortbow) 或 [Spider Shortbow](https://hypixelskyblock.minecraft.wiki/w/Spider_Shortbow)。普通弓会拉满再放箭。
 - 看到 `Moving to see Egg Sacs` 时，模块会尝试沿墙移动，在 6 格内寻找能看见卵囊的安全位置。切弓时会停止近战追击和绕障。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。

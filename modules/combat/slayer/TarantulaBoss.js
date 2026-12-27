@@ -67,7 +67,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
             return super.fightTarget(null);
         }
         const distance = CombatBot.getDistanceToPlayer(position);
-        if (this.tracker.shooting) return this.shootEggs(target.toMC(), position, distance, now);
+        if (this.tracker.aiming) return this.shootEggs(target.toMC(), position, distance, now);
         this.gear.putAwayBow();
         this.config.boss = this.tracker.conjoined ? 'Conjoined Brood' : 'Tarantula Broodfather';
         this.status = this.config.boss + ' melee';
@@ -93,7 +93,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
             if (this.gear.pending?.key === 'slam') this.status = "Giant's Slam";
             return true;
         }
-        if (!this.gear.equipBow(now)) {
+        if (!this.gear.equipBow(now, tracker.eggs.size > 0)) {
             this.status = 'Missing hotbar bow';
             return true;
         }

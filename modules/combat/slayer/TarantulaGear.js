@@ -7,6 +7,8 @@ import { findAbilitySlot } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
 
 const isBow = (item) => item && item.type.getRegistryName() === 'minecraft:bow';
+const BOW_AIM_COS = Math.cos((1.5 * Math.PI) / 180);
+const GROUP_AIM_COS = Math.cos((0.5 * Math.PI) / 180);
 
 function findBow(combatSlot) {
     const inventory = Player.getInventory();
@@ -56,15 +58,17 @@ export class TarantulaGear extends SlayerGear {
         this.drawFailedUntil = 0;
     }
 
-    equipBow(now) {
+    equipBow(now, eggsReady) {
+        const firstSwap = !this.bow;
         if (this.bow) {
             const item = Player.getInventory().getStackInSlot(this.bow.slot);
             if (!isBow(item) || ChatLib.removeFormatting(item.getName()) !== this.bow.name) this.putAwayBow();
         }
         this.bow ??= findBow(this.config.combatSlot);
         if (!this.bow) return false;
-        if (!ensureHeldSlot(this.bow.slot)) {
-            this.releaseBow();
+        this.bow.held = ensureHeldSlot(this.bow.slot);
+        // The first switch straight from melee to live sacs has already waited for the click delay.
+        if (!this.bow.held && !(firstSwap && eggsReady)) {
             this.cooldowns.bow = Math.max(this.cooldowns.bow || 0, now + this.config.clickDelay());
         }
         return true;
@@ -72,11 +76,12 @@ export class TarantulaGear extends SlayerGear {
 
     aimBow(point, fire, now, grouped = false) {
         const player = Player.getPlayer();
+        const eye = player.getEyePosition();
         // Full-draw arrows start just below the eyes and fall 0.05 blocks/tick².
-        const ticks = player.getEyePosition().distanceTo(point) / 3;
+        const ticks = eye.distanceTo(point) / 3;
         const aim = point.add(0, Math.min(0.8, 0.1 + 0.025 * ticks * (ticks - 1)), 0);
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
-        if (!fire || now < this.cooldowns.bow || now < this.drawFailedUntil) {
+        if (!this.bow.held || !fire || now < this.cooldowns.bow || now < this.drawFailedUntil) {
             this.releaseBow();
             return false;
         }
@@ -86,7 +91,9 @@ export class TarantulaGear extends SlayerGear {
             this.drawFailedUntil = now + 1500;
             return false;
         }
-        if (angleToPlayer(aim).distance >= (grouped ? 0.5 : 1.5)) return false;
+        // Yaw is undefined for sacs directly overhead after a jump onto the player.
+        const direction = aim.subtract(eye).normalize();
+        if (player.getLookAngle().dot(direction) < (grouped ? GROUP_AIM_COS : BOW_AIM_COS)) return false;
         if (this.bow.short) {
             if (player.isUsingItem()) return false;
             CombatBot.clickMouse(now, 100);
