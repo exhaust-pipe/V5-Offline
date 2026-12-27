@@ -17,6 +17,7 @@ const STATES = {
     STARTING: 'Starting in 5 seconds',
     WARP: 'Warping',
     ISLAND: 'Checking island',
+    LOBBY: 'Waiting to switch lobbies',
     TRAVEL: 'Traveling',
     PREPARE_PHONE: 'Moving phone to hotbar',
     RESTORE_GEAR: 'Restoring hotbar equipment',
@@ -45,6 +46,8 @@ export const isSlayerRunning = () => activeSlayer !== null;
 const TIERS = ['I', 'II', 'III', 'IV', 'V'];
 export const MAX_ATTEMPTS = 4;
 const MAX_NO_TARGET_ATTEMPTS = 3;
+const MAX_CLICK_DELAY_MS = 1000;
+const MAX_ACTION_DELAY_S = 5;
 const RESPONSE_TIMEOUT_MS = 15000;
 const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
@@ -132,21 +135,23 @@ export class SlayerMacro extends ModuleBase {
         this.addRangeSlider(
             'Slayer Click Delay (ms)',
             100,
-            2000,
+            MAX_CLICK_DELAY_MS,
             this.clickDelay,
             (value) => (this.clickDelay = value),
             'Random delay for menus, inventory, phone use, boss items, close-range movement and laser strafes. Melee attacks use Combat Bot CPS.'
         );
-        this.addRangeSlider(
+        const actionDelay = this.addRangeSlider(
             'Slayer Action Delay (s)',
             0,
-            10,
+            MAX_ACTION_DELAY_S,
             this.actionDelay,
             (value) => (this.actionDelay = value),
             config.immediateBoss
-                ? 'Delay in seconds for commands, travel and quest changes. Boss combat starts immediately.'
-                : 'Delay in seconds for commands, travel, slot changes and quest changes.'
+                ? 'Delay in seconds for commands, lobby switches, travel and quest changes. Boss combat starts immediately.'
+                : 'Delay in seconds for commands, lobby switches, travel, slot changes and quest changes.'
         );
+        actionDelay.step = 0.1;
+        actionDelay.precision = 1;
         this.mobRotation = this.addRotationSettings('Mob', false);
         this.config.bossRotation = this.addRotationSettings('Boss', true);
         this.addBossMovementSettings();
@@ -279,6 +284,7 @@ export class SlayerMacro extends ModuleBase {
         this.lobbyIntensity = 0;
         this.exitIntensity = 0;
         this.pendingFailsafe = null;
+        this.pendingLobbySwitch = null;
         this.lobbyHop = null;
         this.lobbyHops = 0;
         this.nextDecay = Date.now() + INTENSITY_DECAY_MS;
@@ -367,7 +373,7 @@ export class SlayerMacro extends ModuleBase {
     randomDelay(click = false) {
         const delay = click ? this.clickDelay : this.actionDelay;
         const minimum = click ? 100 : 0;
-        const maximum = click ? 2000 : 10;
+        const maximum = click ? MAX_CLICK_DELAY_MS : MAX_ACTION_DELAY_S;
         const first = Math.max(minimum, Math.min(maximum, finiteNumber(delay?.low, click ? 200 : 1)));
         const second = Math.max(minimum, Math.min(maximum, finiteNumber(delay?.high, click ? 400 : 3)));
         return (Math.min(first, second) + Math.random() * Math.abs(first - second)) * (click ? 1 : 1000);
@@ -392,7 +398,6 @@ export class SlayerMacro extends ModuleBase {
     }
 
     stopCombat() {
-        this.failsafeHopAt = null;
         this.pendingBoss = null;
         this.menuClickDelay = false;
         this.mobProgress = null;
@@ -446,22 +451,31 @@ export class SlayerMacro extends ModuleBase {
     }
 
     onServerRestart() {
-        if (this.pendingFailsafe || this.lobbyHop || !this.canSwitchLobby() || this.inBossPhase()) return false;
+        if (this.pendingFailsafe || this.pendingLobbySwitch || this.lobbyHop || !this.canSwitchLobby() || this.inBossPhase()) return false;
         this.lobbyHops = 0;
-        this.switchLobby('Server restarting.');
+        this.queueLobbySwitch('Server restarting.');
         // A boss can spawn on the way to the Hub Selector and interrupt the transfer.
         if (this.config.island === 'Hub') return false;
     }
 
-    handleFailsafe() {
-        if (!this.pendingFailsafe || this.inBossPhase()) return false;
+    handlePendingAction() {
+        if (!this.pendingFailsafe && !this.pendingLobbySwitch) return false;
+        if (this.inBossPhase()) {
+            if (this.state === STATES.LOBBY) {
+                this.lobbyHop = null;
+                this.readyAt = Date.now();
+                this.enterState(this.questVerified && this.questPhase === STATES.MOBS ? STATES.MOBS : STATES.ISLAND);
+            }
+            return false;
+        }
         if (this.pendingFailsafe === 'exit') {
             this.message('&cExit failsafe threshold reached.');
             this.toggle(false, this.isParentManaged, 'failsafe');
             return true;
         }
         if (!this.canSwitchLobby()) return false;
-        this.switchLobby('Lobby failsafe threshold reached.');
+        if (!this.pendingLobbySwitch) this.lobbyHops = 0;
+        this.queueLobbySwitch(this.pendingLobbySwitch || 'Lobby failsafe threshold reached.');
         return true;
     }
 
@@ -476,7 +490,7 @@ export class SlayerMacro extends ModuleBase {
             this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
             return;
         }
-        if (this.handleFailsafe()) return;
+        if (this.handlePendingAction()) return;
         const guiReady = this.guiStability.update();
         if (guiReady && this.guiStability.windowId > 0 && isOtherPlayerProfile(this.guiStability.guiName)) {
             if (!player.containerMenu.getCarried().isEmpty()) return;
@@ -535,6 +549,11 @@ export class SlayerMacro extends ModuleBase {
             case STATES.ISLAND:
                 this.checkIsland();
                 break;
+            case STATES.LOBBY:
+                if (this.config.island !== 'Hub' && Client.isInGui()) break;
+                this.switchLobby(this.pendingLobbySwitch);
+                this.pendingLobbySwitch = null;
+                break;
             case STATES.TRAVEL:
                 this.travel();
                 break;
@@ -586,22 +605,15 @@ export class SlayerMacro extends ModuleBase {
         return this.config.boundaryCheck(Player.getX(), Player.getY(), Player.getZ());
     }
 
-    switchLobby(reason) {
-        if (this.pendingFailsafe === 'lobby') {
-            if (this.failsafeHopAt === null) {
-                this.stopCombat();
-                this.pathPending = false;
-                this.failsafeHopAt = Date.now() + this.randomDelay();
-            }
-            if (Date.now() < this.failsafeHopAt) return;
-            this.lobbyHops = 0;
-        }
-        this.switchIslandLobby(reason);
+    queueLobbySwitch(reason) {
+        this.stopCombat();
+        this.pathPending = false;
+        this.pendingLobbySwitch = reason;
+        this.transition(STATES.LOBBY);
     }
 
-    switchIslandLobby(reason) {
+    switchLobby(reason) {
         if (++this.lobbyHops > MAX_ATTEMPTS) return this.fail(`Could not find another ${this.config.island} lobby.`);
-        this.stopCombat();
         this.questVerified = false;
         this.warpAttempts = 0;
         this.lobbyHop = { previous: getLobbyId(), returning: false };
@@ -615,13 +627,13 @@ export class SlayerMacro extends ModuleBase {
                 if (getArea() === 'Hub') {
                     this.lobbyHop.returning = true;
                     this.warpTo(this.warpCommand());
-                } else if (Date.now() >= this.deadline) this.switchIslandLobby('Hub transfer timed out.');
+                } else if (Date.now() >= this.deadline) this.queueLobbySwitch('Hub transfer timed out.');
                 return;
             }
             if (this.onIsland()) {
                 const current = getLobbyId();
                 if (this.lobbyHop.previous && !current && Date.now() < this.readyAt + 2000) return;
-                if (current && current === this.lobbyHop.previous) return this.switchIslandLobby('Returned to the same lobby.');
+                if (current && current === this.lobbyHop.previous) return this.queueLobbySwitch('Returned to the same lobby.');
                 this.lobbyHop = null;
             }
         }
@@ -650,7 +662,8 @@ export class SlayerMacro extends ModuleBase {
         this.pathPending = false;
         this.pathAttempts = 0;
         this.pathFromPlayer = fromPlayer;
-        this.transition(STATES.TRAVEL, minimum);
+        if (this.state === STATES.LOBBY && !minimum) this.enterState(STATES.TRAVEL);
+        else this.transition(STATES.TRAVEL, minimum);
     }
 
     travel() {
@@ -1215,7 +1228,7 @@ export class SlayerMacro extends ModuleBase {
         this.lastCompletedAt = Date.now();
         OverlayManager.incrementTrackedValue(this.oid, 'bossesSlain');
         this.questPhase = null;
-        if (!this.pendingFailsafe && this.checkPopulation('completed')) return;
+        if (!this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('completed')) return;
         if (this.autoSlayer.afterSuccess) return this.startCombat(STATES.MOBS, true);
         this.questVerified = false;
         this.beginMenu(true);
@@ -1244,6 +1257,7 @@ export class SlayerMacro extends ModuleBase {
     onWorldChange() {
         if (!this.enabled) return;
         this.lobbyIntensity = 0;
+        this.pendingLobbySwitch = null;
         if (this.pendingFailsafe === 'lobby') this.pendingFailsafe = null;
         const starting = this.state === STATES.STARTING;
         this.stopCombat();

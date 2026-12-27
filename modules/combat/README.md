@@ -24,7 +24,8 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
 - `Extra Boss Movement` 默认开启。距离小于 1.5 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 3 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 1–5 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
-- `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。等待 Soulcry 或 ME SMASH HEAD 就绪时可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
+- `Slayer Action Delay (s)` 可设为 0–5 秒，步长 0.1 秒，默认在 1–3 秒之间随机取值。发送命令、赶路、切换任务和换厅时使用此延迟。
+- `Slayer Click Delay (ms)` 可设为 100–1000 毫秒，默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。等待 Soulcry 或 ME SMASH HEAD 就绪时可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 刷怪时，在同一优先级内先攻击准星下的有效目标。当前目标仍可近战时保持锁定，否则优先攻击近战范围内最近的可见目标，即使正在寻路也会切换。近战距离会检查玩家眼睛到目标碰撞箱的距离，避免隔着栅栏过早停止寻路。
 - 陷入四面受阻的 1×1 坑且无法直接攻击时，会根据跳跃提升、头顶空间和落脚点选择出口。卡住 1.5 秒或寻路失败时，会尝试跳上相邻平台、沿原路线绕开障碍，或在前后左右 3 格内寻找能走到的起跳点。
@@ -56,7 +57,9 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
 
-在 Crypts 和 Ruins 通过 Hub Selector 换厅。在 Moonglade Marsh 则先执行 `/warp hub`，再用 `/warp galatea` 返回。Enderman 满足换厅条件后会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`，再执行 `/warp hub` 并返回末地。等待时若生成 Boss，先打完 Boss 再重新计时。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
+三种 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。等待期间若生成 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
+
+Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 和末地先执行 `/warp hub`，再用 `/warp galatea` 或相应的末地传送命令返回。换厅只清空换厅值，保留退出值。末影人寻路时，从下方列出的末地传送门或任一 Hideout 传送门进入目标区域的预期传送不增加退出值。
 
 ## 自动部署、治疗与 Vitality
 
@@ -180,7 +183,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 ## 扩展其他 Slayer
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
-2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。默认经 Hub 返回目标岛屿换厅，可按需覆盖 `switchLobby(reason)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。用 `queueLobbySwitch(reason)` 请求换厅，通用层会在延迟结束后调用 `switchLobby(reason)`，默认经 Hub 返回目标岛屿。可按需覆盖 `switchLobby(reason)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
 3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。默认近战由 `fightMelee()` 调用 [SlayerTerrain](../../utils/slayer/SlayerTerrain.js) 检查视线和落脚点。专属机制结束后可回到默认近战。需要独立寻路时，参照 [AtonedHorrorBoss](slayer/AtonedHorrorBoss.js) 复用 `meleeHit()`、`moveOnTerrain()` 和 `trackForAttack()`，并通过 `isMeleeStepSafe()` 排除危险位置。
 4. 通用部署和治疗由 [SlayerGear](../../utils/slayer/SlayerGear.js) 处理，可通过 `gearClass` 指定子类来增加武器技能。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 

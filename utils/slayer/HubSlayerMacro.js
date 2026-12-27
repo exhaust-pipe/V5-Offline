@@ -86,7 +86,7 @@ export class HubSlayerMacro extends SlayerMacro {
         }
         this.players = count;
         if (this.maxPlayers > 0 && count !== null && count > this.maxPlayers) {
-            this.switchLobby();
+            this.queueLobbySwitch(`Hub has ${this.players} players (limit ${this.maxPlayers}).`);
             return true;
         }
         return stage === 'completed' && this.checkAreaPopulation();
@@ -97,11 +97,11 @@ export class HubSlayerMacro extends SlayerMacro {
             (player) => player.getUUID().version() === 4 && this.config.boundaryCheck(player.getX(), player.getY(), player.getZ())
         ).length;
         if (this.maxAreaPlayers <= 0 || this.areaPlayers <= this.maxAreaPlayers) return false;
-        this.switchLobby(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
+        this.queueLobbySwitch(`${this.config.area} has ${this.areaPlayers} players (limit ${this.maxAreaPlayers}).`);
         return true;
     }
 
-    switchLobby(reason = `Hub has ${this.players} players (limit ${this.maxPlayers}).`) {
+    switchLobby(reason) {
         if (this.config.island !== 'Hub') return super.switchLobby(reason);
         this.message(`${reason} Finding another Hub.`);
         this.questVerified = false;
@@ -125,7 +125,7 @@ export class HubSlayerMacro extends SlayerMacro {
             if (Date.now() < this.deadline) return;
             if (this.hopAttempts >= MAX_ATTEMPTS) return this.fail('Random Hub did not transfer you. Check small-Hub access.');
             this.selectorClicks = 0;
-            this.transition(SELECTOR, 0, true);
+            this.transition(SELECTOR);
         } else super.tickMenu(guiReady);
     }
 
