@@ -29,10 +29,10 @@ import './utils/SkyblockEvents';
 /* Modules */
 import './modules/loader';
 import './utils/UserScripts';
+import './utils/DeveloperModeState';
+import './gui/SettingsCleanup';
 
 import { loadSettings } from './gui/GuiSave';
 registerV5Commands();
 MacroState.setupLastMacroToggleKey();
-loadSettings();
-
-import './utils/DeveloperModeState';
+loadSettings(true);

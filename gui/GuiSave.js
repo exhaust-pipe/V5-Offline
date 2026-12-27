@@ -1,6 +1,7 @@
 import { chat } from '../utils/Chat';
 import { Color } from '../utils/Constants';
 import { getModule } from '../utils/MacroState';
+import { blockSettingsWrites, canSaveSettingsFile, finishSettingsLoad, readSettingsFile } from '../utils/SettingsFiles';
 import { getConfigFile, writeConfigFile } from '../utils/Utils';
 import { Categories } from './categories/CategorySystem';
 import { Button } from './components/Button';
@@ -19,66 +20,53 @@ const getDirectComponentParentName = (category, component) =>
 const forEachSettingComponent = (components, callback) =>
     components.forEach((component) => (component instanceof Popup ? forEachSettingComponent(component.components, callback) : callback(component)));
 
-function buildSettingsMapFromComponents() {
-    SettingsMap.clear();
+export function getComponentSettings() {
+    const settings = Object.create(null);
+    const store = (parent, title, value) => {
+        settings[parent] ??= Object.create(null);
+        settings[parent][title] = value;
+    };
+
+    const storeComponent = (parent, component) => {
+        if (component instanceof ToggleButton) store(parent, component.title, component.enabled);
+        else if (component instanceof Slider || component instanceof TextInput) store(parent, component.title, component.value);
+        else if (component instanceof MultiToggle) store(parent, component.title, component.options);
+        else if (component instanceof ColorPicker) store(parent, component.title, component.color.getRGB());
+    };
 
     Categories.categories.forEach((category) => {
         getCategoryItems(category).forEach((item) => {
-            forEachSettingComponent(item.components, (component) => {
-                const key = `${item.title}.${component.title}`;
-                storeComponentValue(key, component);
-            });
+            forEachSettingComponent(item.components, (component) => storeComponent(item.title, component));
 
             if (category.name === 'Modules') {
-                storeModuleEnabledValue(item.title);
+                const module = getModule(item.title);
+                if (module && module.showEnabledToggle !== false) store(item.title, 'Enabled', !!module.enabled);
             }
         });
 
         // SETTINGS PAGE
         if (category.directComponents) {
             category.directComponents.forEach((component) => {
-                const parentName = getDirectComponentParentName(category, component);
-                const key = `${parentName}.${component.title}`;
-                storeComponentValue(key, component);
+                storeComponent(getDirectComponentParentName(category, component), component);
             });
         }
     });
+    return settings;
 }
 
-function storeModuleEnabledValue(moduleName) {
-    const module = getModule(moduleName);
-    if (!module || module.showEnabledToggle === false) return;
-    SettingsMap.set(`${moduleName}.Enabled`, !!module.enabled);
-}
-
-function storeComponentValue(key, component) {
-    if (component instanceof Button || component instanceof Popup) return;
-    if (component instanceof ToggleButton) {
-        SettingsMap.set(key, component.enabled);
-    } else if (component instanceof Slider) {
-        SettingsMap.set(key, component.value);
-    } else if (component instanceof MultiToggle) {
-        SettingsMap.set(key, component.options);
-    } else if (component instanceof ColorPicker) {
-        SettingsMap.set(key, component.color.getRGB());
-    } else if (component instanceof TextInput) {
-        SettingsMap.set(key, component.value);
-    }
+function buildSettingsMapFromComponents() {
+    const settings = getComponentSettings();
+    SettingsMap.clear();
+    Object.keys(settings).forEach((parent) => {
+        Object.keys(settings[parent]).forEach((title) => SettingsMap.set(`${parent}.${title}`, settings[parent][title]));
+    });
+    return settings;
 }
 
 export const saveSettings = () => {
-    buildSettingsMapFromComponents();
-
-    const settings = {};
-    for (const [key, value] of SettingsMap.entries()) {
-        const [itemTitle, componentTitle] = key.split('.');
-        if (!settings[itemTitle]) {
-            settings[itemTitle] = {};
-        }
-        settings[itemTitle][componentTitle] = value;
-    }
-
-    writeConfigFile('config.json', settings);
+    if (!canSaveSettingsFile('config.json')) return;
+    const settings = buildSettingsMapFromComponents();
+    if (!writeConfigFile('config.json', settings)) chat('&cSettings were not saved. Check the V5 console and reload after fixing the error.');
 };
 
 export const applySettings = () => {
@@ -110,6 +98,10 @@ function applyModuleEnabled(moduleName, savedValue) {
     if (!module || module.showEnabledToggle === false) return;
 
     module.toggle(!!savedValue);
+    if (module.enabled !== !!savedValue) {
+        blockSettingsWrites();
+        console.error(`V5 could not restore the enabled state of ${moduleName}.`);
+    }
 }
 
 function triggerComponentCallback(parentName, component) {
@@ -125,46 +117,51 @@ function triggerComponentCallback(parentName, component) {
     }
 }
 
-export const loadSettings = () => {
-    const settings = getConfigFile('config.json');
-
-    if (!settings || Object.keys(settings).length === 0) {
-        buildSettingsMapFromComponents();
-        return;
-    }
-
+export const loadSettings = (startup = false) => {
     try {
-        migrateAutoSlayer(settings);
-        Categories.categories.forEach((category) => {
-            getCategoryItems(category).forEach((item) => {
-                const savedItemSettings = settings[item.title];
-                if (savedItemSettings) {
-                    forEachSettingComponent(item.components, (component) => {
-                        loadComponentValue(component, savedItemSettings[component.title]);
-                    });
-                }
-            });
+        const settings = readSettingsFile('config.json');
+        const saveMigratedKey = migrateAutoSlayer(settings);
+        if (Object.keys(settings).length) restoreSettings(settings);
+        else buildSettingsMapFromComponents();
 
-            if (category.directComponents) {
-                category.directComponents.forEach((component) => {
-                    const parentName = getDirectComponentParentName(category, component);
-                    const savedCategorySettings = settings[parentName];
-                    if (savedCategorySettings) {
-                        loadComponentValue(component, savedCategorySettings[component.title]);
-                    }
-                });
-            }
-        });
-
-        buildSettingsMapFromComponents();
-        mergeSavedModuleEnabledStates(settings);
-        applySettings();
+        if (startup === true) finishSettingsLoad();
+        if (saveMigratedKey) saveMigratedKey();
+        if (!canSaveSettingsFile('config.json')) chat('&cSettings are read-only. Fix the loading error and run /ct load.');
+        else if (!canSaveSettingsFile('keybinds.json')) chat('&cKeybinds are read-only. Fix keybinds.json and run /ct load.');
     } catch (e) {
-        chat(`Error loading settings: ${e}`);
+        blockSettingsWrites();
+        chat(`&cError loading settings. Saving disabled until reload: ${e}`);
         console.error('V5 Caught error' + e + e.stack);
         buildSettingsMapFromComponents();
     }
 };
+
+function restoreSettings(settings) {
+    Categories.categories.forEach((category) => {
+        getCategoryItems(category).forEach((item) => {
+            const savedItemSettings = settings[item.title];
+            if (savedItemSettings) {
+                forEachSettingComponent(item.components, (component) => {
+                    loadComponentValue(component, savedItemSettings[component.title]);
+                });
+            }
+        });
+
+        if (category.directComponents) {
+            category.directComponents.forEach((component) => {
+                const parentName = getDirectComponentParentName(category, component);
+                const savedCategorySettings = settings[parentName];
+                if (savedCategorySettings) {
+                    loadComponentValue(component, savedCategorySettings[component.title]);
+                }
+            });
+        }
+    });
+
+    buildSettingsMapFromComponents();
+    mergeSavedModuleEnabledStates(settings);
+    applySettings();
+}
 
 function migrateAutoSlayer(settings) {
     const legacy = settings['Auto Slayer'];
@@ -181,15 +178,20 @@ function migrateAutoSlayer(settings) {
         settings[name] = common;
     }
 
+    const binding = getAutoSlayerKeyMigration(legacy);
+    if (!binding) return;
+    const { module, previous } = binding;
+    module._wrappedKey.setKeyCode(previous);
+    return () => module._saveKey(module._wrappedKeyTitle, previous);
+}
+
+export function getAutoSlayerKeyMigration(legacy) {
     // Sharing a key would start two macros on the same press.
     const wolf = Array.isArray(legacy['Slayer Type']) && legacy['Slayer Type'].some((entry) => entry.enabled && entry.name === 'Wolf');
     const module = getModule(wolf ? 'Auto Wolf Slayer' : 'Auto Zombie Slayer');
     const keys = getConfigFile('keybinds.json') || {};
     const previous = keys['Toggle Auto Slayer'];
-    if (module && previous > 0 && keys[module._wrappedKeyTitle] === undefined) {
-        module._wrappedKey.setKeyCode(previous);
-        module._saveKey(module._wrappedKeyTitle, previous);
-    }
+    if (module && previous > 0 && keys[module._wrappedKeyTitle] === undefined) return { module, previous };
 }
 
 function mergeSavedModuleEnabledStates(settings) {

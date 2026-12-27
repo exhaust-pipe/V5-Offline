@@ -1,5 +1,6 @@
 import { BP, Vec3d } from './Constants';
 import { ClientboundSetActionBarTextPacket, ClientboundSystemChatPacket } from './Packets';
+import { isSettingsFile, readSettingsFile, writeSettingsFile } from './SettingsFiles';
 import { getArea } from './TabListUtils';
 
 export const mc = Client.getMinecraft();
@@ -13,13 +14,13 @@ let vitality = null;
 let vitalityBlockedUntil = 0;
 
 const readConfig = (fileName) => {
-    const content = FileLib.read(CONFIG_DIR_NAME, fileName);
-    if (!content?.trim()) return {};
-
     try {
+        if (isSettingsFile(fileName)) return readSettingsFile(fileName, {});
+        const content = FileLib.read(CONFIG_DIR_NAME, fileName);
+        if (!content?.trim()) return {};
         return JSON.parse(content);
     } catch (error) {
-        console.error('V5 Caught error' + error + error.stack);
+        console.error(`V5 failed to read ${fileName}: ${error}\n${error.stack}`);
         return {};
     }
 };
@@ -44,11 +45,14 @@ export function getConfigFileCached(fileName, ttl = 5000) {
 
 export function writeConfigFile(fileName, data) {
     try {
-        FileLib.write(CONFIG_DIR_NAME, fileName, JSON.stringify(data, null, 2), true);
+        if (isSettingsFile(fileName)) {
+            data = writeSettingsFile(fileName, data);
+            if (!data) return false;
+        } else FileLib.write(CONFIG_DIR_NAME, fileName, JSON.stringify(data, null, 2), true);
         configCache.set(fileName, { data, timestamp: Date.now() });
         return true;
     } catch (error) {
-        console.error('V5 Caught error' + error + error.stack);
+        console.error(`V5 failed to save ${fileName}: ${error}\n${error.stack}`);
         return false;
     }
 }

@@ -16,19 +16,14 @@ const loadDeveloperModeState = () => {
     loadedFromDisk = true;
 
     try {
-        if (!FileLib.exists(CONFIG_ROOT, STATE_FILE)) {
-            developerModeEnabled = false;
-            saveDeveloperModeState();
-            return developerModeEnabled;
-        }
+        if (!FileLib.exists(CONFIG_ROOT, STATE_FILE)) return false;
 
         const raw = FileLib.read(CONFIG_ROOT, STATE_FILE);
-        const payload = JSON.parse(raw || '{}');
+        const payload = JSON.parse(raw);
         developerModeEnabled = !!payload.enabled;
     } catch (e) {
         developerModeEnabled = false;
         console.error('V5 developer mode state read failed:', e);
-        saveDeveloperModeState();
     }
 
     return developerModeEnabled;
