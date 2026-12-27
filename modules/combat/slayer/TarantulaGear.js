@@ -30,6 +30,8 @@ export function canShootEgg(eye, point, player) {
     if (!isLineClear(eye, point, player)) return false;
     // At a ledge the eyes can clear the lip while the arrow hits it on its first tick.
     const start = eye.add(0, -ARROW_OFFSET, 0);
+    // A close sac can be hit before the arrow reaches the wall behind it.
+    if (start.distanceTo(point) <= ARROW_SPEED) return isLineClear(start, point, player);
     const velocity = bowAim(eye, point).subtract(eye).normalize().scale(ARROW_SPEED);
     return isLineClear(start, start.add(velocity), player);
 }

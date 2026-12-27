@@ -14,7 +14,7 @@ const EGG_LABEL_GRACE_MS = 2000;
 const BROODFATHER = /\b(tarantula|primordial) broodfather(?:\s+([ivx]+)\b)?/i;
 const CONJOINED = /\bconjoined brood\b|^dinnerbone$/i;
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const aboveNest = (point, base) => point.y - base.y >= 6 && point.y - base.y <= 12 && Math.abs(point.x - base.x) <= 4.5 && Math.abs(point.z - base.z) <= 4.5;
+const aboveNest = (point, base) => point.eyeY >= base.y && point.y <= base.y + 12 && Math.abs(point.x - base.x) <= 4.5 && Math.abs(point.z - base.z) <= 4.5;
 const nearWeb = (base, web) =>
     Math.abs(web.x - Math.floor(base.x)) <= 3 && Math.abs(web.z - Math.floor(base.z)) <= 3 && Math.abs(web.y - Math.floor(base.y)) <= 1;
 
@@ -147,6 +147,8 @@ export class TarantulaTracker {
             if (!point) return;
             const nearBody = Math.abs(point.y - position.y) <= 5;
             const nearLanding = landing && Math.abs(point.y - landing.y) <= 5;
+            // Under a low ceiling the sac can be above the boss even when its armor stand starts below it.
+            if (scanEggs) point.eyeY = entity.getEyeY();
             const egg = scanEggs && (aboveNest(point, position) || (landing && aboveNest(point, landing)));
             if (!egg && !nearBody && !nearLanding) return;
             const text = CombatBot.getCleanEntityName(entity);

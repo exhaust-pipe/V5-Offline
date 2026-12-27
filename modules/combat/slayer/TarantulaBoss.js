@@ -1,4 +1,4 @@
-import { SpiderEntity, Vec3d } from '../../../utils/Constants';
+import { ArmorStandEntity, SpiderEntity, Vec3d } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Movement } from '../../../utils/player/Movement';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
@@ -111,11 +111,25 @@ export class TarantulaBoss extends GenericSlayerBoss {
             this.status = 'Missing hotbar bow';
             return true;
         }
-        const fire = shot ? shot.fire : !!bat;
+        const fire = shot ? shot.fire && !this.backOffStand(shot) : !!bat;
         if (this.gear.aimBow(aim, fire, now, shot && shot.targets.length > 1) && shot) {
             for (const egg of shot.targets) egg.shots.push({ damage: this.gear.bow.damage, until: now + 600 });
         }
         if (now < this.gear.drawFailedUntil) this.status = 'Cannot draw bow (check arrows)';
+        return true;
+    }
+
+    backOffStand(shot) {
+        if (this.gear.drawStarted) return false;
+        // A right click on a nearby, pickable sac stand interacts with it instead of using the bow.
+        const aimed = Player.lookingAt();
+        const stand = aimed instanceof Entity && aimed.toMC();
+        if (!(stand instanceof ArmorStandEntity) || !shot.targets.some((egg) => egg.id === stand.getId())) return false;
+        const player = Player.getPlayer();
+        if (player.onGround()) {
+            const point = CombatBot.getTargetPosition(stand);
+            this.terrain.keepDistance(point, CombatBot.getDistanceToPlayer(point).distanceFlat, player.entityInteractionRange() + stand.getBbWidth(), false);
+        }
         return true;
     }
 
