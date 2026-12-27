@@ -7,7 +7,7 @@ import { Rotations as PathRotations } from '../../utils/pathfinder/PathWalker/Pa
 import { Movement } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { Raytrace } from '../../utils/Raytrace';
-import { findWalkExit } from '../../utils/slayer/SlayerMovement';
+import { findWalkExit, stride, WALK } from '../../utils/slayer/SlayerMovement';
 import { SlayerTerrain } from '../../utils/slayer/SlayerTerrain';
 
 const STATES = {
@@ -298,7 +298,8 @@ class Combat extends ModuleBase {
         const { preferMelee, moveInMelee, recover } = this.externalTargetOptions;
         if (this.mobExit && this.keepTargetDuringJump()) return this.moveToMobExit(false);
         const acquiring = !this.target;
-        const direct = !preferMelee && !moveInMelee && Aote.originalSlot === -1;
+        const canApproach = !moveInMelee && Aote.originalSlot === -1;
+        const direct = canApproach && !preferMelee;
         let melee = null;
         if (preferMelee && this.targets.length && (acquiring || !this.keepTargetDuringJump())) melee = this.bestMeleeTarget();
         if (!melee && acquiring) this.setTarget(this.bestTarget());
@@ -327,14 +328,27 @@ class Combat extends ModuleBase {
 
         const distance = this.getDistanceToPlayer(position);
         const detour = this.needsDetour(position, distance);
-        if (acquiring && preferMelee) return this.startPath(position);
         if (this.isPursuitStalled(distance.distance)) {
             this.blacklistTarget(this.target);
             this.setTarget(null);
             return;
         }
 
-        if (this.state === STATES.PATHING) {
+        const pathing = this.state === STATES.PATHING;
+        const close = !pathing && canApproach && distance.distance <= this.attackRange + 0.35;
+        if (!detour && !recover && (close || preferMelee)) {
+            if (this.canWalkIntoReach(position, distance)) {
+                if (pathing) this.cancelPath();
+                return this.engage(position, distance);
+            }
+            if (close && this.terrain.stepIntoView(this.target, false, this.getMeleeReach(true), { slide: true })) {
+                this.setState(STATES.FIGHTING);
+                this.trackTarget();
+                return;
+            }
+        }
+
+        if (pathing) {
             if (
                 direct &&
                 !this.externalTargetOptions.useInteractionRange &&
@@ -364,12 +378,7 @@ class Combat extends ModuleBase {
             return;
         }
 
-        if (direct && !detour && !recover && distance.distance <= this.attackRange && this.terrain.stepIntoView(this.target, false, this.getMeleeReach(true))) {
-            this.setState(STATES.FIGHTING);
-            this.trackTarget();
-            return;
-        }
-        if (detour || this.needsPath(distance)) return this.startPath(position);
+        if ((acquiring && preferMelee) || detour || this.needsPath(distance)) return this.startPath(position);
 
         this.engage(position, distance);
     }
@@ -378,12 +387,12 @@ class Combat extends ModuleBase {
         return distance.distanceFlat > 2.8 && this.crossesAvoidPoint(position);
     }
 
-    needsPath(distance) {
+    needsPath(distance, checkSight = true) {
         const pathThreshold = this.state === STATES.FIGHTING ? this.pathfindingThreshold + 2 : this.pathfindingThreshold;
         return (
             this.externalTargetOptions.recover ||
             distance.distanceFlat > pathThreshold ||
-            !this.canSeeTarget(this.target) ||
+            (checkSight && !this.canSeeTarget(this.target)) ||
             (distance.distance > this.attackRange && Math.abs(distance.distanceY) > 2.5)
         );
     }
@@ -391,7 +400,7 @@ class Combat extends ModuleBase {
     tryMobExit(player, position) {
         const previous = this.mobExit;
         const { findMobExit, recover } = this.externalTargetOptions;
-        const blocked = this.state === STATES.PATHING && this.blockedApproach && player.horizontalCollision;
+        const blocked = this.state === STATES.PATHING && (this.blockedApproach || findMobExit) && player.horizontalCollision && Aote.originalSlot === -1;
         if (!previous && !findMobExit && !blocked) return false;
         const now = Date.now();
         if (previous) {
@@ -404,13 +413,15 @@ class Combat extends ModuleBase {
         }
         if (!player.onGround()) return false;
         const retry = previous && (previous.takeoff || player.getY() < previous.y - 0.5);
-        const search = !!retry || ((blocked || this.state === STATES.BLOCKED || recover) && now >= this.nextExitSearch);
+        const stuck = !!retry || this.state === STATES.BLOCKED || recover;
+        const search = !!retry || ((blocked || stuck) && now >= this.nextExitSearch);
         if (search) this.nextExitSearch = now + 750;
         const path = search && this.state === STATES.PATHING ? Pathfinder.getResult()?.path : null;
-        if (findMobExit) this.mobExit = findMobExit(player, position, (point) => this.isRoamPositionSafe(point), previous, search, path);
-        else if (path) this.mobExit = findWalkExit(player, path, this.terrain.safeStep);
-        if (!this.mobExit) return false;
+        let exit = path && (!findMobExit || !stuck) ? findWalkExit(player, path, this.terrain.safeStep) : null;
+        if (!exit && findMobExit) exit = findMobExit(player, position, (point) => this.isRoamPositionSafe(point), previous, search && stuck, path);
+        if (!exit) return false;
         this.cancelPath();
+        this.mobExit = exit;
         this.setState(STATES.IDLE);
         this.pursuitProgress = null;
         this.moveToMobExit(!this.mobExit.walkUntil);
@@ -433,7 +444,6 @@ class Combat extends ModuleBase {
         Rotations.stop();
         this.trackedTarget = null;
         this.target = target;
-        if (!this.externalTargetOptions.findMobExit) this.mobExit = null;
         this.pursuitProgress = null;
         this.nextAttackAt = 0;
         this.resetTravelClicks();
@@ -470,6 +480,29 @@ class Combat extends ModuleBase {
     getMeleeReach(useInteractionRange = this.externalTargetOptions.useInteractionRange) {
         if (useInteractionRange) return Math.min(this.attackRange + 0.35, Player.getPlayer().entityInteractionRange());
         return this.attackRange + 0.5;
+    }
+
+    getMeleeGap(target) {
+        const entity = target.toMC ? target.toMC() : target;
+        return Math.sqrt(entity.getBoundingBox().distanceToSqr(Player.getPlayer().getEyePosition())) - this.getMeleeReach(true);
+    }
+
+    canWalkIntoReach(position, distance) {
+        const flat = distance.distanceFlat;
+        if (!flat || flat > PATH_HANDOFF_DISTANCE || this.mobExit || Aote.originalSlot !== -1) return false;
+        if (this.state === STATES.PATHING && this.blockedApproach) return false;
+        const player = Player.getPlayer();
+        // A low wall can hide a spider's eyes while leaving a hit visible from the end of the stride.
+        if (!player.onGround() || this.needsPath(distance, false)) return false;
+        const gap = this.getMeleeGap(this.target);
+        if (gap <= 0 || gap >= flat) return false;
+        const dx = (position.x - player.getX()) / flat;
+        const dz = (position.z - player.getZ()) / flat;
+        // The path goes to the mob's feet, but a visible hit just inside its hitbox can be closer.
+        const length = gap + 0.15;
+        if (stride(player, dx, dz, length, 0.65, false, this.terrain.safeStep) !== WALK) return false;
+        const eye = player.getEyePosition().add(dx * length, 0, dz * length);
+        return !!this.terrain.hit(this.target, this.getMeleeReach(true), eye);
     }
 
     trackTarget(aim = null) {
@@ -514,11 +547,7 @@ class Combat extends ModuleBase {
         const move = this.externalTargetOptions.moveInMelee;
         if (typeof move !== 'function' || !move(this.target, position, distance)) {
             if (hit || this.crossesAvoidPoint(position)) this.terrain.hold();
-            else {
-                const entity = this.target.toMC ? this.target.toMC() : this.target;
-                const gap = Math.sqrt(entity.getBoundingBox().distanceToSqr(Player.getPlayer().getEyePosition())) - this.getMeleeReach(true);
-                if (!this.terrain.approach(position, false, false, gap)) return this.startPath(position, true);
-            }
+            else if (!this.terrain.approach(position, false, false, this.getMeleeGap(this.target))) return this.startPath(position, true);
         }
 
         const attackDistance = hit ? hit.distance : distance.distance;
@@ -684,6 +713,7 @@ class Combat extends ModuleBase {
     cancelPath() {
         this.pathToken++;
         this.pathTargetPosition = null;
+        if (!this.externalTargetOptions.findMobExit) this.mobExit = null;
         if (this.state === STATES.PATHING || this.state === STATES.ROAMING || Pathfinder.isPathing()) Pathfinder.resetPath();
     }
 
@@ -809,7 +839,12 @@ class Combat extends ModuleBase {
         const inReach = (target) => {
             const position = this.getTargetPosition(target);
             if (!position) return null;
-            if (target !== aimed && this.externalTargetOptions.recover && this.sameTarget(target, this.target)) return null;
+            if (target !== aimed && this.externalTargetOptions.recover && this.sameTarget(target, this.target)) {
+                // At low frame rates a visible mob can be within reach before the camera finishes turning.
+                if (!Rotations.isTrackingEntity(this.target)) return null;
+                const turn = Rotations.getTargetShift({ yaw: Player.getYaw(), pitch: Player.getPitch() });
+                if (turn <= Rotations.getPrecision()) return null;
+            }
             const hit = this.terrain.hit(target, reach, eyes, () => this.isAimedAt(target, reach));
             if (!hit) return null;
             const distance = this.getDistanceToPlayer(position);

@@ -90,7 +90,7 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
 export function findWalkExit(player, path, safeStep) {
     if (!path || !path.length) return null;
     const floor = player.getY();
-    const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 1.5);
+    const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 2);
     if (index < 0) return null;
     const body = player.getBoundingBox();
     const world = World.getWorld();
@@ -151,6 +151,10 @@ const VERTICAL = Direction.UP.getAxis();
 const STEP = 0.4;
 const NO_ENTITY_COLLISIONS = java.util.Collections.emptyList();
 
+export function clipMotion(player, motion, body = player.getBoundingBox()) {
+    return net.minecraft.world.entity.Entity.collideBoundingBox(player, motion, body, World.getWorld(), NO_ENTITY_COLLISIONS);
+}
+
 export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null, slide = false) {
     const player = Player.getPlayer();
     const world = World.getWorld();
@@ -173,7 +177,7 @@ export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, vi
         } else {
             if (!motion) break;
             // Facing the boss can angle every available key combination into a corridor wall.
-            const delta = net.minecraft.world.entity.Entity.collideBoundingBox(player, motion, origin.move(x, dy, z), world, NO_ENTITY_COLLISIONS);
+            const delta = clipMotion(player, motion, origin.move(x, dy, z));
             const advance = delta.horizontalDistance();
             if (advance < STEP / 2) break;
             x += delta.x();

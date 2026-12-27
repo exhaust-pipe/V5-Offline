@@ -1,10 +1,12 @@
 import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../Constants';
 import { Movement } from '../player/Movement';
 import { clamp } from '../Utils';
-import { BLOCKED, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
+import { BLOCKED, clipMotion, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
 
 const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
 const STANDING = net.minecraft.world.entity.Pose.STANDING;
+const VIEW_STEPS = [0.15, 0.35, 0.65, 1.2];
+const SLIDE_STEPS = [...VIEW_STEPS, 1.6];
 
 export function setSneak(pressed) {
     // With toggle sneak, another press flips the state and releasing the key alone does nothing.
@@ -67,20 +69,33 @@ export class SlayerTerrain {
         return null;
     }
 
-    stepIntoView(target, sneak, reach, blocker = null, distances = [0.15, 0.35, 0.65, 1.2]) {
+    stepIntoView(target, sneak, reach, { blocker = null, slide = false, distances } = {}) {
         const player = Player.getPlayer();
         const entity = target.toMC ? target.toMC() : target;
         const box = entity.getBoundingBox();
-        if (!player.onGround() || box.distanceToSqr(player.getEyePosition()) > reach * reach) return false;
+        if (!player.onGround()) return false;
+        const gap = Math.sqrt(box.distanceToSqr(player.getEyePosition())) - reach;
+        if (gap > 0 && !slide) return false;
         const options = movementDirections();
-        for (const distance of distances) {
+        const steps = distances ?? (slide ? SLIDE_STEPS : VIEW_STEPS);
+        for (const distance of steps) {
+            if (distance < gap) continue;
             for (const dir of options) {
-                const point = { x: player.getX() + dir.x * distance, y: player.getY(), z: player.getZ() + dir.z * distance };
+                let dx = dir.x * distance;
+                let dz = dir.z * distance;
+                if (slide) {
+                    // The near face can be in reach before a visible hit point is, so keep sliding along the wall.
+                    const delta = clipMotion(player, new Vec3d(dx, 0, dz));
+                    dx = delta.x();
+                    dz = delta.z();
+                    if (!dx && !dz) continue;
+                }
+                const point = { x: player.getX() + dx, y: player.getY(), z: player.getZ() + dz };
                 const eye = this.eye(sneak, point);
                 const hit = this.hit(target, reach, eye);
                 if (!hit) continue;
                 if (blocker && (blocker.contains(eye) || blocker.clip(eye, hit.aim || entity.getEyePosition()).isPresent())) continue;
-                if (stride(player, dir.x, dir.z, distance, 0.65, false, this.safeStep) !== WALK) continue;
+                if (stride(player, dx / distance, dz / distance, distance, 0.65, false, this.safeStep) !== WALK) continue;
                 Client.setKey('sprint', false);
                 Movement.setKeysForStraightLine(dir.turn, false, false);
                 return true;

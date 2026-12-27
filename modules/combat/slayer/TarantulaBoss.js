@@ -7,7 +7,7 @@ import { TarantulaGear } from './TarantulaGear';
 import { isBroodLabel, TarantulaTracker } from './TarantulaTracker';
 
 const EGG_HEALTH = { III: 3, IV: 6, V: 9 };
-const BOW_STEPS = [0.5, 1.2, 2.4, 4, 6];
+const BOW_SIGHT = { slide: true, distances: [0.5, 1.2, 2.4, 4, 6] };
 
 // A nameplate can be closer to the cave spider or skeleton riding the attackable body.
 export function spiderBody(target) {
@@ -75,7 +75,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
     }
 
     shootEggs(boss, position, distance, now) {
-        if (Pathfinder.isPathing()) CombatBot.cancelPath();
+        if (Pathfinder.isPathing() || CombatBot.mobExit) CombatBot.cancelPath();
         CombatBot.setState('EGGS');
         pauseMelee();
         this.meleeMovement?.reset();
@@ -107,7 +107,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
     moveForBow(position, distance) {
         if (distance > 8) return this.terrain.approach(position, false, false);
         for (const egg of this.tracker.eggs.values()) {
-            if (this.terrain.stepIntoView(egg.entity, false, 24, null, BOW_STEPS)) return;
+            if (this.terrain.stepIntoView(egg.entity, false, 24, BOW_SIGHT)) return;
         }
         if (distance < 6) this.terrain.keepDistance(position, distance, 6);
     }

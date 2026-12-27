@@ -28,6 +28,8 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - `Slayer Click Delay (ms)` 默认在 200–400 毫秒之间随机取值，适用于菜单、背包、电话和 Boss 战中的物品。一般技能在切槽或准备就绪后等一次再右键，右键后再等一次才恢复攻击或使用下一件物品。自动治疗在切到治疗物品后和右键后各独立抽取一次延迟，分别等待各自的一半。等待 Soulcry 或 ME SMASH HEAD 就绪时可以继续近战。短弓切槽和连续射击也遵守此间隔，近战沿用 Combat Bot 的点击速度。
 - Combat Bot 近战时仍按 `Target Lock Jitter` 设置随机移动准星。偏移会超出碰撞箱时，只收回越界的部分，尽量保留另一个方向的移动。平滑转向时限制俯仰速度。将偏移设为 0 可关闭随机移动。短弓仍单独瞄准。
 - 刷怪时，在同一优先级内先攻击准星下的有效目标。当前目标仍可近战时保持锁定，否则优先攻击近战范围内最近的可见目标，即使正在寻路也会切换。近战距离会检查玩家眼睛到目标碰撞箱的距离，避免隔着栅栏过早停止寻路。
+- 刷怪和追击常规 Boss 时，如果走几步就能在矮墙前命中，会提前结束寻路，走到攻击范围内。遇到栅栏挡路时，会沿原路线寻找能步行到达的拐点。
+- Combat Bot、Slayer 刷怪和常规 Boss 近战优先直走。换怪或目标横移时，如果正面受阻，会尝试沿墙走一小步再攻击。刷怪时，若当前目标已在近战范围内且有可见的攻击点，会等视角转向目标，避免低帧率下误触发脱困跳跃。
 - 陷入四面受阻的 1×1 坑且无法直接攻击时，会根据跳跃提升、头顶空间和落脚点选择出口。卡住 1.5 秒或寻路失败时，会尝试跳上相邻平台、沿原路线绕开障碍，或在前后左右 3 格内寻找能走到的起跳点。
 - 连续 10 秒没有明显位移、目标受伤或击杀时，会尝试返回刷怪区。原地跳跃和反复换怪不会重置计时。若返回刷怪区连续寻路失败 4 次，会尝试传送到对应岛屿后再返回。传送重试耗尽时会提示并停止。
 - 跳跃造成的短暂高度差或视线遮挡不会触发重新选怪。落地后立即重新判断，离地保护最长 1.5 秒。怪物死亡、离开区域或出现优先目标时仍会正常换怪。
@@ -107,7 +109,7 @@ T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.c
 
 - I–II 级全程近战。III–V 级遇到 `Web of Lies` 时，模块会根据孵化提示、Boss 停驻时新出现的蛛网或头顶的卵囊切弓。`Waiting for Egg Sacs` 表示正在等卵囊出现，约 6 秒仍未发现时恢复近战。
 - `Egg Sacs` 显示剩余卵囊数量和当前目标的血量。III、IV、V 级每轮分别有 2、3、4 个卵囊，每个分别有 3、6、9 点血。模块会优先选短弓，参考弓的物品说明、Duplex 和已射出的箭估算所需箭数。推荐 [Mosquito Shortbow](https://hypixelskyblock.minecraft.wiki/w/Mosquito_Shortbow) 或 [Spider Shortbow](https://hypixelskyblock.minecraft.wiki/w/Spider_Shortbow)。普通弓会拉满再放箭。
-- 看到 `Moving to see Egg Sacs` 时，模块会尝试走到能看见卵囊的安全位置。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。
+- 看到 `Moving to see Egg Sacs` 时，模块会尝试沿墙移动，在 6 格内寻找能看见卵囊的安全位置。切弓时会停止近战追击和绕障。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。
 - `Bat Barrage` 仅在 IV–V 级显示，默认 `Ignore`。选择 `Bow` 会在等待卵囊时射击附近可见的蝙蝠。选择 `Giant's Sword + Bow` 时，若快捷栏有 [Giant's Sword](https://hypixelskyblock.minecraft.wiki/w/Giant%27s_Sword)，会先朝范围内的蝙蝠群尝试使用 Giant's Slam，再用弓射击。技能按 30 秒冷却处理。卵囊出现后优先射卵。
 - V 级第一形态倒下后继续寻找自己的 Conjoined Brood。第二形态恢复近战，收到任务完成消息或计分板结算后才计入一次击杀。
 
