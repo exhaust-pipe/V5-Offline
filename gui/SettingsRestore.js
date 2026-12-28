@@ -1,5 +1,5 @@
 import { chat } from '../utils/Chat';
-import { previewRestore, restoreSettings } from '../utils/SettingsFiles';
+import { backupFolders, previewRestore, restoreSettings } from '../utils/SettingsFiles';
 import { clearConfigCache } from '../utils/Utils';
 import { v5Command } from '../utils/V5Commands';
 
@@ -13,10 +13,10 @@ function runRestore(scope, command, confirm) {
             const plan = previewRestore(scope);
             if (!plan.length) return chat('&eNo matching backup differs from your current settings.');
 
-            const folder = scope === 'clean' ? 'V5ConfigBackup/clean' : 'V5ConfigBackup';
+            const folder = scope === 'clean' ? backupFolders.clean : backupFolders.normal;
             chat(`&eRestore from ${folder}/ &f${plan.map((entry) => entry.name).join(', ')}`);
             if (scope === 'all') chat('&7Each file has its own backup. They may be from different times.');
-            chat('&7Existing files will be saved in V5ConfigBackup/before-restore/. Scripts will reload.');
+            chat(`&7Existing files will be saved in ${backupFolders.beforeRestore}/. Scripts will reload.`);
             pending = { scope, plan, expires: Date.now() + 60000 };
             return chat(`&eTo restore within 60 seconds, run &f/${command} confirm`);
         }

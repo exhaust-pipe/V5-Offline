@@ -1,8 +1,15 @@
 import { Arrays, Files, StandardCopyOption, V5ConfigFile } from './Constants';
 
 const directory = V5ConfigFile.toPath().getParent();
-const backups = directory.resolveSibling('V5ConfigBackup');
-const cleanupBackup = backups.resolve('clean/config.json');
+// Each V5Config folder can be merged directly into modules while the game is closed.
+export const backupFolders = {
+    normal: 'V5ConfigBackup/V5Config',
+    clean: 'V5ConfigBackup/clean/V5Config',
+    beforeRestore: 'V5ConfigBackup/before-restore/V5Config',
+};
+const backups = directory.resolveSibling(backupFolders.normal);
+const cleanupBackup = directory.resolveSibling(backupFolders.clean).resolve('config.json');
+const beforeRestore = directory.resolveSibling(backupFolders.beforeRestore);
 const settingsFiles = new Set([
     'config.json',
     'keybinds.json',
@@ -21,6 +28,18 @@ export const canSaveSettingsFile = (name) => initialized && !loadFailed && isSet
 
 export function finishSettingsLoad() {
     initialized = true;
+    // Include unchanged files in an offline restore without rotating existing backups on startup.
+    settingsFiles.forEach((name) => {
+        if (!canSaveSettingsFile(name)) return;
+        try {
+            const target = backups.resolve(name);
+            if (!Files.notExists(target)) return;
+            const { text, data } = readDocument(name);
+            if (Object.keys(data).length) replaceFile(target, text);
+        } catch (error) {
+            console.error(`V5 could not create the initial backup of ${name}:`, error);
+        }
+    });
 }
 
 export function blockSettingsWrites() {
@@ -60,23 +79,6 @@ export function readSettingsFile(name, fallback) {
     return readDocument(name).data;
 }
 
-function migrateBackup(name, target) {
-    const source = directory.resolve(name);
-    try {
-        if (!Files.isRegularFile(source) || !Files.notExists(target)) return;
-        Files.createDirectories(target.getParent());
-        Files.move(source, target);
-    } catch (error) {
-        console.error(`V5 could not move ${name} to the backup folder:`, error);
-    }
-}
-
-export function prepareSettingsBackups() {
-    Files.createDirectories(backups);
-    settingsFiles.forEach((name) => migrateBackup(name + '.bak', backups.resolve(name)));
-    migrateBackup('config.json.clean.bak', cleanupBackup);
-}
-
 function replaceFile(path, contents) {
     Files.createDirectories(path.getParent());
     const temp = Files.createTempFile(path.getParent(), 'v5-', '.tmp');
@@ -105,6 +107,7 @@ export function writeSettingsFile(name, changes) {
     if (!canSaveSettingsFile(name)) return null;
 
     const { path, text, data } = readDocument(name);
+    const original = text === null ? null : JSON.stringify(data);
     const hasPreviousSettings = Object.keys(data).length > 0;
     // Disabled modules and optional scripts may own settings absent from this session.
     Object.keys(changes).forEach((key) => {
@@ -112,10 +115,13 @@ export function writeSettingsFile(name, changes) {
         data[key] = name === 'config.json' ? { ...(data[key] ?? {}), ...value } : value;
     });
 
-    const output = JSON.stringify(data, null, 2);
-    if (text === output) return data;
+    // A formatting-only save after an offline restore must not rotate the backup.
+    if (original === JSON.stringify(data)) return data;
 
-    if (hasPreviousSettings) replaceFile(backups.resolve(name), text);
+    const output = JSON.stringify(data, null, 2);
+    const backup = backups.resolve(name);
+    if (hasPreviousSettings) replaceFile(backup, text);
+    else if (Object.keys(data).length && Files.notExists(backup)) replaceFile(backup, output);
     replaceFile(path, output);
     return data;
 }
@@ -158,7 +164,7 @@ export function restoreSettings(scope, preview) {
     if (!plan.length || !unchanged) return false;
 
     plan.forEach(({ name, original }) => {
-        if (original !== null) replaceFile(backups.resolve('before-restore/' + name), original);
+        if (original !== null) replaceFile(beforeRestore.resolve(name), original);
     });
     const replaced = [];
     try {

@@ -1,5 +1,5 @@
 import { chat } from '../utils/Chat';
-import { canSaveSettingsFile, readSettingsFile, saveCleanedSettings } from '../utils/SettingsFiles';
+import { backupFolders, canSaveSettingsFile, readSettingsFile, saveCleanedSettings } from '../utils/SettingsFiles';
 import { clearConfigCache } from '../utils/Utils';
 import { v5Command } from '../utils/V5Commands';
 import { getAutoSlayerKeyMigration, getComponentSettings } from './GuiSave';
@@ -60,7 +60,7 @@ function cleanSettings(includeInactive, confirm) {
             }
             if (!saveCleanedSettings(original, settings)) return chat('&cCleanup cancelled. Preview the settings again.');
             clearConfigCache('config.json');
-            chat('&aCleaned config.json. Backup saved to V5ConfigBackup/clean/config.json.');
+            chat(`&aCleaned config.json. Backup saved to ${backupFolders.clean}/config.json.`);
             return chat('&7To preview recovery, run /v5 config restore clean.');
         }
 
