@@ -1,4 +1,4 @@
-import { Direction, VoxelShapes } from '../Constants';
+import { Direction, Vec3d, VoxelShapes } from '../Constants';
 import { Movement } from '../player/Movement';
 
 export const BLOCKED = -1;
@@ -68,22 +68,8 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
     const exit = jumpFrom(player.getX(), player.getZ(), body);
     if (exit || !stuck) return exit;
 
-    // Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
-    if (path && path.length) {
-        const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 1.5);
-        if (index >= 0) {
-            for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
-                const point = path[i];
-                const x = point.x + 0.5;
-                const z = point.z + 0.5;
-                const dx = x - player.getX();
-                const dz = z - player.getZ();
-                const length = Math.hypot(dx, dz);
-                if (point.y + 1 !== floor || length < 1 || length > 5.5 || !clear(body.expandTowards(dx, 0, dz))) continue;
-                if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
-            }
-        }
-    }
+    const walk = findWalkExit(player, path, safeStep);
+    if (walk) return walk;
 
     // A trench can have headroom only at the other end. Walk there only if it has a usable exit.
     for (const [dx, dz] of SIDES) {
@@ -100,6 +86,27 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
     return null;
 }
 
+// Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
+export function findWalkExit(player, path, safeStep) {
+    if (!path || !path.length) return null;
+    const floor = player.getY();
+    const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 2);
+    if (index < 0) return null;
+    const body = player.getBoundingBox();
+    const world = World.getWorld();
+    for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
+        const point = path[i];
+        const x = point.x + 0.5;
+        const z = point.z + 0.5;
+        const dx = x - player.getX();
+        const dz = z - player.getZ();
+        const length = Math.hypot(dx, dz);
+        if (point.y + 1 !== floor || length < 1 || length > 5.5 || !world.noBlockCollision(player, body.expandTowards(dx, 0, dz))) continue;
+        if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
+    }
+    return null;
+}
+
 // Check the player's width along the next stride. A clear eye-level ray can still hide a step or a hole.
 export function stride(player, dx, dz, length, drop, canJump, safeStep = null, start = null) {
     const world = World.getWorld();
@@ -112,14 +119,23 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
     const samples = Math.ceil(length / 0.4);
     for (let i = 1; i <= samples; i++) {
         const offset = (length * i) / samples;
-        if (safeStep && !safeStep({ x: x + dx * offset, y: player.getY(), z: z + dz * offset })) return BLOCKED;
+        if (safeStep && !safeStep({ x: x + dx * offset, y: body.minY, z: z + dz * offset })) return BLOCKED;
         const ahead = body.move(dx * offset, 0, dz * offset);
         if (clear(ahead)) {
             if (clear(ahead.expandTowards(0, -drop, 0))) return BLOCKED;
             continue;
         }
-        if (clear(ahead.move(0, step, 0))) continue;
+        const raised = ahead.move(0, step, 0);
+        if (clear(raised)) {
+            // Several walkable treads in one stride can add up to more than maxUpStep().
+            const blocks = world.getBlockCollisions(player, raised.expandTowards(0, -step, 0));
+            const rise = step + VoxelShapes.collide(VERTICAL, raised, blocks, -step);
+            body = body.move(0, rise, 0);
+            continue;
+        }
         if (!canJump) return BLOCKED;
+        // A jump measured from the next tread can fall short when taken from the current floor.
+        if (body.minY > player.getY()) return WALK;
         const peak = jumpArc(player, player.getY()).peak;
         const overhead = world.getBlockCollisions(player, body.expandTowards(0, peak, 0));
         const rise = VoxelShapes.collide(VERTICAL, body, overhead, peak);
@@ -133,20 +149,43 @@ export function stride(player, dx, dz, length, drop, canJump, safeStep = null, s
 export const MAX_DROP = 5;
 const VERTICAL = Direction.UP.getAxis();
 const STEP = 0.4;
+const NO_ENTITY_COLLISIONS = java.util.Collections.emptyList();
 
-export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null) {
+export function clipMotion(player, motion, body = player.getBoundingBox()) {
+    return net.minecraft.world.entity.Entity.collideBoundingBox(player, motion, body, World.getWorld(), NO_ENTITY_COLLISIONS);
+}
+
+export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, visit = null, slide = false) {
     const player = Player.getPlayer();
     const world = World.getWorld();
     const origin = player.getBoundingBox().setMaxY(player.getY() + 1.8);
+    const dx = option.x * STEP;
+    const dz = option.z * STEP;
+    const motion = slide && new Vec3d(dx, 0, dz);
+    let x = 0;
+    let z = 0;
     let dy = 0;
-    let stop = Math.ceil(minDistance / STEP);
+    let distance = 0;
+    let stop = minDistance;
     // Look farther only to finish checking the braking distance after a drop.
-    for (let step = 1; step <= Math.max(12, stop) && step <= 24; step++) {
-        const distance = step * STEP;
-        const x = option.x * distance;
-        const z = option.z * distance;
-        const body = origin.move(x, dy, z);
-        if (!world.noBlockCollision(player, body)) break;
+    for (let step = 1; step <= 24 && (step <= 12 || distance < stop); step++) {
+        let body = origin.move(x + dx, dy, z + dz);
+        if (world.noBlockCollision(player, body)) {
+            x += dx;
+            z += dz;
+            distance += STEP;
+        } else {
+            if (!motion) break;
+            // Facing the boss can angle every available key combination into a corridor wall.
+            const delta = clipMotion(player, motion, origin.move(x, dy, z));
+            const advance = delta.horizontalDistance();
+            if (advance < STEP / 2) break;
+            x += delta.x();
+            z += delta.z();
+            distance += advance;
+            body = origin.move(x, dy, z);
+            if (!world.noBlockCollision(player, body)) break;
+        }
         const probe = -maxDrop - 0.1 - dy;
         const blocks = world.getBlockCollisions(player, body.expandTowards(0, probe, 0));
         const descent = VoxelShapes.collide(VERTICAL, body, blocks, probe);
@@ -160,9 +199,9 @@ export function scanGround(option, minDistance, safeStep, maxDrop = MAX_DROP, vi
             const ticks = Math.ceil(Math.sqrt((-2 * dy) / player.getGravity())) + 1;
             const speed = Math.max(player.getSpeed() * 1.2, Math.hypot(Player.getMotionX(), Player.getMotionZ()));
             const drift = (speed * (1 - 0.91 ** ticks)) / 0.09;
-            stop = Math.max(stop, step + Math.ceil(drift / STEP));
+            stop = Math.max(stop, distance + drift);
         }
-        if (step < stop || descent !== support) continue;
+        if (distance + 1e-6 < stop || descent !== support) continue;
         if (!visit || visit({ dy, body: body.move(0, descent, 0) }, x, z, distance)) return true;
     }
     return false;
@@ -187,8 +226,7 @@ export class MeleeMovement {
         this.startDistance = config.movementRange.low;
         this.stopDistance = config.movementRange.high;
         this.safeStep = safeStep;
-        this.retryBlocked = config.type === 'Enderman';
-        this.canDescend = this.retryBlocked && !config.sneak;
+        this.canDescend = !config.sneak;
         this.reset();
     }
 
@@ -300,7 +338,7 @@ export class MeleeMovement {
             this.detour = null;
             return true;
         }
-        if (this.retryBlocked) this.checkProgress(player, tick);
+        this.checkProgress(player, tick);
         const gap = Math.max(0.01, distance.distanceFlat);
         const awayX = (Player.getX() - position.x) / gap;
         const awayZ = (Player.getZ() - position.z) / gap;
@@ -309,7 +347,7 @@ export class MeleeMovement {
             dir.away = dir.x * awayX + dir.z * awayZ;
             const counter = dir.x * this.direction.x + dir.z * this.direction.z;
             const alignment = this.previous ? dir.x * this.previous.x + dir.z * this.previous.z : 0;
-            dir.score = counter + (this.retryBlocked ? 1.4 : 0.6) * dir.away + 0.2 * alignment;
+            dir.score = counter + 1.4 * dir.away + 0.2 * alignment;
         }
         options.sort((a, b) => b.score - a.score);
         // Short sideways steps on a ledge can alternate forever without increasing the gap.
@@ -318,12 +356,13 @@ export class MeleeMovement {
         if (!step) {
             this.detour = null;
             step = findStep(1.2);
-            if (!step && this.canDescend && player.getY() - position.y > 0.65) {
-                const drop = Math.min(MAX_DROP, player.getY() - position.y);
+            const y = player.getY();
+            if (!step && this.canDescend && !Player.isSneaking() && y - position.y > 0.65) {
+                const drop = Math.min(MAX_DROP, y - position.y);
                 step = options.find((dir) => dir.away > 0.1 && scanGround(dir, 1.2, this.safeStep, drop));
             }
-            if (!step && this.retryBlocked) step = findStep(0.65);
-            if (!step && this.retryBlocked) {
+            if (!step) step = findStep(0.65);
+            if (!step) {
                 this.detour = this.findDetour(player, position, options, tick);
                 step = this.detour?.entry || findStep(0.35);
             }
@@ -334,7 +373,7 @@ export class MeleeMovement {
             return true;
         }
         const dir = this.progress?.dir;
-        if (this.retryBlocked && (!dir || dir.x * step.x + dir.z * step.z < 0.85)) {
+        if (!dir || dir.x * step.x + dir.z * step.z < 0.85) {
             this.progress = { x: player.getX(), z: player.getZ(), tick, dir: step };
         }
         Movement.setKeysForStraightLine(step.turn, false, false);

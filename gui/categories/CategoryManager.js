@@ -1,19 +1,17 @@
 import { BORDER_WIDTH, isInside, PADDING, playClickSound, resetScissor, scissor } from '../Utils';
 import { Button } from '../components/Button';
-import { ColorPicker } from '../components/ColorPicker';
-import { MultiToggle } from '../components/Dropdown';
 import { Popup } from '../components/Popup';
 import { Slider } from '../components/Slider';
 import { TextInput } from '../components/TextInput';
-import { Separator } from '../components/Separator';
 import { getComponentLayoutHeight, isComponentVisible, layoutDirectComponents } from '../components/layout';
 import { GuiRectangles, GuiState } from '../core/GuiState';
-import { handleCategoryClick, handleCategoryScroll, updateCategoryTransitions } from './CategoryEvents';
-import { drawCategoryItems, drawDirectComponents, drawOptionsPanel, getCategoryContentY, getCategoryRect, getClientSettingsRect } from './CategoryRenderer';
+import { animateCategorySelection, handleCategoryClick, handleCategoryScroll, updateCategoryTransitions } from './CategoryEvents';
+import { drawCategoryItems, drawDirectComponents, drawOptionsPanel, getCategoryContentY, hasCategoryNav } from './CategoryRenderer';
+import { layoutModuleGrid } from './ModuleGrid';
 import { SearchBar } from './CategorySearchBar';
 import { Categories, getVisibleDirectComponents } from './CategorySystem';
 import { MacroState } from '../../utils/MacroState';
-import { drawDashboard, getDashboardContentHeight, getDashboardModuleAt } from '../Dashboard';
+import { drawDashboard, getDashboardModuleAt, layoutDashboard } from '../Dashboard';
 
 export const createCategoriesManager = (deps) => {
     let targetRightPanelScrollY = 0;
@@ -22,13 +20,11 @@ export const createCategoriesManager = (deps) => {
     let targetOptionsScrollY = 0;
     let currentOptionsScrollY = 0;
 
-    let cachedItemLayouts = [];
-    let isLayoutCacheValid = false;
-    let cachedContentHeight = 0;
-    let isContentHeightCacheValid = false;
+    const visibleItems = [];
+    let moduleGrid = null;
+    let contentHeight = 0;
     let lastQuery = '';
-    let pendingSettingsComponent = null;
-    let pendingThemeComponent = null;
+    let pendingDirectComponent = null;
     let pendingModuleComponent = null;
     let autoScrollRightActive = false;
     let autoScrollOptionsActive = false;
@@ -56,22 +52,6 @@ export const createCategoriesManager = (deps) => {
 
     const SCROLL_SMOOTHING_FACTOR = 0.25;
     const AUTO_SCROLL_SMOOTHING_FACTOR = 0.06;
-    const getCategorySelectionRect = (name) => {
-        if (name === 'Client') {
-            const pfpRect = getClientSettingsRect();
-            return { x: pfpRect.x - 2, y: pfpRect.y - 2, width: pfpRect.width + 4, height: pfpRect.height + 4, radius: 16 };
-        }
-        const visibleIndex = Categories.getVisibleCategories().findIndex((category) => category.name === name);
-        if (visibleIndex === -1) return null;
-        const rect = getCategoryRect(visibleIndex);
-        return {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
-            radius: 8,
-        };
-    };
 
     const setRightPanelScrollY = (value) => {
         currentRightPanelScrollY = value;
@@ -103,30 +83,10 @@ export const createCategoriesManager = (deps) => {
         Categories.selectedItem = null;
         Categories.selectedSubcategory = null;
         Categories.transitionType = 'category-swap';
-        const oldRect = getCategorySelectionRect(Categories.previousSelected);
-        const newRect = getCategorySelectionRect(targetName);
-        if (oldRect && newRect) {
-            Categories.catAnimationRect = {
-                startX: oldRect.x,
-                startY: oldRect.y,
-                endX: newRect.x,
-                endY: newRect.y,
-                width: oldRect.width,
-                height: oldRect.height,
-                startRadius: oldRect.radius || 8,
-                endRadius: newRect.radius || 8,
-                radius: oldRect.radius || 8,
-            };
-            Categories.catTransitionStart = Date.now();
-            Categories.transitionDirection = newRect.y >= oldRect.y ? 1 : -1;
-        } else {
-            Categories.transitionDirection = 1;
-        }
+        Categories.transitionDirection = animateCategorySelection(Categories.previousSelected, targetName);
         Categories.transitionProgress = 0;
         Categories.transitionStart = Date.now();
         playClickSound();
-        isLayoutCacheValid = false;
-        isContentHeightCacheValid = false;
         resetCategoryScroll();
     };
 
@@ -138,160 +98,23 @@ export const createCategoriesManager = (deps) => {
         Categories.selectedItem = moduleItem;
         Categories.optionsReturnCategory = returnCategory;
         playClickSound();
-        isLayoutCacheValid = false;
-        isContentHeightCacheValid = false;
-        resetCategoryScroll();
+        setOptionsScrollY(0);
     };
 
-    const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const getSearchRegexes = (query) => {
-        const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        return tokens.map((token) => new RegExp(`\\b${escapeRegExp(token)}`));
-    };
-    const matchesSearch = (value, searchRegexes) => {
-        if (!value || searchRegexes.length === 0) return false;
-        const text = value.toLowerCase();
-        return searchRegexes.every((regex) => regex.test(text));
-    };
-
-    const getFilteredItems = (cat, query) => {
-        const searchRegexes = getSearchRegexes(query);
-
-        if (searchRegexes.length === 0) {
-            return cat.items.filter((group) => {
-                if (group.type === 'separator') {
-                    return Categories.selectedSubcategory === null || group.title === Categories.selectedSubcategory;
-                }
-                return true;
-            });
+    const getCategoryLayout = (name, panel, query) => {
+        const category = Categories.categories.find((c) => c.name === name);
+        if (!category) return null;
+        const contentY = getCategoryContentY(category, panel);
+        if (name === 'Dashboard') {
+            const dashboard = layoutDashboard();
+            return { category, contentY, dashboard, height: dashboard.height };
         }
-
-        const categoryMatches = matchesSearch(cat.name, searchRegexes);
-        const allowComponentMatch = cat.name !== 'Modules';
-
-        return cat.items.reduce((acc, group) => {
-            if (group.type === 'separator') {
-                const subcategoryMatches = matchesSearch(group.title, searchRegexes);
-
-                const matchingItems = group.items.filter((item) => {
-                    const titleMatch = matchesSearch(item.title, searchRegexes);
-                    const descMatch = matchesSearch(item.description, searchRegexes);
-
-                    const componentMatch =
-                        item.components && item.components.some((comp) => isComponentVisible(comp) && matchesSearch(comp.title, searchRegexes));
-                    return categoryMatches || subcategoryMatches || titleMatch || descMatch || (allowComponentMatch && componentMatch);
-                });
-
-                if (matchingItems.length > 0) {
-                    const groupCopy = Object.assign(Object.create(Object.getPrototypeOf(group)), group);
-                    groupCopy.items = matchingItems;
-                    acc.push(groupCopy);
-                }
-            } else {
-                const titleMatch = matchesSearch(group.title, searchRegexes);
-                const componentMatch =
-                    group.components && group.components.some((comp) => isComponentVisible(comp) && matchesSearch(comp.title, searchRegexes));
-
-                if (categoryMatches || titleMatch || (allowComponentMatch && componentMatch)) {
-                    acc.push(group);
-                }
-            }
-            return acc;
-        }, []);
-    };
-
-    const getDirectComponentMatches = (categoryName, resultTitle, resultType, query) => {
-        const searchRegexes = getSearchRegexes(query);
-        if (searchRegexes.length === 0) return [];
-
-        const directCategory = Categories.categories.find((c) => c.name === categoryName);
-        if (!directCategory || !directCategory.directComponents) return [];
-
-        const matches = directCategory.directComponents.filter((component) => {
-            if (!isComponentVisible(component)) return false;
-            const titleMatch = matchesSearch(component.title, searchRegexes);
-            const descMatch = matchesSearch(component.description, searchRegexes);
-            const sectionMatch = matchesSearch(component.sectionName, searchRegexes);
-            return titleMatch || descMatch || sectionMatch;
-        });
-
-        if (matches.length === 0) return [];
-
-        const resultGroup = new Separator(resultTitle, true);
-        resultGroup.items = matches.map((component) => ({
-            type: resultType,
-            component,
-            title: component.title,
-            description: component.description,
-            sectionName: component.sectionName || categoryName,
-            tooltip: component.description || null,
-        }));
-
-        return [resultGroup];
-    };
-
-    const getSettingsDirectMatches = (query) => getDirectComponentMatches('Settings', 'Settings Results', 'direct-component', query);
-    const getThemeDirectMatches = (query) => getDirectComponentMatches('Theme', 'Theme Results', 'theme-component', query);
-
-    const getModuleComponentMatches = (cat, query) => {
-        const searchRegexes = getSearchRegexes(query);
-        if (searchRegexes.length === 0 || !cat) return [];
-
-        const matches = [];
-        const pushMatch = (item, component) => {
-            matches.push({
-                type: 'module-component',
-                component,
-                parentItem: item,
-                title: component.title,
-                description: component.description,
-                moduleTitle: item.title,
-                tooltip: component.description || null,
-                moduleType: item.moduleType,
-            });
-        };
-
-        const checkComponent = (item, component) => {
-            if (!component || !isComponentVisible(component) || component instanceof Separator) return;
-            const titleMatch = matchesSearch(component.title, searchRegexes);
-            const descMatch = matchesSearch(component.description, searchRegexes);
-            if (titleMatch || descMatch) pushMatch(item, component);
-        };
-
-        cat.items.forEach((group) => {
-            if (group.type === 'separator') {
-                group.items.forEach((item) => {
-                    item.components?.forEach((component) => checkComponent(item, component));
-                });
-            } else {
-                group.components?.forEach((component) => checkComponent(group, component));
-            }
-        });
-
-        if (matches.length === 0) return [];
-
-        const resultGroup = new Separator('Module Settings', true);
-        resultGroup.items = matches;
-        return [resultGroup];
-    };
-
-    const calculateDirectComponentsHeight = (categoryName) => {
-        const directCat = Categories.categories.find((c) => c.name === categoryName);
-        if (!directCat || !directCat.directComponents) return 0;
-
-        const panel = deps.rectangles.RightPanel;
-        return getCategoryContentY(directCat, panel) - panel.y + layoutDirectComponents(getVisibleDirectComponents(categoryName)).height;
-    };
-
-    const getDirectComponentScrollY = (categoryName, component) => {
-        const directCategory = Categories.categories.find((c) => c.name === categoryName);
-        if (!directCategory || !directCategory.directComponents) return 0;
-
-        const panel = deps.rectangles.RightPanel;
-        const row = layoutDirectComponents(directCategory.directComponents, getCategoryContentY(directCategory, panel) - panel.y).rows.find(
-            (item) => item.component === component
-        );
-        return row ? Math.max(0, row.y - 10) : 0;
+        if (category.directComponents) {
+            const direct = layoutDirectComponents(getVisibleDirectComponents(name));
+            return { category, contentY, direct, height: contentY - panel.y + direct.height };
+        }
+        moduleGrid = layoutModuleGrid(category, query, panel.width, moduleGrid);
+        return { category, contentY, grid: moduleGrid, height: contentY - panel.y + moduleGrid.height + PADDING };
     };
 
     const getModuleComponentScrollY = (item, component) => {
@@ -316,92 +139,6 @@ export const createCategoriesManager = (deps) => {
         const module = MacroState.getModule(Categories.selectedItem.title);
         if (!module) return null;
         return module.showEnabledToggle ? module : null;
-    };
-
-    const calculateContentHeight = () => {
-        if (Categories.selected === 'Dashboard') {
-            cachedContentHeight = getDashboardContentHeight();
-            isContentHeightCacheValid = true;
-            return;
-        }
-
-        if (!isContentHeightCacheValid && Categories.selected) {
-            let height = 0;
-            const category = Categories.categories.find((c) => c.name === Categories.selected);
-
-            if (category) {
-                if (category.directComponents && category.directComponents.length > 0) {
-                    height = calculateDirectComponentsHeight(Categories.selected);
-                    cachedContentHeight = height;
-                    isContentHeightCacheValid = true;
-                    return;
-                }
-                const rawQuery = SearchBar.query.trim();
-                const query = rawQuery.toLowerCase();
-                if (category.subcategories.length > 0 && (query.length === 0 || category.name === 'Modules')) {
-                    height += getCategoryContentY(category, deps.rectangles.RightPanel) - deps.rectangles.RightPanel.y;
-                }
-                const itemsToDisplay = getFilteredItems(category, query);
-                const gridColumns = deps.rectangles.RightPanel.width < 300 ? 1 : 3;
-                const gridRowHeight = category.name === 'Modules' ? 46 : 54;
-                let nonGroupedItemCount = 0;
-                let hasAnyResults = itemsToDisplay.length > 0;
-                const processNonGrouped = () => {
-                    if (nonGroupedItemCount > 0) {
-                        height += Math.ceil(nonGroupedItemCount / gridColumns) * gridRowHeight;
-                        nonGroupedItemCount = 0;
-                    }
-                };
-                itemsToDisplay.forEach((group, index) => {
-                    if (group.type === 'separator') {
-                        processNonGrouped();
-                        if (index > 0) height += 12;
-                        height += 22;
-                        if (group.items.length > 0) {
-                            height += Math.ceil(group.items.length / gridColumns) * gridRowHeight;
-                        }
-                    } else {
-                        nonGroupedItemCount++;
-                    }
-                });
-                processNonGrouped();
-
-                if (category.name === 'Modules' && query.length > 0) {
-                    const moduleMatches = getModuleComponentMatches(category, query);
-                    const settingsMatches = getSettingsDirectMatches(query);
-                    const themeMatches = getThemeDirectMatches(query);
-
-                    if (moduleMatches.length > 0) {
-                        if (itemsToDisplay.length > 0) height += 12;
-                        height += 22;
-                        height += Math.ceil(moduleMatches[0].items.length / gridColumns) * gridRowHeight;
-                        hasAnyResults = true;
-                    }
-
-                    if (settingsMatches.length > 0) {
-                        if (itemsToDisplay.length > 0 || moduleMatches.length > 0) height += 12;
-                        height += 22;
-                        height += Math.ceil(settingsMatches[0].items.length / gridColumns) * gridRowHeight;
-                        hasAnyResults = true;
-                    }
-
-                    if (themeMatches.length > 0) {
-                        if (itemsToDisplay.length > 0 || moduleMatches.length > 0 || settingsMatches.length > 0) height += 12;
-                        height += 22;
-                        height += Math.ceil(themeMatches[0].items.length / gridColumns) * gridRowHeight;
-                        hasAnyResults = true;
-                    }
-                }
-
-                if (query.length > 0 && !hasAnyResults) {
-                    height += 64;
-                }
-
-                height += PADDING;
-            }
-            cachedContentHeight = height;
-            isContentHeightCacheValid = true;
-        }
     };
 
     const calculateOptionsContentHeight = () => {
@@ -435,22 +172,6 @@ export const createCategoriesManager = (deps) => {
         const elapsedFrames = Math.max(0, now - lastDrawTime) / (1000 / 60);
         lastDrawTime = now;
 
-        if (pendingSettingsComponent && Categories.selected === 'Settings' && Categories.currentPage === 'categories' && Categories.transitionDirection === 0) {
-            const targetScroll = getDirectComponentScrollY('Settings', pendingSettingsComponent);
-            setTargetRightPanelScrollY(targetScroll);
-            autoScrollRightActive = true;
-            pendingHighlightComponent = pendingSettingsComponent;
-            pendingSettingsComponent = null;
-        }
-
-        if (pendingThemeComponent && Categories.selected === 'Theme' && Categories.currentPage === 'categories' && Categories.transitionDirection === 0) {
-            const targetScroll = getDirectComponentScrollY('Theme', pendingThemeComponent);
-            setTargetRightPanelScrollY(targetScroll);
-            autoScrollRightActive = true;
-            pendingHighlightComponent = pendingThemeComponent;
-            pendingThemeComponent = null;
-        }
-
         if (
             pendingModuleComponent &&
             Categories.currentPage === 'options' &&
@@ -464,52 +185,39 @@ export const createCategoriesManager = (deps) => {
             pendingModuleComponent = null;
         }
 
-        const rawQuery = SearchBar.query.trim();
-        const query = rawQuery.toLowerCase();
+        const query = SearchBar.query.trim().toLowerCase();
         if (query !== lastQuery) {
-            isContentHeightCacheValid = false;
-            isLayoutCacheValid = false;
             if (query && Categories.selected !== 'Modules') beginCategorySwap('Modules');
+            else setRightPanelScrollY(0);
             lastQuery = query;
         }
 
-        const cacheInvalidated = updateCategoryTransitions();
-        if (cacheInvalidated) {
-            isLayoutCacheValid = false;
-            isContentHeightCacheValid = false;
-        }
-
-        let activeComponentAnimation = false;
-
-        const checkComponentsForAnim = (components) => {
-            if (!components) return false;
-            return components.some((c) => (c instanceof MultiToggle || c instanceof ColorPicker) && c.animStart !== 0);
-        };
-
-        if (Categories.currentPage === 'categories') {
-            const directCat = Categories.categories.find((c) => c.name === Categories.selected);
-            if (directCat?.directComponents && checkComponentsForAnim(directCat.directComponents)) activeComponentAnimation = true;
-        } else if (Categories.currentPage === 'options' && Categories.selectedItem) {
-            if (checkComponentsForAnim(Categories.selectedItem.components)) activeComponentAnimation = true;
-        }
-
-        if (activeComponentAnimation) {
-            isContentHeightCacheValid = false;
-            isLayoutCacheValid = false;
-        }
-
+        updateCategoryTransitions();
         const transitionActive = Categories.transitionDirection !== 0;
         const shouldDrawItems = Categories.currentPage === 'categories' || transitionActive;
         const shouldDrawOptions = Categories.currentPage === 'options' || transitionActive;
+        const { x, y, width, height } = deps.rectangles.RightPanel;
+        const panel = { x, y, width, height };
+        const categoryName =
+            transitionActive && Categories.transitionType === 'page' && Categories.optionsReturnCategory
+                ? Categories.optionsReturnCategory
+                : Categories.selected;
+        const layout = shouldDrawItems ? getCategoryLayout(categoryName, panel, query) : null;
+        if (layout) contentHeight = layout.height;
+        if (pendingDirectComponent && layout?.direct && !transitionActive) {
+            const row = layout.direct.rows.find((row) => row.component === pendingDirectComponent);
+            if (row) {
+                setTargetRightPanelScrollY(Math.max(0, row.y - 10));
+                autoScrollRightActive = true;
+                pendingHighlightComponent = pendingDirectComponent;
+            }
+            pendingDirectComponent = null;
+        }
 
-        calculateContentHeight();
-
-        const contentViewportHeight = deps.rectangles.RightPanel.height;
-        const maxScroll = Math.max(0, cachedContentHeight - contentViewportHeight + PADDING);
+        const maxScroll = Math.max(0, contentHeight - panel.height + PADDING);
 
         targetRightPanelScrollY = Math.max(0, Math.min(targetRightPanelScrollY, maxScroll));
 
-        const prevScrollY = currentRightPanelScrollY;
         const rightScrollFactor = 1 - Math.pow(1 - (autoScrollRightActive ? AUTO_SCROLL_SMOOTHING_FACTOR : SCROLL_SMOOTHING_FACTOR), elapsedFrames);
         currentRightPanelScrollY += (targetRightPanelScrollY - currentRightPanelScrollY) * rightScrollFactor;
         if (autoScrollRightActive && Math.abs(targetRightPanelScrollY - currentRightPanelScrollY) < 0.5) {
@@ -520,11 +228,9 @@ export const createCategoriesManager = (deps) => {
             }
         }
 
-        if (Math.abs(currentRightPanelScrollY - prevScrollY) > 0.1) isLayoutCacheValid = false;
-
         if (shouldDrawOptions) {
             const optionsContentHeight = calculateOptionsContentHeight();
-            const maxOptionsScroll = Math.max(0, optionsContentHeight - deps.rectangles.RightPanel.height);
+            const maxOptionsScroll = Math.max(0, optionsContentHeight - panel.height);
             targetOptionsScrollY = Math.max(0, Math.min(targetOptionsScrollY, maxOptionsScroll));
             const optionsScrollFactor = 1 - Math.pow(1 - (autoScrollOptionsActive ? AUTO_SCROLL_SMOOTHING_FACTOR : SCROLL_SMOOTHING_FACTOR), elapsedFrames);
             currentOptionsScrollY += (targetOptionsScrollY - currentOptionsScrollY) * optionsScrollFactor;
@@ -538,74 +244,38 @@ export const createCategoriesManager = (deps) => {
             Categories.optionsScrollY = currentOptionsScrollY;
         }
 
-        const panel = deps.rectangles.RightPanel;
-        const isMouseInsidePanel = isInside(mouseX, mouseY, panel);
+        const top = layout && !transitionActive && hasCategoryNav(layout.category) ? layout.contentY : panel.y;
+        const isMouseInsidePanel = mouseY >= top && isInside(mouseX, mouseY, panel);
         const contentMouseX = isMouseInsidePanel ? mouseX : NaN;
         const contentMouseY = isMouseInsidePanel ? mouseY : NaN;
-        scissor(panel.x, panel.y - BORDER_WIDTH, panel.width, panel.height + BORDER_WIDTH);
+        scissor(panel.x, top - BORDER_WIDTH, panel.width, panel.y + panel.height - top + BORDER_WIDTH);
 
-        if (shouldDrawItems) {
-            if (!isLayoutCacheValid) cachedItemLayouts = [];
-
-            const isCategorySwap = transitionActive && Categories.transitionType === 'category-swap';
-
-            const drawSingleCategory = (catName, currentPanelX, isNewCategory, contentPanel = panel) => {
-                const cat = Categories.categories.find((c) => c.name === catName);
-                if (!cat) return;
-                const contentY = getCategoryContentY(cat, contentPanel);
-                let yOffset = contentY - currentRightPanelScrollY;
-                if (cat.name === 'Dashboard') {
-                    drawDashboard(contentPanel, currentPanelX, contentY, contentMouseX, contentMouseY, currentRightPanelScrollY);
-                    return;
+        visibleItems.length = 0;
+        if (layout) {
+            const drawSingleCategory = (page, panelX) => {
+                if (!page) return;
+                const y = page.contentY - currentRightPanelScrollY;
+                if (page.dashboard) {
+                    drawDashboard(panel, panelX, y, contentMouseX, contentMouseY, page.dashboard);
+                } else if (page.direct) {
+                    drawDirectComponents(panel, panelX, y, top, contentMouseX, contentMouseY, page.direct);
+                } else {
+                    drawCategoryItems(panel, panelX, y, top, contentMouseX, contentMouseY, page.grid, visibleItems);
                 }
-                if (cat.directComponents && cat.directComponents.length > 0) {
-                    drawDirectComponents(contentPanel, currentPanelX, contentY, contentMouseX, contentMouseY, currentRightPanelScrollY, catName);
-                    return;
-                }
-                const itemsToDisplay = getFilteredItems(cat, query);
-                if (catName === 'Modules' && query.length > 0) {
-                    const moduleMatches = getModuleComponentMatches(cat, query);
-                    const settingsMatches = getSettingsDirectMatches(query);
-                    const themeMatches = getThemeDirectMatches(query);
-                    if (moduleMatches.length > 0) itemsToDisplay.push(...moduleMatches);
-                    if (settingsMatches.length > 0) itemsToDisplay.push(...settingsMatches);
-                    if (themeMatches.length > 0) itemsToDisplay.push(...themeMatches);
-                }
-                drawCategoryItems(
-                    cat,
-                    contentPanel,
-                    currentPanelX,
-                    yOffset,
-                    contentMouseX,
-                    contentMouseY,
-                    itemsToDisplay,
-                    cachedItemLayouts,
-                    isLayoutCacheValid || !isNewCategory,
-                    rawQuery
-                );
             };
 
-            if (isCategorySwap && Categories.previousSelected) {
-                const progress = Categories.transitionProgress;
-                const dir = Categories.transitionDirection;
-
-                const incomingX = panel.x + (dir === 1 ? panel.width * (1 - progress) : -panel.width * (1 - progress));
-                drawSingleCategory(Categories.selected, incomingX, true);
-                const outgoingX = panel.x + (dir === 1 ? -panel.width * progress : panel.width * progress);
-                drawSingleCategory(Categories.previousSelected, outgoingX, false);
+            if (transitionActive && Categories.transitionType === 'category-swap' && Categories.previousSelected) {
+                const distance = panel.width * Categories.transitionDirection;
+                drawSingleCategory(layout, panel.x + distance * (1 - Categories.transitionProgress));
+                const outgoing = getCategoryLayout(Categories.previousSelected, panel, query);
+                drawSingleCategory(outgoing, panel.x - distance * Categories.transitionProgress);
             } else {
                 let panelX = panel.x;
                 if (transitionActive && Categories.transitionType === 'page') {
                     if (Categories.transitionDirection === 1) panelX -= panel.width * Categories.transitionProgress;
                     else if (Categories.transitionDirection === -1) panelX -= panel.width * (1 - Categories.transitionProgress);
                 }
-
-                const transitionCategory =
-                    transitionActive && Categories.transitionType === 'page' && Categories.optionsReturnCategory
-                        ? Categories.optionsReturnCategory
-                        : Categories.selected;
-                drawSingleCategory(transitionCategory, panelX, true);
-                if (!isLayoutCacheValid && !transitionActive) isLayoutCacheValid = true;
+                drawSingleCategory(layout, panelX);
             }
         }
 
@@ -633,8 +303,6 @@ export const createCategoriesManager = (deps) => {
         const shouldHandleSearch = Categories.currentPage === 'categories' && Categories.transitionDirection === 0;
         const searchY = GuiRectangles.LeftPanel.y + PADDING;
         if (shouldHandleSearch && SearchBar.handleClick(mouseX, mouseY, GuiRectangles.ModuleSearch, searchY)) {
-            isLayoutCacheValid = false;
-            isContentHeightCacheValid = false;
             resetCategoryScroll();
             return;
         }
@@ -654,22 +322,7 @@ export const createCategoriesManager = (deps) => {
             const moduleItem = moduleName ? Categories.findItem('Modules', moduleName) : null;
             if (moduleItem) {
                 Categories.previousSelected = Categories.selected;
-                const oldRect = getCategorySelectionRect(Categories.previousSelected);
-                const newRect = getCategorySelectionRect('Modules');
-                if (oldRect && newRect) {
-                    Categories.catAnimationRect = {
-                        startX: oldRect.x,
-                        startY: oldRect.y,
-                        endX: newRect.x,
-                        endY: newRect.y,
-                        width: oldRect.width,
-                        height: oldRect.height,
-                        startRadius: oldRect.radius || 8,
-                        endRadius: newRect.radius || 8,
-                        radius: oldRect.radius || 8,
-                    };
-                    Categories.catTransitionStart = Date.now();
-                }
+                animateCategorySelection(Categories.previousSelected, 'Modules');
                 Categories.selected = 'Modules';
                 Categories.currentPage = 'categories';
                 Categories.selectedSubcategory = null;
@@ -678,47 +331,27 @@ export const createCategoriesManager = (deps) => {
             }
         }
 
-        const canUseCachedLayouts = Categories.currentPage === 'categories' && Categories.transitionDirection === 0 && isInside(mouseX, mouseY, panel);
-        if (canUseCachedLayouts) {
-            const directMatch = cachedItemLayouts.find((layout) => layout?.item?.type === 'direct-component' && isInside(mouseX, mouseY, layout.rect));
-            if (directMatch) {
-                pendingSettingsComponent = directMatch.item.component;
-                beginCategorySwap('Settings');
+        if (
+            shouldHandleSearch &&
+            Categories.selected === 'Modules' &&
+            moduleGrid &&
+            mouseY >= getCategoryContentY(moduleGrid.category, panel) &&
+            isInside(mouseX, mouseY, panel)
+        ) {
+            const item = visibleItems.find(({ rect }) => isInside(mouseX, mouseY, rect))?.item;
+            if (item?.type === 'direct-component' || item?.type === 'theme-component') {
+                pendingDirectComponent = item.component;
+                beginCategorySwap(item.type === 'direct-component' ? 'Settings' : 'Theme');
                 return;
             }
-
-            const themeMatch = cachedItemLayouts.find((layout) => layout?.item?.type === 'theme-component' && isInside(mouseX, mouseY, layout.rect));
-            if (themeMatch) {
-                pendingThemeComponent = themeMatch.item.component;
-                beginCategorySwap('Theme');
-                return;
-            }
-
-            const moduleMatch = cachedItemLayouts.find((layout) => layout?.item?.type === 'module-component' && isInside(mouseX, mouseY, layout.rect));
-            if (moduleMatch) {
-                pendingModuleComponent = { item: moduleMatch.item.parentItem, component: moduleMatch.item.component };
-                beginModuleOptionsSwap(moduleMatch.item.parentItem);
+            if (item) {
+                if (item.type === 'module-component') pendingModuleComponent = { item: item.parentItem, component: item.component };
+                beginModuleOptionsSwap(item.parentItem || item);
                 return;
             }
         }
 
-        handleCategoryClick(
-            mouseX,
-            mouseY,
-            panel,
-            currentRightPanelScrollY,
-            cachedItemLayouts,
-            getCategoryRect,
-            () => {
-                isLayoutCacheValid = false;
-                resetCategoryScroll();
-            },
-            () => {
-                isContentHeightCacheValid = false;
-                resetCategoryScroll();
-            },
-            resetCategoryScroll
-        );
+        handleCategoryClick(mouseX, mouseY, panel, currentRightPanelScrollY, beginCategorySwap, resetCategoryScroll);
     };
 
     const handleScroll = (mouseX, mouseY, dir) => {
@@ -729,18 +362,16 @@ export const createCategoriesManager = (deps) => {
             mouseY,
             dir,
             deps.rectangles.RightPanel,
-            cachedContentHeight,
+            contentHeight,
             currentRightPanelScrollY,
             setTargetRightPanelScrollY,
             currentOptionsScrollY,
             setTargetOptionsScrollY,
             calculateOptionsContentHeight()
         );
-        isLayoutCacheValid = false;
     };
 
     const handleMouseDrag = (mouseX, mouseY) => {
-        isLayoutCacheValid = false;
         const components = Categories.currentPage === 'categories' ? getVisibleDirectComponents(Categories.selected) : Categories.selectedItem?.components;
         components?.forEach((c) => {
             if (typeof c.handleMouseDrag === 'function') {
@@ -763,12 +394,6 @@ export const createCategoriesManager = (deps) => {
         handleScroll,
         handleMouseDrag,
         handleMouseRelease,
-        invalidateLayoutCache: () => {
-            isLayoutCacheValid = false;
-        },
-        invalidateContentHeightCache: () => {
-            isContentHeightCacheValid = false;
-        },
         resetScroll: resetCategoryScroll,
         getRightPanelScrollY: () => currentRightPanelScrollY,
         setRightPanelScrollY: (v) => setRightPanelScrollY(v),

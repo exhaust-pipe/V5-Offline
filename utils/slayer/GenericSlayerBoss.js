@@ -1,16 +1,37 @@
 import { CombatBot } from '../../modules/combat/CombatBot';
+import Pathfinder from '../pathfinder/PathFinder';
+import { Aote } from '../pathfinder/PathWalker/PathAote';
+import { ensureHeldSlot } from '../player/Inventory';
+import { Rotations } from '../player/Rotations';
+import { SlayerGear } from './SlayerGear';
 import { MeleeMovement } from './SlayerMovement';
+import { setSneak, SlayerTerrain } from './SlayerTerrain';
+
+const PATH_RETRY_MS = 750;
+const HEALTH = /(?:^|\s)(\d[\d,.]*)([mk]?)(?:\s*\/\s*[\d,.]+[mk]?)?\s*(?:[❤\uE000\uE010]|$)/i;
+
+export function readSlayerHealth(text) {
+    const match = text.match(HEALTH);
+    if (!match) return null;
+    const scale = { m: 1000000, k: 1000 }[match[2].toLowerCase()] || 1;
+    const hp = Number(match[1].replace(/,/g, '')) * scale;
+    return Number.isFinite(hp) ? hp : null;
+}
 
 export function slayerOwner(label) {
-    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s\s+slayer\s+boss)\s*$/im);
+    const match = label.match(/^\s*(?:spawned\s+by:\s*(?:\[[^\]\r\n]+\]\s*)?(\w{1,16})|(\w{1,16})['’]s?\s+slayer\s+boss)\s*$/im);
     return match ? (match[1] || match[2]).toLowerCase() : null;
 }
 
 export class GenericSlayerBoss {
     constructor(config) {
         this.config = config;
+        const Gear = config.gearClass || SlayerGear;
+        this.gear = new Gear(config);
         this.target = null;
         this.origin = null;
+        this.terrain = new SlayerTerrain((point) => this.isMeleeStepSafe(point));
+        if (config.extraMovement) this.meleeMovement = new MeleeMovement(config, (point) => this.isSpacingStepSafe(point));
         this.combatOptions = {
             rotation: config.bossRotation,
             roam: false,
@@ -20,15 +41,128 @@ export class GenericSlayerBoss {
             travelClicks: false,
             rightClickChance: 0,
             blacklistOnPathFailure: false,
+            useInteractionRange: true,
+            onPathFailure: () => (this.terrain.retryPathAt = Date.now() + PATH_RETRY_MS),
+            tickTarget: (target) => this.fightTarget(target),
+            moveInMelee: (target, position, distance) => {
+                if (!this.moveOnTerrain(target, position, true, distance)) this.terrain.hold();
+                return true;
+            },
         };
-        if (config.extraMovement) {
-            this.meleeMovement = new MeleeMovement(config, (point) => this.isMeleeStepSafe(point));
-            this.combatOptions.moveInMelee = (target, position, distance) => this.meleeMovement.move(target, position, distance);
+    }
+
+    fightTarget(target) {
+        const position = CombatBot.getTargetPosition(target);
+        if (!position) {
+            this.gear.pending = null;
+            if (Aote.originalSlot === -1) ensureHeldSlot(this.config.combatSlot);
+            return true;
         }
+        return this.fightMelee(target, position, CombatBot.getDistanceToPlayer(position), Date.now());
+    }
+
+    prepareWeapon(distance, now) {
+        if (Pathfinder.isPathing()) {
+            this.gear.pending = null;
+            if (Aote.originalSlot !== -1) return false;
+        } else if (this.gear.support(now, distance, this.tracker)) {
+            this.terrain.hold();
+            CombatBot.trackTarget();
+            return false;
+        }
+        return ensureHeldSlot(this.config.combatSlot);
+    }
+
+    defend(now, distance) {
+        if (!this.gear.support(now, distance, this.tracker, true)) ensureHeldSlot(this.config.combatSlot);
+        return true;
+    }
+
+    meleeHit(target, from = null) {
+        const player = Player.getPlayer();
+        if (from) {
+            const reach = Math.min(CombatBot.attackRange, player.entityInteractionRange()) - 0.15;
+            return this.terrain.hit(target, reach, this.terrain.eye(false, from));
+        }
+        const reach = CombatBot.getMeleeReach();
+        const current = this.terrain.hit(target, reach, player.getEyePosition(), () => CombatBot.isAimedAt(target, reach));
+        if (!this.config.sneak) return current;
+        const crouching = Player.isSneaking();
+        const crouched = crouching ? current : this.terrain.hit(target, reach, this.terrain.eye(true));
+        if (crouched) return { ...(current || crouched), sneak: true };
+        return crouching ? this.terrain.hit(target, reach, this.terrain.eye(false)) : current;
+    }
+
+    trackForAttack(target, hit) {
+        if (hit && hit.aim) {
+            Rotations.lookAtVector(hit.aim, { ...this.config.bossRotation, precision: 0.25 });
+            return false;
+        }
+        CombatBot.trackTarget();
+        return !!hit;
+    }
+
+    fightMelee(target, position, distance, now) {
+        const detour = CombatBot.needsDetour(position, distance);
+        const sneak = this.config.sneak;
+        const hit = !detour && this.meleeHit(target);
+        const canWalk = !hit && !detour && CombatBot.canWalkIntoReach(position, distance);
+        if (Pathfinder.isPathing() || CombatBot.mobExit) {
+            if (Aote.originalSlot !== -1 || (!hit && !canWalk)) {
+                if (sneak) setSneak(false);
+                this.gear.pending = null;
+                return Aote.originalSlot === -1 && !ensureHeldSlot(this.config.combatSlot);
+            }
+            CombatBot.cancelPath();
+        }
+        if (!this.prepareWeapon(distance.distance, now)) {
+            if (sneak) setSneak(true);
+            return true;
+        }
+        if (hit) {
+            this.terrain.retryPathAt = 0;
+            if (sneak) setSneak(!!hit.sneak);
+            if (this.trackForAttack(target, hit)) CombatBot.engage(position, distance, hit);
+            else this.terrain.hold();
+            return true;
+        }
+
+        CombatBot.trackTarget();
+        const recovering = now < this.terrain.retryPathAt;
+        const direct = canWalk || (!detour && !CombatBot.needsPath(distance));
+        const slide = direct && !canWalk && !recovering && distance.distance <= CombatBot.attackRange + 0.35;
+        if (!detour && this.moveOnTerrain(target, position, false, distance, slide)) {
+            if (slide) CombatBot.setState('FIGHTING');
+            return true;
+        }
+        if (recovering || direct) {
+            CombatBot.setState('FIGHTING');
+            const gap = recovering ? undefined : CombatBot.getMeleeGap(target);
+            if (this.terrain.approach(position, sneak, recovering, gap) || recovering) return true;
+        }
+        if (sneak) setSneak(false);
+        this.terrain.hold();
+        CombatBot.startPath(position, direct);
+        return true;
+    }
+
+    moveOnTerrain(target, position, canHit, distance = CombatBot.getDistanceToPlayer(position), slide = false) {
+        if (this.terrain.stepOffPane(position)) {
+            if (this.config.sneak) setSneak(false);
+            return true;
+        }
+        if (canHit) return !!this.meleeMovement && this.meleeMovement.move(target, position, distance);
+        if (!this.terrain.stepIntoView(target, this.config.sneak, CombatBot.getMeleeReach(), { slide })) return false;
+        if (this.config.sneak) setSneak(true);
+        return true;
     }
 
     isMeleeStepSafe(point) {
-        return CombatBot.isRoamPositionSafe(point);
+        return CombatBot.isRoamPositionSafe(point) && !CombatBot.crossesAvoidPoint(point);
+    }
+
+    isSpacingStepSafe(point) {
+        return this.isMeleeStepSafe(point) && (!this.config.sneak || !this.target || this.terrain.canSeeWhileSneaking(this.target.toMC(), point));
     }
 
     start(origin) {
@@ -38,7 +172,9 @@ export class GenericSlayerBoss {
     }
 
     tick() {
+        const previous = this.target;
         const targets = this.getTargets();
+        if (this.target !== previous) this.terrain.reset();
         if (this.meleeMovement && this.meleeMovement.target) {
             const position = CombatBot.getTargetPosition(this.target);
             this.meleeMovement.observe(this.target, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity);
@@ -47,6 +183,8 @@ export class GenericSlayerBoss {
     }
 
     pause() {
+        this.terrain.reset();
+        this.gear.pending = null;
         this.meleeMovement?.reset();
         CombatBot.toggle(false, true);
     }

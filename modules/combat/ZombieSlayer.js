@@ -17,22 +17,15 @@ class ZombieSlayer extends HubSlayerMacro {
             checkVisibility: false,
             boundaryCheck: (x, y, z) => x >= -180 && x <= -30 && y >= 30 && y <= 67 && z >= -160 && z <= -55,
         });
-        const option = (title, description, initial, requiresSurvival = false) => {
+        const option = (title, description, initial) => {
             const toggle = this.addToggle(title, null, description + ' Applies on next start.', initial);
-            Object.defineProperty(toggle, 'visible', { get: () => this.tier === 5 && (!requiresSurvival || this.survival.enabled) });
+            Object.defineProperty(toggle, 'visible', { get: () => this.tier === 5 });
             return toggle;
         };
         this.survival = option('T5 Survival', 'Dodge TNT and evacuate Thermonuclear. Turn off to use the previous T5 strategy.', true);
-        this.healing = option('T5 Auto Healing', 'Use a healing wand or Zombie Sword from the hotbar when enough Vitality is visible.', true, true);
         this.diagnostics = option('T5 Diagnostics', 'Save local fight summaries and recent movement to V5Config/ZombieT5.jsonl.', false);
 
         this.t5Events = [
-            register('actionBar', (text) => {
-                const boss = this.bossModule;
-                if (boss && boss.tracker) boss.gear.readVitals(ChatLib.removeFormatting(text));
-            })
-                .setCriteria('${text}')
-                .unregister(),
             register('packetReceived', (packet) => {
                 const tracker = this.bossModule?.tracker;
                 if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
@@ -51,13 +44,10 @@ class ZombieSlayer extends HubSlayerMacro {
     onEnable() {
         const t5 = this.tier === 5;
         const survival = t5 && this.survival.enabled;
-        const healing = survival && this.healing.enabled;
-        this.stats = t5 && this.diagnostics.enabled ? new AtonedHorrorStats(survival, healing) : null;
+        this.stats = t5 && this.diagnostics.enabled ? new AtonedHorrorStats(survival, this.config.healing) : null;
         Object.assign(this.config, {
             immediateBoss: survival,
-            restoreDisplacedItem: healing,
             survival,
-            healing,
             stats: this.stats,
         });
         super.onEnable();

@@ -80,14 +80,6 @@ class OverlayUtils {
         this.renderActive = false;
         this.drawingGUI = false;
 
-        this.renderCallback = () => {
-            if (!Overlays.Gui.isOpen() && !this.renderActive) return;
-            if (Overlays.Gui.isOpen()) {
-                this.drawGUI();
-            } else {
-                this.drawAllOverlays();
-            }
-        };
         this.renderRegistration = null;
 
         register('gameUnload', () => this.resetAll());
@@ -131,9 +123,12 @@ class OverlayUtils {
         return this.renderActive;
     }
 
-    updateRenderRegistration(active = this.renderActive || Overlays.Gui.isOpen()) {
-        if (active && !this.renderRegistration) this.renderRegistration = Render2D.registerV5Render(this.renderCallback);
-        else if (!active && this.renderRegistration) {
+    updateRenderRegistration(active = this.renderActive) {
+        if (active && !this.renderRegistration) {
+            this.renderRegistration = Render2D.registerV5Render(() => {
+                if (!Overlays.Gui.isOpen()) this.drawAllOverlays();
+            });
+        } else if (!active && this.renderRegistration) {
             Render2D.unregisterV5Render(this.renderRegistration);
             this.renderRegistration = null;
         }
@@ -244,14 +239,13 @@ class OverlayUtils {
     }
 
     initTriggers() {
-        Overlays.Gui.registerOpened(() => this.updateRenderRegistration(true));
+        Overlays.Gui.registerDraw(() => this.drawGUI());
         Overlays.Gui.registerClosed(() => {
             this.handleMouseRelease();
             if (this.pendingSave) {
                 this.saveSettings();
                 this.pendingSave = false;
             }
-            this.updateRenderRegistration(this.renderActive);
             openModuleGui();
         });
         Overlays.Gui.registerClicked((x, y, b) => b === 0 && this.handleMouseClick(x, y));
@@ -677,8 +671,8 @@ class OverlayUtils {
         if (progress > 0.1) {
             const contentAlpha = Math.min(1, progress * 3);
 
+            Render2D.pushScissor(x, y, id.width, currentHeight);
             try {
-                Render2D.scissor(x, y, id.width, currentHeight);
                 const titleY = y + 20 * scale;
                 const titleX = x + id.width / 2;
                 const titleAlign = 18;
@@ -712,7 +706,7 @@ class OverlayUtils {
                     contentY += 4 * scale;
                 });
             } finally {
-                Render2D.resetScissor();
+                Render2D.popScissor();
             }
         }
 

@@ -1,6 +1,7 @@
 /* COMBAT */
 import './combat/CombatBot';
 import './combat/ZombieSlayer';
+import './combat/SpiderSlayer';
 import './combat/WolfSlayer';
 import './combat/EndermanSlayer';
 import './combat/WolfSlayerHelper';

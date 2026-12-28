@@ -827,12 +827,17 @@ class RatMacro extends ModuleBase {
         this.setState(STATES.WAITING, 'cleared active target');
     }
 
+    onServerRestart() {
+        if (area() !== 'Hub') return false;
+        if (this.swapStage === SWAP_STAGES.NONE && Client.isInGui()) return false;
+        this.beginLobbySwap();
+    }
+
     beginLobbySwap() {
+        if (this.swapStage !== SWAP_STAGES.NONE) return;
         this.clearCurrentTarget();
 
-        if (this.swapStage !== SWAP_STAGES.NONE) return;
-
-        this.debug(`no rat candidates left, beginning ${this.swapMode} lobby swap`);
+        this.debug(`beginning ${this.swapMode} lobby swap`);
         if (area() === 'Hub') {
             if (this.swapMode === SWAP_MODES.VIP) {
                 this.swapStage = SWAP_STAGES.WAIT_VIP_MENU;
@@ -861,6 +866,7 @@ class RatMacro extends ModuleBase {
     }
 
     resumeNormalModeIfRatsExist(reason) {
+        if (this.serverRestartHandled) return null;
         const availableCandidates = this.getAvailableCandidates();
         const candidateCount = availableCandidates.length;
         if (!candidateCount) return null;

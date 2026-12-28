@@ -1,5 +1,6 @@
 import { BP, Vec3d } from './Constants';
-import { ClientboundSystemChatPacket } from './Packets';
+import { ClientboundSetActionBarTextPacket, ClientboundSystemChatPacket } from './Packets';
+import { isSettingsFile, readSettingsFile, writeSettingsFile } from './SettingsFiles';
 import { getArea } from './TabListUtils';
 
 export const mc = Client.getMinecraft();
@@ -13,13 +14,13 @@ let vitality = null;
 let vitalityBlockedUntil = 0;
 
 const readConfig = (fileName) => {
-    const content = FileLib.read(CONFIG_DIR_NAME, fileName);
-    if (!content?.trim()) return {};
-
     try {
+        if (isSettingsFile(fileName)) return readSettingsFile(fileName, {});
+        const content = FileLib.read(CONFIG_DIR_NAME, fileName);
+        if (!content?.trim()) return {};
         return JSON.parse(content);
     } catch (error) {
-        console.error('V5 Caught error' + error + error.stack);
+        console.error(`V5 failed to read ${fileName}: ${error}\n${error.stack}`);
         return {};
     }
 };
@@ -44,11 +45,14 @@ export function getConfigFileCached(fileName, ttl = 5000) {
 
 export function writeConfigFile(fileName, data) {
     try {
-        FileLib.write(CONFIG_DIR_NAME, fileName, JSON.stringify(data, null, 2), true);
+        if (isSettingsFile(fileName)) {
+            data = writeSettingsFile(fileName, data);
+            if (!data) return false;
+        } else FileLib.write(CONFIG_DIR_NAME, fileName, JSON.stringify(data, null, 2), true);
         configCache.set(fileName, { data, timestamp: Date.now() });
         return true;
     } catch (error) {
-        console.error('V5 Caught error' + error + error.stack);
+        console.error(`V5 failed to save ${fileName}: ${error}\n${error.stack}`);
         return false;
     }
 }
@@ -213,10 +217,11 @@ function readResources(text, overlay) {
     if (vit) vitality = Number(vit[2]) > 0 ? { current: Number(vit[1]), max: Number(vit[2]), at: now, blockedUntil: vitalityBlockedUntil } : null;
 }
 
-register('packetReceived', (packet) => readResources(packet.content().getString(), packet.overlay())).setFilteredClass(ClientboundSystemChatPacket);
-register('packetReceived', (packet) => readResources(packet.text().getString(), true)).setFilteredClass(
-    net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket
-);
+// During /ct load a packet can arrive before the chained filter is installed.
+register('packetReceived', (packet) => {
+    if (packet instanceof ClientboundSystemChatPacket) readResources(packet.content().getString(), packet.overlay());
+    else if (packet instanceof ClientboundSetActionBarTextPacket) readResources(packet.text().getString(), true);
+}).setFilteredClasses([ClientboundSystemChatPacket, ClientboundSetActionBarTextPacket]);
 
 // Compatibility facade for Offline modules that still use Utils.* while 5.2 code uses named exports.
 export const Utils = {

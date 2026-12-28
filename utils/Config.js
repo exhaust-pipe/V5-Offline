@@ -1,4 +1,3 @@
-import { Chat } from './Chat';
 import { File, Files, StandardCopyOption, globalAssetsDir } from './Constants';
 
 const SOURCE_SOUNDS_DIR = new File('./config/ChatTriggers/modules/V5/failsafes/sounds');
@@ -31,21 +30,8 @@ const CONFIG_ROOT = 'V5Config';
 const CONFIG_PATH = `./config/ChatTriggers/modules/${CONFIG_ROOT}`;
 
 function generateJson(path, payload = []) {
-    if (FileLib.exists(CONFIG_ROOT, path) && (path.endsWith('.txt') || isValidJson(path))) return;
-
-    FileLib.append(CONFIG_ROOT, path, JSON.stringify(payload, null, 4));
-}
-
-function isValidJson(path) {
-    try {
-        JSON.parse(FileLib.read(CONFIG_ROOT, path));
-        return true;
-    } catch (e) {
-        Chat.message(`§cRepairing corrupted data: ${path}`);
-        console.error('V5 Caught error' + e + e.stack);
-        FileLib.delete(CONFIG_ROOT, path);
-        return false;
-    }
+    const file = new File(CONFIG_PATH, path).toPath();
+    if (Files.notExists(file)) Files.writeString(file, JSON.stringify(payload, null, 4), java.nio.file.StandardOpenOption.CREATE_NEW);
 }
 
 new File('./config/ChatTriggers/modules', CONFIG_ROOT).mkdir();

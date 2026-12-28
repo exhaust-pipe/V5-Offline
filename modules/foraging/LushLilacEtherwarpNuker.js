@@ -145,6 +145,10 @@ class LushLilacEtherwarpNuker extends ModuleBase {
         return elapsedMs > 0 ? Math.round((OverlayManager.getTrackedValue(this.oid, 'blocksNuked', 0) * 100 * 3600000) / elapsedMs) : 0;
     }
 
+    onServerRestart() {
+        if (!this.rewarping) this.rewarp();
+    }
+
     rewarp() {
         this.rewarping = true;
         this.waitingForGalateaWorld = false;

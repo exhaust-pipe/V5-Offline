@@ -4,9 +4,6 @@ import { getConfigFile, writeConfigFile } from '../../utils/Utils';
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { GuiState } from '../../gui/core/GuiState';
 
-const DrawContextHolder = com.chattriggers.ctjs.api.render.DrawContextHolder;
-const NanoVGPIP = com.chattriggers.ctjs.api.render.NanoVGPIP;
-
 class HUD extends ModuleBase {
     constructor() {
         super({
@@ -20,7 +17,6 @@ class HUD extends ModuleBase {
         this.STATS_HUD = true;
         this.INVENTORY_HUD = true;
         this.INVENTORY_HUD_BACKGROUND = true;
-        this.worldLoaded = World.isLoaded();
 
         this.addToggle('Stats Hud', (v) => (this.STATS_HUD = !!v), 'Shows FPS, TPS, Ping etc.', true);
         this.inventoryHudToggle = this.addToggle(
@@ -28,7 +24,6 @@ class HUD extends ModuleBase {
             (v) => {
                 this.INVENTORY_HUD = !!v;
                 if (this.inventoryBackgroundToggle) this.inventoryBackgroundToggle.visible = this.INVENTORY_HUD;
-                this.updateRenderRegistrations();
             },
             'Turns on the inventory Hud',
             true
@@ -49,24 +44,15 @@ class HUD extends ModuleBase {
             scale: 1.0,
         });
 
-        // Match the v1 HUD lifecycle: inventory contents are submitted with the HUD,
-        // before Minecraft screens are extracted. Do not submit them again post-GUI.
         this.when(
-            () => this.INVENTORY_HUD,
+            () => this.INVENTORY_HUD || this.STATS_HUD,
             'renderOverlay',
-            () => this.renderOverlay()
+            (context) => this.renderOverlay(context)
         );
-        this.inventoryBackgroundCallback = () => drawInventoryHudBackground(this.inventory);
-        this.statsCallback = () => this.renderStatsOverlay();
-        this.statsRegistration = null;
-
         register('gameUnload', () => this.savePositions());
         register('guiClosed', () => this.savePositions());
-        register('tick', () => {
-            this.worldLoaded = World.isLoaded();
-            this.updateRenderRegistrations();
-        });
-        this.updateRenderRegistrations();
+        register('tick', () => this.syncFromOverlayEditor());
+        this.syncFromOverlayEditor();
     }
 
     onDisable() {
@@ -160,26 +146,6 @@ class HUD extends ModuleBase {
         this.clampOverlayToScreen(o);
     }
 
-    prepareOverlay(enabled, recalc) {
-        if (Client.isInGui() || GuiState.myGui.isOpen() || OverlayManager.drawingGUI || !enabled || !this.worldLoaded) return false;
-
-        if (Render2D.screen.getWidth() <= 0 || Render2D.screen.getHeight() <= 0) return false;
-
-        recalc.call(this);
-        return true;
-    }
-
-    updateRenderRegistrations() {
-        this.syncFromOverlayEditor();
-        const visible = this.worldLoaded && !Client.isInGui() && !GuiState.myGui.isOpen() && !OverlayManager.drawingGUI;
-        if (visible && this.STATS_HUD && this.stats.enabled !== false && !this.statsRegistration) {
-            this.statsRegistration = Render2D.registerV5Render(this.statsCallback);
-        } else if ((!visible || !this.STATS_HUD || this.stats.enabled === false) && this.statsRegistration) {
-            Render2D.unregisterV5Render(this.statsRegistration);
-            this.statsRegistration = null;
-        }
-    }
-
     drawInventoryHudItems(context) {
         const inventory = Player.getPlayer()?.getInventory();
         if (!inventory || !context) return;
@@ -206,28 +172,18 @@ class HUD extends ModuleBase {
         }
     }
 
-    renderOverlay() {
-        if (!this.prepareOverlay(this.INVENTORY_HUD && this.inventory.enabled !== false, this.recalcInventoryBounds)) return;
+    renderOverlay(context) {
+        if (!World.isLoaded() || Client.isInGui() || GuiState.myGui.isOpen() || OverlayManager.drawingGUI) return;
+        if (Render2D.screen.getWidth() <= 0 || Render2D.screen.getHeight() <= 0) return;
 
-        const context = DrawContextHolder.currentContext;
-        if (!context) return;
-
-        try {
-            // Queue the same NanoVG background used by the overlay editor before the vanilla item states.
-            // The ordered PIP layer preserves the v1 background -> items ordering without Skija.
-            if (this.INVENTORY_HUD_BACKGROUND) NanoVGPIP.draw(context, this.inventoryBackgroundCallback);
+        if (this.INVENTORY_HUD && this.inventory.enabled !== false) {
+            this.recalcInventoryBounds();
+            if (this.INVENTORY_HUD_BACKGROUND) drawInventoryHudBackground(this.inventory);
             this.drawInventoryHudItems(context);
-        } catch (e) {
-            console.error(e);
         }
-    }
-
-    renderStatsOverlay() {
-        if (!this.prepareOverlay(this.STATS_HUD && this.stats.enabled !== false, this.recalcStatsBounds)) return;
-        try {
+        if (this.STATS_HUD && this.stats.enabled !== false) {
+            this.recalcStatsBounds();
             drawStatsHud(this.stats, getStatsHudLines());
-        } catch (e) {
-            console.error(e);
         }
     }
 }

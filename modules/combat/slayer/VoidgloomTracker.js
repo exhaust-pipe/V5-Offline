@@ -3,7 +3,7 @@ import { getHeadTexture } from '../../../utils/HeadTexture';
 import { angleToPlayer } from '../../../utils/Math';
 import { Raytrace } from '../../../utils/Raytrace';
 import { distance2D, distance3D } from '../../../utils/Utils';
-import { slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
+import { readSlayerHealth, slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
 import { CombatBot } from '../CombatBot';
 
 const BEACONS = [new BlockType('minecraft:beacon')];
@@ -14,7 +14,6 @@ const HITS = /\b([1-9]\d{0,2})\s*hits?\b/i;
 const SERAPH = /\bvoidgloom seraph\b/i;
 const SERAPH_TIER = /\bvoidgloom seraph\s+([ivx]+)\b/i;
 const SHIELD_LABEL = /^[^\w]*[1-9]\d{0,2}\s*hits?[^\w]*$/i;
-const HEALTH = /(?:^|\s)(\d[\d,.]*)([mk]?)(?:\s*\/\s*[\d,.]+[mk]?)?\s*(?:❤|\uE000|$)/i;
 const flat = (a, b) => distance2D(a.x, a.z, b.x, b.z);
 const distance = (a, b) => distance3D(a.x, a.y, a.z, b.x, b.y, b.z);
 const key = (point) => [point.x, point.y, point.z].join(',');
@@ -28,14 +27,6 @@ function differentTier(text, tierName) {
 
 export function isSeraphLabel(text, tierName) {
     return (SERAPH.test(text) && !differentTier(text, tierName)) || SHIELD_LABEL.test(text);
-}
-
-function readHealth(text) {
-    const match = text.match(HEALTH);
-    if (!match) return null;
-    const scale = { m: 1000000, k: 1000 }[match[2].toLowerCase()] || 1;
-    const hp = Number(match[1].replace(/,/g, '')) * scale;
-    return Number.isFinite(hp) ? hp : null;
 }
 
 export class VoidgloomTracker {
@@ -83,10 +74,10 @@ export class VoidgloomTracker {
             const match = text.match(HITS);
             if (seraph) {
                 if (match) hits = Number(match[1]);
-                else hp = readHealth(text) ?? hp;
+                else hp = readSlayerHealth(text) ?? hp;
             } else if (offset < 0.9) {
                 if (match && SHIELD_LABEL.test(text)) standalone = Number(match[1]);
-                else if (/^\s*[\d,.]+[km]?\s*(?:[❤\uE000]|\/)/i.test(text)) standaloneHp = readHealth(text) ?? standaloneHp;
+                else if (/^\s*[\d,.]+[km]?\s*(?:[❤\uE000]|\/)/i.test(text)) standaloneHp = readSlayerHealth(text) ?? standaloneHp;
             }
         };
 

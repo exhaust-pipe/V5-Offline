@@ -40,7 +40,6 @@ const handleMouseDrag = (mouseX, mouseY) => {
 
         GuiRectangles.Background.x = clamp(newX, 0, screenWidth - GuiRectangles.Background.width);
         GuiRectangles.Background.y = clamp(newY, 0, screenHeight - GuiRectangles.Background.height);
-        categoryManager?.invalidateLayoutCache();
     }
     categoryManager?.handleMouseDrag(mouseX, mouseY);
 };
@@ -58,13 +57,7 @@ const handleMouseRelease = () => {
     GuiState.applyPendingGuiScale();
 };
 
-let renderRegistration = null;
-
 const handleGuiClosed = () => {
-    if (renderRegistration) {
-        Render2D.unregisterV5Render(renderRegistration);
-        renderRegistration = null;
-    }
     GuiState.dragging = false;
     categoryManager?.handleMouseRelease();
     TextInput.finalizeAllTyping({ playSound: false });
@@ -78,8 +71,6 @@ const openGui = () => {
     GuiState.isOpening = true;
     GuiState.openStartTime = Date.now();
     loadSettings();
-    categoryManager?.invalidateLayoutCache();
-    categoryManager?.invalidateContentHeightCache();
     GuiState.myGui.open();
 };
 
@@ -95,12 +86,9 @@ GuiState.myGui.registerMouseReleased(handleMouseRelease);
 GuiState.myGui.registerClosed(handleGuiClosed);
 GuiState.myGui.registerScrolled(handleScroll);
 
-const renderGui = () => {
-    const { x: mouseX, y: mouseY } = GuiState.toGuiCoordinates(Client.getMouseX(), Client.getMouseY());
+GuiState.myGui.registerDraw((x, y) => {
+    const { x: mouseX, y: mouseY } = GuiState.toGuiCoordinates(x, y);
     drawGUI(mouseX, mouseY);
-};
-GuiState.myGui.registerOpened(() => {
-    if (!renderRegistration) renderRegistration = Render2D.registerV5Render(renderGui);
 });
 
 const handleKeybind = () => {

@@ -5,7 +5,64 @@ import { Chat } from './Chat';
 import { MacroState } from './MacroState';
 import { ScheduleTask } from './ScheduleTask';
 import { manager } from './SkyblockEvents';
+import { resetAreaCache } from './TabListUtils';
 import { Utils } from './Utils';
+
+const restartDelay = () => Utils.randomInt(5000, 10000);
+let restart = null;
+const restartTick = register('tick', () => {
+    const request = restart;
+    if (!request || Date.now() < request.at) return;
+    const { owner } = request;
+    if (!canHandleRestart(owner) || !World.isLoaded() || !Player.getPlayer()) return clearRestart();
+
+    if (!request.handled) {
+        // A busy module defers with false. Modules that already know how to return can supply just the outbound command.
+        const command = owner.onServerRestart();
+        if (request !== restart || command === false) return;
+        request.handled = true;
+        if (typeof command !== 'string') return restartTick.unregister();
+        request.command = command;
+    }
+
+    if (request.attempts >= 3) {
+        owner.message('&cServer transfer timed out. Resuming normal work.');
+        return clearRestart();
+    }
+    request.attempts++;
+    request.at = Date.now() + restartDelay();
+    ChatLib.command(request.command);
+}).unregister();
+
+function clearRestart() {
+    restart = null;
+    restartTick.unregister();
+}
+
+function canHandleRestart(module) {
+    return module?.enabled && !module.isParentManaged && typeof module.onServerRestart === 'function' && module.allowRestartWarp !== false;
+}
+
+manager.subscribe('serverrestart', () => {
+    if (restart) return;
+    const active = MacroState.getModule(MacroState.getActiveMacro());
+    const owner = canHandleRestart(active) ? active : Array.from(MacroState.modules.values()).find(canHandleRestart);
+    if (!owner) return;
+    const delay = restartDelay();
+    restart = { owner, at: Date.now() + delay, handled: false, attempts: 0 };
+    restartTick.register();
+    owner.message(`&eServer restarting. Switching lobbies in ${(delay / 1000).toFixed(1)}s.`);
+});
+
+manager.subscribe('serverchange', () => {
+    if (restart && !restart.handled) clearRestart();
+});
+
+register('worldUnload', () => {
+    if (!restart) return;
+    clearRestart();
+    resetAreaCache();
+});
 
 export class ModuleBase {
     static conditions = [];
@@ -97,6 +154,14 @@ export class ModuleBase {
         ModuleBase.setupConditionChecker();
     }
 
+    get serverRestartPending() {
+        return restart?.owner === this && !restart.handled;
+    }
+
+    get serverRestartHandled() {
+        return restart?.owner === this && restart.handled;
+    }
+
     static getDefaultTheme(subcategory) {
         return ModuleBase.defaultThemes[subcategory] || '#5fb0ff';
     }
@@ -170,6 +235,7 @@ export class ModuleBase {
      */
     toggle(value, parentManaged = false, toggleContext = 'user') {
         const newVal = typeof value === 'boolean' ? value : !this.enabled;
+        if (restart?.owner === this && (!newVal || parentManaged)) clearRestart();
 
         if (this.enabled === newVal) {
             if (newVal) this.isParentManaged = parentManaged;

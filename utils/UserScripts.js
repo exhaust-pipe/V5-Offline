@@ -1,5 +1,6 @@
 import { File } from './Constants';
 import { ModuleBase } from './ModuleBase';
+import { blockSettingsWrites } from './SettingsFiles';
 
 const USER_SCRIPTS_DIR = new File('./config/ChatTriggers/modules/V5Config/UserScripts');
 const EXAMPLE_SCRIPT = `
@@ -52,6 +53,7 @@ for (const file of Array.from(USER_SCRIPTS_DIR.listFiles() || []).sort((a, b) =>
     try {
         require(`../../V5Config/UserScripts/${file.getName().slice(0, -3)}`);
     } catch (e) {
+        blockSettingsWrites();
         console.error(`Failed to load user script ${file.getName()}:`, e);
     } finally {
         ModuleBase.loadingUserScript = false;

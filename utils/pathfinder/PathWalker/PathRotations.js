@@ -87,6 +87,7 @@ class PathRotations {
         this.currentPitch = 0;
         this.boxPositions = null;
         this.currentTargetPoint = null;
+        this.advance = false;
         this.smoothedLookahead = this.MAX_LOOKAHEAD;
         this.lookaheadOverride = null;
         this.lookaheadOverrideExpiry = 0;
@@ -191,7 +192,37 @@ class PathRotations {
         return this.lookaheadOverride !== null && this.lookaheadOverrideExpiry > 0;
     }
 
-    findVisibleLookahead(playerEyes, idealLookahead) {
+    hasSwimClearance(dx, dz) {
+        // An eye-level ray can pass over a submerged wall or cut a corner too tightly.
+        const player = Player.getPlayer();
+        return World.getWorld().noBlockCollision(player, player.getBoundingBox().expandTowards(dx, 0, dz));
+    }
+
+    canLookAhead(playerEyes, point, fluid) {
+        if (fluid) {
+            const dx = point.x - playerEyes.x();
+            const dz = point.z - playerEyes.z();
+            if (Math.hypot(dx, dz) < 1.6 || Math.abs(point.y - fluid.target.y) > 0.8 || !this.hasSwimClearance(dx, dz)) return false;
+        }
+        return this.isPointVisible(playerEyes, point);
+    }
+
+    getFluidFallback(playerEyes, fluid, reach) {
+        const { path, index, target } = fluid;
+        let point = target;
+        // Drift can carry us past a corner before the nearest block changes.
+        for (let i = index + 1; i <= index + reach && i < path.length; i++) {
+            const node = path[i];
+            if (node.y !== path[index].y) break;
+            const next = { x: node.x + 0.5, y: target.y, z: node.z + 0.5 };
+            if (!this.hasSwimClearance(next.x - playerEyes.x(), next.z - playerEyes.z())) break;
+            point = next;
+        }
+        return { point, lookahead: this.RECOVERY_MIN_LOOKAHEAD };
+    }
+
+    findVisibleLookahead(playerEyes, idealLookahead, fluid = null) {
+        if (fluid && fluid.index <= NonChangeRecovery.preciseUntil) return this.getFluidFallback(playerEyes, fluid, 1);
         const immediateT = Math.min(this.boxPositions.length - 1, this.currentPathPosition + 0.5);
         const immediatePoint = this.getInterpolatedPoint(immediateT);
         const vecImmediate = {
@@ -226,7 +257,7 @@ class PathRotations {
                     continue;
                 }
             }
-            if (this.isPointVisible(playerEyes, point)) {
+            if (this.canLookAhead(playerEyes, point, fluid)) {
                 return { point, lookahead };
             }
             const step = lookahead < this.MIN_LOOKAHEAD ? this.RECOVERY_LOOKAHEAD_STEP : this.LOOKAHEAD_STEP;
@@ -236,11 +267,12 @@ class PathRotations {
         while (closeLookahead >= this.RECOVERY_MIN_LOOKAHEAD) {
             const t = Math.min(this.boxPositions.length - 1, this.currentPathPosition + closeLookahead);
             const point = this.getInterpolatedPoint(t);
-            if (this.isPointVisible(playerEyes, point)) {
+            if (this.canLookAhead(playerEyes, point, fluid)) {
                 return { point, lookahead: closeLookahead };
             }
             closeLookahead -= this.RECOVERY_LOOKAHEAD_STEP;
         }
+        if (fluid) return this.getFluidFallback(playerEyes, fluid, 3);
         const t = Math.min(this.boxPositions.length - 1, this.currentPathPosition + effectiveMin);
         return { point: this.getInterpolatedPoint(t), lookahead: effectiveMin };
     }
@@ -304,6 +336,7 @@ class PathRotations {
         if (!player) return;
         const playerEyes = player.getEyePosition();
 
+        const fluid = NonChangeRecovery.fluidProgress;
         const motionY = Player.getMotionY();
         const isFalling = motionY < -0.4;
         const isPathDropping = this.isPathDropping();
@@ -334,16 +367,19 @@ class PathRotations {
             if (!p1 || !p2) continue;
 
             const segmentProgress =
-                isFalling || isJumpingHigh ? this.getClosestPointOnSegmentHorizontal(playerEyes, p1, p2) : this.getClosestPointOnSegment(playerEyes, p1, p2);
+                fluid || isFalling || isJumpingHigh
+                    ? this.getClosestPointOnSegmentHorizontal(playerEyes, p1, p2)
+                    : this.getClosestPointOnSegment(playerEyes, p1, p2);
 
             const candidateT = i + segmentProgress;
 
             if (isFalling && candidateT < this.currentPathPosition) continue;
 
             const projectedPoint = this.getInterpolatedPoint(candidateT);
-            let distSq = isFalling
-                ? Math.pow(playerEyes.x() - projectedPoint.x, 2) + Math.pow(playerEyes.z() - projectedPoint.z, 2)
-                : this.getDistSq(playerEyes, projectedPoint);
+            const distSq =
+                fluid || isFalling
+                    ? Math.pow(playerEyes.x() - projectedPoint.x, 2) + Math.pow(playerEyes.z() - projectedPoint.z, 2)
+                    : this.getDistSq(playerEyes, projectedPoint);
 
             if (distSq < minDistanceSq) {
                 minDistanceSq = distSq;
@@ -357,17 +393,16 @@ class PathRotations {
             const maxJump = isTeleportResync ? 14.0 : isFalling ? 0.5 : 2.0;
             this.currentPathPosition = Math.min(this.currentPathPosition + maxJump, bestT);
         }
-        if (!isTeleportResync && !isPathDropping) {
+        if (!fluid && !isTeleportResync && !isPathDropping) {
             this.applyPredictedPathProgress(player);
         }
 
         const adaptiveLookahead = this.getAdaptiveLookahead(playerEyes, timeScale);
-        let result = this.findVisibleLookahead(playerEyes, adaptiveLookahead);
+        let result = this.findVisibleLookahead(playerEyes, adaptiveLookahead, fluid);
         const effectiveMin = this.isInRecoveryMode() ? this.RECOVERY_MIN_LOOKAHEAD : this.MIN_LOOKAHEAD;
-        let targetVisible = this.isPointVisible(playerEyes, result.point);
         const now = Date.now();
 
-        if (result.lookahead <= effectiveMin + 0.001 && !targetVisible) {
+        if (!fluid && result.lookahead <= effectiveMin + 0.001 && !this.isPointVisible(playerEyes, result.point)) {
             if (!this.unseenSince) {
                 this.unseenSince = now;
                 this.unseenStartPathPosition = this.currentPathPosition;
@@ -383,7 +418,6 @@ class PathRotations {
                         this.unseenSince = 0;
                         this.unseenStartPathPosition = this.currentPathPosition;
                         result = this.findVisibleLookahead(playerEyes, adaptiveLookahead);
-                        targetVisible = this.isPointVisible(playerEyes, result.point);
                         break;
                     }
                     attempts++;
@@ -394,8 +428,7 @@ class PathRotations {
             this.unseenStartPathPosition = this.currentPathPosition;
         }
 
-        const fluidTarget = NonChangeRecovery.getFluidTarget();
-        let targetPoint = this.getBlendedEntityLookPoint(fluidTarget || result.point, playerEyes, timeScale);
+        let targetPoint = fluid ? result.point : this.getBlendedEntityLookPoint(result.point, playerEyes, timeScale);
         if (result.lookahead < this.smoothedLookahead) this.smoothedLookahead = this.smoothedLookahead * 0.9 + result.lookahead * 0.1;
 
         const rawDx = targetPoint.x - playerEyes.x();
@@ -404,7 +437,10 @@ class PathRotations {
         const rawHorz = Math.hypot(rawDx, rawDz);
         const rawPitch = -Math.atan2(rawDy, rawHorz) * (180 / Math.PI);
 
-        if (rawPitch < -50 && rawHorz < 1.0) {
+        // Avoid pitching up and down with each bob at the surface.
+        if (fluid && rawHorz < 4) {
+            targetPoint = new Vec3d(targetPoint.x, playerEyes.y() + rawDy * (rawHorz / 4), targetPoint.z);
+        } else if (rawPitch < -50 && rawHorz < 1.0) {
             const newDy = rawHorz * Math.tan(30 * (Math.PI / 180));
             targetPoint = new Vec3d(targetPoint.x, playerEyes.y() + newDy, targetPoint.z);
         }
@@ -412,7 +448,7 @@ class PathRotations {
         // Swimmers can turn to follow a detour without waiting to touch the ground.
         const airborne = !player.onGround();
         let holdYaw = false;
-        if (!fluidTarget && (airborne || isFalling || isPathDropping) && rawHorz < this.MIN_HORIZONTAL_LOOK) {
+        if (!fluid && (airborne || isFalling || isPathDropping) && rawHorz < this.MIN_HORIZONTAL_LOOK) {
             const farPoint = this.findHorizontallyDistantPoint(playerEyes);
             if (farPoint) targetPoint = farPoint;
             else holdYaw = true;
@@ -431,8 +467,10 @@ class PathRotations {
         this.currentTargetPoint = targetPoint;
         const angles = MathUtils.calculateAbsoluteAngles(this.currentTargetPoint);
         const targetYaw = MathUtils.wrapTo180(angles.yaw);
+        // Let the camera catch up on sharp turns without tapping forward at the threshold.
+        this.advance = !fluid || Math.abs(MathUtils.getAngleDifference(player.getYRot(), targetYaw)) < (this.advance ? 70 : 40);
         const yawDelta = MathUtils.getAngleDifference(this.rawTargetYaw, targetYaw);
-        const blockAirTurn = !fluidTarget && airborne && Math.abs(yawDelta) > this.MAX_AIR_TURN;
+        const blockAirTurn = !fluid && airborne && Math.abs(yawDelta) > this.MAX_AIR_TURN;
 
         const lastIndex = this.boxPositions.length - 1;
         const remainingPath = lastIndex - this.currentPathPosition;
@@ -465,7 +503,7 @@ class PathRotations {
         const nearEndBy3D = endDistSq <= Math.pow(this.COMPLETION_RADIUS, 2) && this.currentPathPosition >= lastIndex - 2.0;
         const atEndByPosition = this.currentPathPosition >= lastIndex - 0.25;
 
-        if (!fluidTarget && (nearEndBy3D || atEndByPosition)) {
+        if (!fluid && (nearEndBy3D || atEndByPosition)) {
             this.currentPathPosition = lastIndex;
             this.complete = true;
             this.rotationActive = false;

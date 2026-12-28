@@ -35,6 +35,7 @@ class MudwormMacro extends ModuleBase {
         this.processedTargets = new Set();
         this.busy = false;
         this.rewarping = false;
+        this.rewarpToken = 0;
         this.waitingForEntities = false;
         this.waitingForGalateaWorld = false;
         this.lastGalateaWarpAt = 0;
@@ -134,6 +135,7 @@ class MudwormMacro extends ModuleBase {
     clickTarget(target) {
         Rotations.lookAtAngles(Player.getYaw(), 90, { speedMultiplier: 420691337161 });
         ScheduleTask(1, () => {
+            if (this.currentTarget !== target) return;
             Client.leftClick();
             OverlayManager.incrementTrackedValue(this.oid, 'clicks');
             this.finishTarget(target);
@@ -211,6 +213,14 @@ class MudwormMacro extends ModuleBase {
         });
     }
 
+    get allowRestartWarp() {
+        return this.autoRewarp !== 'Disabled';
+    }
+
+    onServerRestart() {
+        if (!this.rewarping) this.rewarp('Server restarting.');
+    }
+
     rewarp(reason = 'Not enough mana.') {
         if (this.autoRewarp === 'Disabled') return;
 
@@ -225,15 +235,16 @@ class MudwormMacro extends ModuleBase {
         const destination = this.autoRewarp === 'Warp Torrhus' ? 'torrhus' : 'galatea';
 
         this.message(`&e${reason} Rewarping...`);
+        const token = ++this.rewarpToken;
         const runHubWarp = () => {
-            if (!this.enabled) return;
+            if (!this.enabled || token !== this.rewarpToken) return;
 
             const remainingMs = this.lastGalateaWarpAt + GALATEA_HUB_DELAY_MS - Date.now();
             if (remainingMs > 0) return ScheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
 
             ChatLib.command('warp hub');
             ScheduleTask(100, () => {
-                if (!this.enabled) return;
+                if (!this.enabled || token !== this.rewarpToken) return;
                 this.waitingForGalateaWorld = true;
                 this.lastGalateaWarpAt = Date.now();
                 ChatLib.command(`warp ${destination}`);
@@ -259,6 +270,7 @@ class MudwormMacro extends ModuleBase {
     }
 
     onDisable() {
+        this.rewarpToken++;
         this.rewarping = false;
         this.waitingForEntities = false;
         this.waitingForGalateaWorld = false;

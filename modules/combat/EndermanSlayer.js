@@ -1,8 +1,7 @@
 import { EndermanEntity } from '../../utils/Constants';
-import { ClientboundBlockUpdatePacket, ClientboundPlayerPositionPacket, ClientboundSectionBlocksUpdatePacket } from '../../utils/Packets';
+import { ClientboundPlayerPositionPacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
-import { getLobbyId } from '../../utils/player/ServerInfo';
-import { MAX_ATTEMPTS, SlayerMacro } from '../../utils/slayer/SlayerMacro';
+import { SlayerMacro } from '../../utils/slayer/SlayerMacro';
 import { getArea } from '../../utils/TabListUtils';
 import { atVoidEntrance, EndermanRoute, inEndFarm, isPortalTeleport, isVoidReturn, VOID_RETURN_PORTAL } from './slayer/EndermanRoute';
 import { VoidgloomBoss } from './slayer/VoidgloomBoss';
@@ -63,26 +62,30 @@ class EndermanSlayer extends SlayerMacro {
             this.farmArea
         );
 
-        this.addBossMovementSettings();
-        this.option('shortbow', 'Bow Hitshield', 'Aim at the feet with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
-        this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
-        this.option('soulcry', 'Auto Soulcry', 'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry.');
-        this.option(
-            'deploy',
-            'Auto Deployable',
-            'Place a Power Orb or Flare when Mana and Vitality allow. With Auto Healing, save one sword heal below 85% HP.'
+        this.option('shortbow', 'Bow Hitshield', 'Aim near the ground with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
+        this.config.bowAimOffset = 0;
+        const bowAimOffset = this.addSlider(
+            'Bow Aim Offset (blocks)',
+            0,
+            1,
+            this.config.bowAimOffset,
+            (value) => (this.config.bowAimOffset = value),
+            'Raise the aim above the lowest visible part of the boss hitbox. Set to 0 for no offset.'
         );
+        bowAimOffset.step = 0.01;
+        bowAimOffset.precision = 2;
+        Object.defineProperty(bowAimOffset, 'visible', { get: () => this.config.shortbow });
+        this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
         this.option(
-            'healing',
-            'Auto Healing',
-            'Use a healing wand or Zombie Sword when enough Vitality is visible. Wait half a random Click Delay after switching and again after use.'
+            'soulcry',
+            'Auto Soulcry',
+            'Keep attacking during Slayer Click Delay, then briefly release attack to activate Soulcry. Skips hitshields when Bow Hitshield is enabled.'
         );
         this.option('buffs', 'Damage Buffs', 'Use Weird Tuba and Fire Veil Wand in melee when health and mana allow.', false);
         this.option('sneak', 'Final Destination', 'Stay sneaking during melee and bow hitshields, including abilities and hotbar swaps.');
         const warpTiming = 'Turn at Boss Rotation Speed, then wait for Slayer Click Delay before using an etherwarp-enabled AOTV or AOTE.';
         this.option('retreat', 'Etherwarp on Hitshield', `Reposition if the boss is too close to shoot. ${warpTiming}`, false);
         this.option('etherwarp', 'Etherwarp to Glyph', `Warp to distant beacons or walk if the warp is unavailable or fails. ${warpTiming}`);
-        this.on('actionBar', (text) => this.bossModule.readVitals(ChatLib.removeFormatting(text))).setCriteria('${text}');
         this.on('packetReceived', (packet, event) => {
             if (this.config.area !== 'Void Sepulture' || !this.questVerified || event.isCancelled()) return;
             const player = Player.getPlayer();
@@ -92,24 +95,10 @@ class EndermanSlayer extends SlayerMacro {
             const to = PositionMoveRotation.calculateAbsolute(pose, packet.change(), packet.relatives()).position();
             if (isVoidReturn(from.x(), from.y(), from.z(), to.x(), to.y(), to.z())) this.voidReturnUntil = Math.max(Date.now(), this.readyAt) + 1500;
         }).setFilteredClass(ClientboundPlayerPositionPacket);
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule.tracker;
-            if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
-        }).setFilteredClass(ClientboundBlockUpdatePacket);
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule.tracker;
-            if (tracker) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
-        }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
-    }
-
-    option(key, title, description, initial = true) {
-        this.config[key] = initial;
-        this.addToggle(title, (value) => (this.config[key] = !!value), description, initial);
+        this.trackBossBlocks();
     }
 
     onEnable() {
-        this.lobbyHop = null;
-        this.gateHops = 0;
         Object.assign(this.config, AREAS[this.farmArea], { area: this.farmArea });
         this.config.avoidPoints = this.farmArea === 'Void Sepulture' ? [VOID_RETURN_PORTAL] : null;
         super.onEnable();
@@ -132,51 +121,6 @@ class EndermanSlayer extends SlayerMacro {
         super.onFailsafeTrigger(event);
     }
 
-    switchLobby(reason) {
-        if (this.failsafeHopAt === null) {
-            this.stopCombat();
-            this.pathPending = false;
-            this.failsafeHopAt = Date.now() + this.randomDelay();
-        }
-        if (Date.now() < this.failsafeHopAt) return;
-        this.gateHops = 0;
-        this.switchEndLobby(reason);
-    }
-
-    switchEndLobby(reason) {
-        if (this.inBossPhase()) {
-            this.route = null;
-            this.lobbyHop = null;
-            return;
-        }
-        if (++this.gateHops > MAX_ATTEMPTS) return this.fail('Could not find another End lobby.');
-        this.stopCombat();
-        this.questVerified = false;
-        this.warpAttempts = 0;
-        this.lobbyHop = { previous: getLobbyId(), returning: false };
-        this.message('&e' + reason + ' Switching End lobbies (' + this.gateHops + '/' + MAX_ATTEMPTS + ').');
-        this.warpTo('warp hub');
-    }
-
-    checkIsland() {
-        if (this.lobbyHop) {
-            if (!this.lobbyHop.returning) {
-                if (getArea() === 'Hub') {
-                    this.lobbyHop.returning = true;
-                    this.warpTo(this.warpCommand());
-                } else if (Date.now() >= this.deadline) this.switchEndLobby('Hub transfer timed out.');
-                return;
-            }
-            if (this.onIsland()) {
-                const current = getLobbyId();
-                if (this.lobbyHop.previous && !current && Date.now() < this.readyAt + 2000) return;
-                if (current && current === this.lobbyHop.previous) return this.switchEndLobby('Returned to the same End lobby.');
-                this.lobbyHop = null;
-            }
-        }
-        super.checkIsland();
-    }
-
     travel() {
         if (!this.route) {
             if (this.pathPending || this.atFarmArea()) {
@@ -190,12 +134,18 @@ class EndermanSlayer extends SlayerMacro {
 
     tickRoute() {
         this.route.tick();
-        if (this.route.switchLobby) return this.switchEndLobby('Dragon gate is still blocked.');
+        if (this.route.switchLobby) {
+            if (this.inBossPhase()) {
+                this.route = null;
+                return;
+            }
+            return this.switchIslandLobby('Dragon gate is still blocked.');
+        }
         if (this.route.error) return this.fail(this.route.error + '. ' + this.locationDetails());
         if (this.route.arrived) {
             // TP reports can arrive up to five seconds after the route has finished.
             this.portalArrivalUntil = Date.now() + 5000;
-            this.gateHops = 0;
+            this.lobbyHops = 0;
             this.route = null;
             return true;
         }
@@ -218,7 +168,6 @@ class EndermanSlayer extends SlayerMacro {
 
     stopCombat() {
         this.voidReturnUntil = 0;
-        this.failsafeHopAt = null;
         this.route = null;
         super.stopCombat();
     }

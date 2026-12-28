@@ -190,8 +190,13 @@ class PathJumps {
 
         return { lookahead, closestIndex };
     }
-    checkFluidJump() {
+    checkFluidJump(next, flags) {
         if (!this.isPlayerInFluid()) return false;
+        // Float against a low deck, but let the head sink below its edge before entering.
+        if (flags & this.FLAG_LOW_HEADROOM && flags & this.FLAG_FLUID_FEET && Player.getPlayer().getBoundingBox().maxY > next.y + 3) {
+            Client.setKey('space', false);
+            return true;
+        }
         Client.setKey('space', true);
         if (Date.now() - this.lastFluidMessage > 2000) {
             if (PathConfig.PATHFINDING_DEBUG) chatPathfinder('Fluid jump detected');
@@ -348,13 +353,13 @@ class PathJumps {
         if (closestIndex === -1) return this.reset();
         const nextFlags = Array.isArray(pathFlags) ? pathFlags[Math.min(pathFlags.length - 1, Math.max(0, closestIndex + 1))] || 0 : 0;
 
+        if (this.checkFluidJump(path[closestIndex + 1] ?? path[closestIndex], nextFlags)) return;
+
         if (nextFlags & this.FLAG_LOW_HEADROOM) {
             this.suppressJump(4);
             Client.setKey('space', false);
             return;
         }
-
-        if (this.checkFluidJump()) return;
 
         const player = Player.getPlayer();
         if (!player) return this.reset();

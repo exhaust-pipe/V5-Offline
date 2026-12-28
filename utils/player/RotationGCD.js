@@ -20,12 +20,9 @@ export function aimModulo360(currentYaw, targetYaw) {
     return currentYaw + angleDifference(targetYaw, currentYaw);
 }
 
-const applyGCD = (delta, previous, gcd, min = null, max = null) => {
+const applyGCD = (delta, previous, gcd) => {
     if (!Number.isFinite(delta) || !Number.isFinite(gcd) || gcd <= 0) return previous;
-    let result = previous + Math.round(delta / gcd) * gcd;
-    if (max !== null && result > max) result -= gcd;
-    if (min !== null && result < min) result += gcd;
-    return result;
+    return previous + Math.round(delta / gcd) * gcd;
 };
 
 export function syncFromPlayer(yaw = null, pitch = null, player = Player.getPlayer()) {
@@ -62,7 +59,9 @@ export function applyToPlayer(yaw, pitch, constrain = null) {
     else if (now - lastApplyAt > DRIFT_RESYNC_MS) resyncIfDrifted(player, gcd);
 
     const nextYaw = applyGCD(angleDifference(yaw, lastYaw), lastYaw, gcd);
-    const nextPitch = applyGCD(clampPitch(pitch) - clampPitch(lastPitch), clampPitch(lastPitch), gcd, -90, 90);
+    // Minecraft clips the last mouse step at vertical. Undoing it can leave an overhead shot out of reach.
+    const basePitch = clampPitch(lastPitch);
+    const nextPitch = clampPitch(applyGCD(clampPitch(pitch) - basePitch, basePitch, gcd));
     const adjusted = constrain?.(lastYaw, lastPitch, nextYaw, nextPitch, gcd);
     lastYaw = adjusted?.yaw ?? nextYaw;
     lastPitch = adjusted?.pitch ?? nextPitch;

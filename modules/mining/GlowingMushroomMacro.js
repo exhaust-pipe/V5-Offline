@@ -113,13 +113,25 @@ class GlowingMushroomMacro extends ModuleBase {
         this.ensureEspEnabled();
     }
 
-    onDisable() {
+    stopHarvesting() {
         this.loopToken++;
-        this.status = 'Disabled';
         this.cancelCurrentPathing();
         this.harvestRequestActive = false;
         Rotations.stop();
         Client.stopMovement();
+    }
+
+    onServerRestart() {
+        if (area() !== 'The Farming Islands') return false;
+        this.stopHarvesting();
+        this.blacklistedMushrooms.clear();
+        this.status = 'Warping to Hub';
+        return 'warp hub';
+    }
+
+    onDisable() {
+        this.stopHarvesting();
+        this.status = 'Disabled';
         this.restoreEspState();
         this.message('&cDisabled');
     }
@@ -141,7 +153,7 @@ class GlowingMushroomMacro extends ModuleBase {
     }
 
     runLoop(token) {
-        if (!this.enabled || token !== this.loopToken) return;
+        if (!this.enabled || this.serverRestartHandled || token !== this.loopToken) return;
         if (!this.ensureFarmingIslands()) return;
         const mushrooms = this.getFreshMushrooms();
         this.trackedCount = mushrooms.length;

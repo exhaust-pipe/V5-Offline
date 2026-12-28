@@ -6,6 +6,8 @@ const OUTWARD_OFFSET_STRENGTH = 1.2;
 
 let lastPath = null;
 let cachedLookPoints = [];
+let renderedPath = null;
+let renderedPoints = [];
 
 export function generateSpline(nodes, tolerance = 10) {
     if (!nodes || nodes.length < 2) return [];
@@ -126,17 +128,18 @@ export function drawLookPoints() {
 
 export function drawFloatingSpline(path) {
     if (!path || path.length < 2) return;
-    Render3D.drawLines(
-        path.map((point) => new Vec3d(point.x + 0.5, point.y + 2.62, point.z + 0.5)),
-        new RenderColor(0, 255, 255, 255),
-        3,
-        true
-    );
+    if (renderedPath !== path) {
+        renderedPoints = path.map((point) => new Vec3d(point.x + 0.5, point.y + 2.62, point.z + 0.5));
+        renderedPath = path;
+    }
+    Render3D.drawLines(renderedPoints, new RenderColor(0, 255, 255, 255), 3, true);
 }
 
 export function clearSplineCache() {
     cachedLookPoints = [];
     lastPath = null;
+    renderedPath = null;
+    renderedPoints = [];
 }
 
 export const Spline = {

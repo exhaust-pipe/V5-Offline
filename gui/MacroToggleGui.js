@@ -17,7 +17,7 @@ import { loadSettings } from './GuiSave';
 import { MacroState } from '../utils/MacroState';
 import { globalAssetsDir, ScriptKey } from '../utils/Constants';
 import { Categories } from './categories/CategorySystem';
-import { drawSubcategoryButtons, getModuleBorderColor, getModuleNavButtonRect, getModuleNavRect, getModuleNavScrollX } from './categories/CategoryRenderer';
+import { drawSubcategoryButtons, getModuleBorderColor, getModuleNavButtons, getModuleNavRect } from './categories/CategoryRenderer';
 import { Utils } from '../utils/Utils';
 import { v5Command } from '../utils/V5Commands';
 
@@ -26,7 +26,7 @@ const SETTINGS_NAV_WIDTH = 30;
 const MIN_PANEL_WIDTH = 300;
 const MAX_PANEL_WIDTH = 440;
 const FAVORITES_FILE = 'macro-toggle.json';
-const SETTINGS_ICON_PATH = `${globalAssetsDir.getPath()}/settings.svg`;
+const SETTINGS_ICON_PATH = `${globalAssetsDir.getPath()}/settings.png`;
 
 let query = '';
 let queryFocused = false;
@@ -181,8 +181,7 @@ export const macroToggleGui = {
         });
         drawText(query || 'Filter macros...', layout.search.x + 8, layout.search.y + 12, FontSizes.SMALL, query ? THEME.TEXT : THEME.TEXT_MUTED);
 
-        Render2D.save();
-        Render2D.scissor(layout.list.x, layout.list.y, layout.list.width, layout.list.height);
+        Render2D.pushScissor(layout.list.x, layout.list.y, layout.list.width, layout.list.height);
         let rowY = listY - scrollY;
         rows.forEach((entry) => {
             if (entry.subcategory) {
@@ -212,14 +211,12 @@ export const macroToggleGui = {
             drawText(module.name, row.x + 32, row.y + row.height / 2, FontSizes.REGULAR, moduleColor || (module.enabled ? THEME.TEXT : THEME.TEXT_MUTED));
             drawText(keyName, row.x + row.width - 8 - getTextWidth(keyName, FontSizes.SMALL), row.y + row.height / 2, FontSizes.SMALL, THEME.TEXT_MUTED);
         });
-        Render2D.restore();
+        Render2D.popScissor();
 
         if (rows.length === 0) drawText('No macros found', x + 8, listY + 12, FontSizes.REGULAR, THEME.TEXT_MUTED);
     },
 
     handleClick(mouseX, mouseY) {
-        const panel = GuiRectangles.RightPanel;
-        const inset = PADDING * Math.max(0, Math.min(1, (panel.width - MIN_PANEL_WIDTH) / (MAX_PANEL_WIDTH - MIN_PANEL_WIDTH)));
         if (isInside(mouseX, mouseY, layout.settings)) {
             GuiState.macroToggleOpen = false;
             setQueryFocused(false);
@@ -227,16 +224,11 @@ export const macroToggleGui = {
         }
         if (isInside(mouseX, mouseY, layout.nav)) {
             setQueryFocused(false);
-            const scrollX = getModuleNavScrollX(macroCategory, false, macroCategoryState, inset, SETTINGS_NAV_WIDTH);
-            const subcategories = ['All', ...macroCategory.subcategories];
-            const index = subcategories.findIndex((subcategory, i) =>
-                isInside(mouseX, mouseY, {
-                    ...getModuleNavButtonRect(macroCategory, i, 0, inset),
-                    x: getModuleNavButtonRect(macroCategory, i, 0, inset).x - scrollX,
-                })
+            const selected = getModuleNavButtons(macroCategory, layout.nav).find((button) =>
+                isInside(mouseX + macroCategoryState.subcatScrollX, mouseY, button)
             );
-            if (index !== -1) {
-                macroCategoryState.selectedSubcategory = index ? subcategories[index] : null;
+            if (selected) {
+                macroCategoryState.selectedSubcategory = selected.name === 'All' ? null : selected.name;
                 scrollY = 0;
             }
             return;

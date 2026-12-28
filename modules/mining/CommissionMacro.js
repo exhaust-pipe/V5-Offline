@@ -758,13 +758,18 @@ class CommissionMacro extends ModuleBase {
         this.requestServerSwitch('No available spots! Finding new lobby.');
     }
 
-    requestServerSwitch(reason) {
+    onServerRestart() {
+        if (!this.claimMethodReady || this.currentState === STATES.REFUELING || Utils.area() !== 'Dwarven Mines') return false;
+        this.requestServerSwitch('Server restarting.', true);
+    }
+
+    requestServerSwitch(reason, restart = false) {
         if (this.lobbySwitch) return;
         this.message(`&e${reason}`);
         this.resetState();
         Guis.closeInv();
-        this.lobbySwitch = { phase: 'TO_HUB', threshold: this.intensitySwitchThreshold, lastCommandAt: null };
-        this.setState(STATES.SWITCHING);
+        this.lobbySwitch = { phase: 'TO_HUB', threshold: restart ? 0 : this.intensitySwitchThreshold, lastCommandAt: null };
+        this.setState(STATES.SWITCHING, null, !restart);
     }
 
     handleServerSwitch() {

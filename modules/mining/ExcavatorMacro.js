@@ -66,6 +66,7 @@ class ExcavatorMacro extends ModuleBase {
         ]);
 
         this.on('tick', () => {
+            if (this.serverRestartHandled) return;
             this.updateBlacklistedSlots();
 
             if (this.handleAutoTravel()) {
@@ -146,6 +147,13 @@ class ExcavatorMacro extends ModuleBase {
         });
     }
 
+    onServerRestart() {
+        if (area() !== 'Dwarven Mines') return false;
+        this.resetExcavator(this.STATES.OPENING);
+        if (Client.isInGui()) closeInventory();
+        return 'warp hub';
+    }
+
     handleAutoTravel() {
         if (area() !== 'Dwarven Mines') {
             if (Player.getContainer()) closeInventory();
@@ -220,14 +228,18 @@ class ExcavatorMacro extends ModuleBase {
         this.warpCooldownTicks = 0;
     }
 
-    onDisable() {
-        this.message('&cDisabled');
-        this.state = this.STATES.WAITING;
+    resetExcavator(state) {
+        this.state = state;
         this.inExcavator = false;
         this.blacklistedSlots.clear();
         this.warpCooldownTicks = 0;
         Pathfinder.resetPath();
         Rotations.stop();
+    }
+
+    onDisable() {
+        this.message('&cDisabled');
+        this.resetExcavator(this.STATES.WAITING);
     }
 }
 

@@ -296,20 +296,29 @@ class Finder {
                     this.recalculate('invalid_walk_look_points');
                     return;
                 }
-                Aote.onPathTick(Rotations);
+                Aote.onPathTick(Rotations, false, result.path_flags);
                 Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits);
                 this.applyPathRuntimeHints(result);
-                Movement.beginMovement();
 
                 const inFluid = Jump.isPlayerInFluid();
-                if (inFluid || NonChangeRecovery.getFluidTarget()) {
+                const index = Jump.lastNearestIndex;
+                const enteringFluid = index >= 0 && result.path_flags.slice(index, index + 8).some((flags) => flags & Jump.FLAG_FLUID_FEET);
+                if (inFluid && index >= 0 && !enteringFluid && result.path[index].y >= Math.floor(Player.getY()) + 2) {
+                    // A teleport can land below the deck while the old route still follows its top.
+                    this.recalculate('below_walk_path');
+                    return;
+                }
+                if (inFluid || enteringFluid || NonChangeRecovery.fluidProgress) {
                     Recovery.stop();
-                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, Jump.lastNearestIndex, inFluid)) {
+                    if (NonChangeRecovery.trackFluidProgress(result.path_between_key_nodes, index, inFluid || enteringFluid, Rotations.isNearPathEnd(1))) {
                         this.recalculate('fluid_stall');
+                        return;
                     }
+                    Movement.beginMovement(inFluid, Rotations.advance);
                     return;
                 }
 
+                Movement.beginMovement();
                 if (this.recalculateAttempts > 0 && Recovery.hasMadeProgress()) {
                     if (PathConfig.PATHFINDING_DEBUG) {
                         Chat.messagePathfinder('§aUnstuck!');
@@ -417,7 +426,7 @@ class Finder {
         if (!this.isFly) {
             const intensity = this.samePathSignatureCount >= 2 ? 2 : 1;
             this.pathVariantSeed += intensity;
-            this.addTransientAvoidAtPlayer(2 + Math.min(1, intensity), 34 + intensity * 8, 2);
+            if (reason !== 'fluid_stall') this.addTransientAvoidAtPlayer(2 + Math.min(1, intensity), 34 + intensity * 8, 2);
         }
 
         this.recalculateAttempts++;
@@ -439,9 +448,15 @@ class Finder {
 
         if (reason === 'fluid_stall') {
             if (PathConfig.PATHFINDING_DEBUG) Chat.messagePathfinder('§6Recovery: Backing away from a fluid obstruction');
+            const { index, target } = NonChangeRecovery.fluidProgress;
+            const path = this.cachedPathResult.path;
+            let previous = path[index - 1];
+            if (previous && Math.hypot(previous.x + 0.5 - Player.getX(), previous.z + 0.5 - Player.getZ()) < 0.45) previous = path[index - 2];
+            const retreat = previous ? { x: previous.x + 0.5, z: previous.z + 0.5 } : { x: 2 * Player.getX() - target.x, z: 2 * Player.getZ() - target.z };
+            Swift.addTransientAvoidPoint(path[index].x, path[index].y + 1, path[index].z, 1, 90, 2);
             Rotations.resetRotations();
             Movement.stopMovement();
-            Movement.backup(12, () => this.schedulePathRetry(3));
+            Movement.backup(12, () => this.schedulePathRetry(3), retreat);
         } else {
             this.schedulePathRetry(3);
         }
@@ -654,8 +669,13 @@ class Finder {
                 if (dy < -(this.walkArrivalHeightTolerance ?? 0.1) || dy > (this.walkArrivalHeightTolerance ?? 5.5)) continue;
             }
 
-            if (this.isFly || player.onGround()) {
-                return true;
+            if (this.isFly || player.onGround()) return true;
+            if (player.isInWater() && Math.floor(pY) === Math.floor(destY) + 1) {
+                const path = this.cachedPathResult?.path;
+                const last = path?.[path.length - 1];
+                if (last && last.x === Math.floor(destX) && last.y === Math.floor(destY) && last.z === Math.floor(destZ)) {
+                    return !!(this.cachedPathResult.path_flags[path.length - 1] & Jump.FLAG_FLUID_FEET);
+                }
             }
         }
         return false;
@@ -791,7 +811,7 @@ class Finder {
 
         const playerPoint = [start.x, start.y, start.z];
 
-        if (!this.isFly) {
+        if (!this.isFly && !Player.getPlayer().isInWater()) {
             const variantPoint = this.getVariantWalkStart(playerPoint, this.pathVariantSeed);
             if (variantPoint) {
                 points.push(variantPoint);
@@ -866,6 +886,30 @@ class Finder {
     isWalkColumnValid(x, groundY, z) {
         if (this.isBlockWalkable(x, groundY, z)) return false;
         return this.isBlockWalkable(x, groundY + 1, z) && this.isBlockWalkable(x, groundY + 2, z);
+    }
+
+    nearbyWalkGoals(point) {
+        const [x, y, z] = point;
+        const goals = [];
+        for (const offset of [
+            [0, 0],
+            [-1, 0],
+            [1, 0],
+            [0, -1],
+            [0, 1],
+        ]) {
+            const gx = x + offset[0];
+            const gz = z + offset[1];
+            for (const ground of [y - 1, y, y + 1]) {
+                if (!this.isWalkColumnValid(gx, ground, gz)) continue;
+                goals.push([gx, ground, gz]);
+                break;
+            }
+        }
+        if (!goals.length) return [point];
+        const world = World.getWorld();
+        const dry = goals.filter(([gx, ground, gz]) => !world.isWaterAt(new BP(gx, ground + 1, gz)));
+        return dry.length ? dry : goals;
     }
 
     handleStartPointWarp(result) {
@@ -996,11 +1040,19 @@ class Finder {
     startRender(result, splinePath) {
         if (this.render) return;
 
+        const fluidFeet = result.path_flag_bits?.[0] ?? Jump.FLAG_FLUID_FEET;
+        const water = result.path_flags.map((flags) => !!(flags & fluidFeet));
+        const nodes = [];
+        let keyIndex = 0;
+        result.path.forEach((node, i) => {
+            const key = result.keynodes[keyIndex];
+            const isKey = key && node.x === key.x && node.y === key.y && node.z === key.z;
+            if (isKey) keyIndex++;
+            if (isKey || (water[i] && (!water[i - 1] || !water[i + 1]))) nodes.push(new Vec3d(node.x, node.y + (water[i] ? 1 : 0), node.z));
+        });
         this.render = register('postRenderWorld', () => {
-            if (PathConfig.RENDER_KEY_NODES && result.keynodes?.length >= 2) {
-                result.keynodes.forEach((node) => {
-                    Render3D.drawStyledBox(new Vec3d(node.x, node.y, node.z), new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
-                });
+            if (PathConfig.RENDER_KEY_NODES && nodes.length) {
+                Render3D.drawStyledBoxes(nodes, new RenderColor(0, 100, 200, 120), new RenderColor(0, 100, 200, 255), 4, false);
             }
             if (PathConfig.RENDER_FLOATING_SPLINE) Spline.drawFloatingSpline(splinePath);
             if (PathConfig.RENDER_LOOK_POINTS) Spline.drawLookPoints();
