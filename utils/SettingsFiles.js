@@ -1,6 +1,8 @@
-import { Files, StandardCopyOption, V5ConfigFile } from './Constants';
+import { Arrays, Files, StandardCopyOption, V5ConfigFile } from './Constants';
 
 const directory = V5ConfigFile.toPath().getParent();
+const backups = directory.resolveSibling('V5ConfigBackup');
+const cleanupBackup = backups.resolve('clean/config.json');
 const settingsFiles = new Set([
     'config.json',
     'keybinds.json',
@@ -27,21 +29,25 @@ export function blockSettingsWrites() {
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function parseSettings(name, text) {
+    const data = JSON.parse(text);
+    if (
+        !isObject(data) ||
+        (name === 'config.json' && !Object.values(data).every(isObject)) ||
+        (name === 'keybinds.json' && !Object.values(data).every(Number.isInteger))
+    ) {
+        throw new Error(`Invalid settings structure in ${name}`);
+    }
+    return data;
+}
+
 function readDocument(name) {
     const path = directory.resolve(name);
     try {
         if (Files.notExists(path)) return { path, text: null, data: {} };
 
         const text = String(Files.readString(path));
-        const data = JSON.parse(text);
-        if (
-            !isObject(data) ||
-            (name === 'config.json' && !Object.values(data).every(isObject)) ||
-            (name === 'keybinds.json' && !Object.values(data).every(Number.isInteger))
-        ) {
-            throw new Error(`Invalid settings structure in ${name}`);
-        }
-        return { path, text, data };
+        return { path, text, data: parseSettings(name, text) };
     } catch (error) {
         unreadable.add(name);
         throw error;
@@ -54,10 +60,29 @@ export function readSettingsFile(name, fallback) {
     return readDocument(name).data;
 }
 
-function replaceFile(path, text) {
+function migrateBackup(name, target) {
+    const source = directory.resolve(name);
+    try {
+        if (!Files.isRegularFile(source) || !Files.notExists(target)) return;
+        Files.createDirectories(target.getParent());
+        Files.move(source, target);
+    } catch (error) {
+        console.error(`V5 could not move ${name} to the backup folder:`, error);
+    }
+}
+
+export function prepareSettingsBackups() {
+    Files.createDirectories(backups);
+    settingsFiles.forEach((name) => migrateBackup(name + '.bak', backups.resolve(name)));
+    migrateBackup('config.json.clean.bak', cleanupBackup);
+}
+
+function replaceFile(path, contents) {
+    Files.createDirectories(path.getParent());
     const temp = Files.createTempFile(path.getParent(), 'v5-', '.tmp');
     try {
-        Files.writeString(temp, text);
+        if (typeof contents === 'string') Files.writeString(temp, contents);
+        else Files.write(temp, contents);
         Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } finally {
         Files.deleteIfExists(temp);
@@ -71,7 +96,7 @@ export function saveCleanedSettings(original, cleaned) {
 
     // Keep the pre-cleanup copy even after the next normal GUI save.
     const output = JSON.stringify(cleaned, null, 2);
-    replaceFile(directory.resolve('config.json.clean.bak'), text);
+    replaceFile(cleanupBackup, text);
     replaceFile(path, output);
     return true;
 }
@@ -90,8 +115,70 @@ export function writeSettingsFile(name, changes) {
     const output = JSON.stringify(data, null, 2);
     if (text === output) return data;
 
-    if (text === null) Files.createDirectories(path.getParent());
-    if (hasPreviousSettings) replaceFile(directory.resolve(name + '.bak'), text);
+    if (hasPreviousSettings) replaceFile(backups.resolve(name), text);
     replaceFile(path, output);
     return data;
+}
+
+export function previewRestore(scope) {
+    const plan = [];
+    const names = scope === 'all' ? settingsFiles : ['config.json'];
+    names.forEach((name) => {
+        const source = scope === 'clean' ? cleanupBackup : backups.resolve(name);
+        if (Files.notExists(source)) return;
+
+        const path = directory.resolve(name);
+        const text = String(Files.readString(source));
+        try {
+            const data = parseSettings(name, text);
+            if (!Object.keys(data).length) throw new Error('Empty settings backup');
+        } catch (error) {
+            throw new Error(`Invalid backup ${source}: ${error}`);
+        }
+        const exists = !Files.notExists(path);
+        if (exists && Files.mismatch(source, path) === -1) return;
+        // The current file may be malformed or even contain invalid UTF-8.
+        plan.push({ name, path, text, original: exists ? Files.readAllBytes(path) : null });
+    });
+    return plan;
+}
+
+export function restoreSettings(scope, preview) {
+    const plan = previewRestore(scope);
+    const unchanged =
+        plan.length === preview.length &&
+        plan.every(({ name, text, original }, index) => {
+            const old = preview[index];
+            return (
+                name === old.name &&
+                text === old.text &&
+                (original === old.original || (original !== null && old.original !== null && Arrays.equals(original, old.original)))
+            );
+        });
+    if (!plan.length || !unchanged) return false;
+
+    plan.forEach(({ name, original }) => {
+        if (original !== null) replaceFile(backups.resolve('before-restore/' + name), original);
+    });
+    const replaced = [];
+    try {
+        plan.forEach((entry) => {
+            replaceFile(entry.path, entry.text);
+            replaced.push(entry);
+        });
+    } catch (error) {
+        replaced.reverse().forEach(({ path, original }) => {
+            try {
+                if (original === null) Files.deleteIfExists(path);
+                else replaceFile(path, original);
+            } catch (rollbackError) {
+                blockSettingsWrites();
+                console.error(`V5 could not roll back ${path}:`, rollbackError);
+            }
+        });
+        throw error;
+    }
+    // The old gameUnload handlers would otherwise overwrite restored keybinds and overlays.
+    blockSettingsWrites();
+    return true;
 }

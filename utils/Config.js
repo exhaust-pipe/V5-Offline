@@ -1,4 +1,5 @@
 import { File, Files, StandardCopyOption, globalAssetsDir } from './Constants';
+import { prepareSettingsBackups } from './SettingsFiles';
 
 const SOURCE_SOUNDS_DIR = new File('./config/ChatTriggers/modules/V5/failsafes/sounds');
 const DEST_SOUNDS_DIR = new File(globalAssetsDir, 'failsafes/sounds');
@@ -35,6 +36,11 @@ function generateJson(path, payload = []) {
 }
 
 new File('./config/ChatTriggers/modules', CONFIG_ROOT).mkdir();
+try {
+    prepareSettingsBackups();
+} catch (error) {
+    console.error('V5 could not prepare V5ConfigBackup:', error);
+}
 
 const responseMessages = ['???', 'bro wtf', 'what', 'rly', 'hmmmm', 'bro', '?', 'hello??', 'lol', 'nice bro', '...', 'omg', 'pls', 'lmfao', 'idiot', 'really'];
 

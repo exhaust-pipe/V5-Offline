@@ -60,7 +60,8 @@ function cleanSettings(includeInactive, confirm) {
             }
             if (!saveCleanedSettings(original, settings)) return chat('&cCleanup cancelled. Preview the settings again.');
             clearConfigCache('config.json');
-            return chat('&aCleaned config.json. Backup saved to V5Config/config.json.clean.bak.');
+            chat('&aCleaned config.json. Backup saved to V5ConfigBackup/clean/config.json.');
+            return chat('&7To preview recovery, run /v5 config restore clean.');
         }
 
         if (inactive) chat(`&7Kept ${inactive} inactive groups. Preview them with /v5 config clean all.`);

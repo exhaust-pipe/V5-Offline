@@ -31,6 +31,7 @@ import './modules/loader';
 import './utils/UserScripts';
 import './utils/DeveloperModeState';
 import './gui/SettingsCleanup';
+import './gui/SettingsRestore';
 
 import { loadSettings } from './gui/GuiSave';
 registerV5Commands();

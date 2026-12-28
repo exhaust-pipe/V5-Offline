@@ -131,6 +131,7 @@ export const loadSettings = (startup = false) => {
     } catch (e) {
         blockSettingsWrites();
         chat(`&cError loading settings. Saving disabled until reload: ${e}`);
+        chat('&7To preview a backup, run /v5 config restore.');
         console.error('V5 Caught error' + e + e.stack);
         buildSettingsMapFromComponents();
     }
