@@ -1,15 +1,25 @@
-import { Arrays, Files, StandardCopyOption, V5ConfigFile } from './Constants';
+import { Arrays, Files, StandardCopyOption, V5ConfigFile, globalAssetsDir } from './Constants';
 
 const directory = V5ConfigFile.toPath().getParent();
 // Each V5Config folder can be merged directly into modules while the game is closed.
 export const backupFolders = {
     normal: 'V5ConfigBackup/V5Config',
-    clean: 'V5ConfigBackup/clean/V5Config',
+    clean: 'V5ConfigBackup/before-clean/V5Config',
     beforeRestore: 'V5ConfigBackup/before-restore/V5Config',
 };
 const backups = directory.resolveSibling(backupFolders.normal);
 const cleanupBackup = directory.resolveSibling(backupFolders.clean).resolve('config.json');
 const beforeRestore = directory.resolveSibling(backupFolders.beforeRestore);
+const guide = backups.getParent().resolve('README.txt');
+try {
+    if (Files.notExists(guide)) {
+        Files.createDirectories(guide.getParent());
+        Files.copy(globalAssetsDir.toPath().resolve('V5ConfigBackup.txt'), guide);
+    }
+} catch (error) {
+    console.error('V5 could not create V5ConfigBackup/README.txt:', error);
+}
+
 const settingsFiles = new Set([
     'config.json',
     'keybinds.json',
