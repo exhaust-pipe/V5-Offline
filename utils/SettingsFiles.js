@@ -10,15 +10,17 @@ export const backupFolders = {
 const backups = directory.resolveSibling(backupFolders.normal);
 const cleanupBackup = directory.resolveSibling(backupFolders.clean).resolve('config.json');
 const beforeRestore = directory.resolveSibling(backupFolders.beforeRestore);
-const guide = backups.getParent().resolve('README.txt');
-try {
-    if (Files.notExists(guide)) {
+
+['README_zh.txt', 'README_en.txt'].forEach((name) => {
+    const guide = backups.getParent().resolve(name);
+    try {
+        if (!Files.notExists(guide)) return;
         Files.createDirectories(guide.getParent());
-        Files.copy(globalAssetsDir.toPath().resolve('V5ConfigBackup.txt'), guide);
+        Files.copy(globalAssetsDir.toPath().resolve('V5ConfigBackup').resolve(name), guide);
+    } catch (error) {
+        console.error(`V5 could not create V5ConfigBackup/${name}:`, error);
     }
-} catch (error) {
-    console.error('V5 could not create V5ConfigBackup/README.txt:', error);
-}
+});
 
 const settingsFiles = new Set([
     'config.json',
