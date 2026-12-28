@@ -46,7 +46,7 @@ class ZombieSlayer extends HubSlayerMacro {
         const survival = t5 && this.survival.enabled;
         this.stats = t5 && this.diagnostics.enabled ? new AtonedHorrorStats(survival, this.config.healing) : null;
         Object.assign(this.config, {
-            immediateBoss: survival,
+            resumeBossImmediately: survival,
             survival,
             stats: this.stats,
         });

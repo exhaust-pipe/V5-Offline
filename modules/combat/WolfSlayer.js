@@ -56,7 +56,7 @@ class WolfSlayer extends HubSlayerMacro {
     }
 
     onEnable() {
-        Object.assign(this.config, AREAS[this.farmArea], { area: this.farmArea, immediateBoss: this.tier === 5 });
+        Object.assign(this.config, AREAS[this.farmArea], { area: this.farmArea, resumeBossImmediately: this.tier === 5 });
         super.onEnable();
     }
 

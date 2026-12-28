@@ -147,9 +147,7 @@ export class SlayerMacro extends ModuleBase {
             MAX_ACTION_DELAY_S,
             this.actionDelay,
             (value) => (this.actionDelay = value),
-            config.immediateBoss
-                ? 'Delay in seconds for commands, lobby switches, travel and quest changes. Boss combat starts immediately.'
-                : 'Delay in seconds for commands, lobby switches, travel, slot changes and quest changes.'
+            'Delay for commands, lobby switches, travel, slot changes and quest changes. When a boss spawns, randomly turn toward the last kill or keep fighting mobs for this delay.'
         );
         actionDelay.step = 0.1;
         actionDelay.precision = 1;
@@ -1097,7 +1095,7 @@ export class SlayerMacro extends ModuleBase {
         }
         this.questPhase = phase;
         const switchingToBoss = this.state === STATES.MOBS && phase === STATES.BOSS;
-        if (switchingToBoss && !this.config.immediateBoss) {
+        if (switchingToBoss) {
             if (!this.pendingBoss) {
                 const spawnPoint = this.lastKilledMobPosition;
                 const turnToBoss = Math.random() < 0.5 && spawnPoint !== null;
@@ -1163,7 +1161,7 @@ export class SlayerMacro extends ModuleBase {
         if (phase === STATES.MOBS && !this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('quest', newQuest)) return;
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
         ensureHeldSlot(this.combatSlot);
-        if (autoRestart || switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
+        if (autoRestart || switchingToBoss || (phase === STATES.BOSS && this.config.resumeBossImmediately)) {
             this.setReadyAt(Date.now());
         } else this.defer();
         this.enterState(phase);

@@ -89,7 +89,7 @@ class SpiderSlayer extends SlayerMacro {
             bossClass: SpiderEntity,
             bossLabelRange: 2.4,
             requireOwner: true,
-            immediateBoss: true,
+            resumeBossImmediately: true,
             restoreDisplacedItem: true,
             labelRange: 1.8,
             labelCheck: (name) => !name.includes('primordial broodmother'),

@@ -44,7 +44,7 @@ class EndermanSlayer extends SlayerMacro {
             bossNames: ['Voidgloom Seraph', 'Hit'],
             bossLabelRange: 1.8,
             requireOwner: true,
-            immediateBoss: true,
+            resumeBossImmediately: true,
             restoreDisplacedItem: true,
             entityClass: EndermanEntity,
             priorityNames: [...MINIBOSSES, 'Special Zealot'],
