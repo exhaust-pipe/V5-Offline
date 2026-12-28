@@ -115,7 +115,7 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 选择 Burning Desert 时显示 `Slayer Area Player Limit`，默认 2，范围 0–5，设为 0 关闭人数换厅。每个任务开始刷怪时记录一次区域内已加载的玩家。自己在区域内时计 1 人，其他玩家只有同一 UUID 连续两次出现才计入，NPC 不计。首次接手进行中的任务会记录一次，原任务寻路重试不重复记录，换厅后重新开始统计。
 
-浮窗的 `Area Players` 超过上限时，模块会经 Hub 返回 Crimson Isle 换厅。默认设置下，自己和一位连续出现的玩家可以继续刷怪，有两位其他玩家连续出现才会换厅。
+浮窗的 `Area Players` 超过上限时，聊天栏会先显示人数、上限和本次抽取的 `Action Delay`。等待结束后，模块会显示实际等待的毫秒数，再发送 `/warp hub`，随后返回 Crimson Isle。默认设置下，自己和一位连续出现的玩家可以继续刷怪，有两位其他玩家连续出现才会换厅。
 
 刷怪阶段优先攻击 Slayer 小 Boss，在 Burning Desert 也会优先清理 [Vanquisher](https://hypixelskyblock.minecraft.wiki/w/Vanquisher)。V 级的 [Primordial Jockey](https://hypixelskyblock.minecraft.wiki/w/Primordial_Jockey) 是蜘蛛骑骷髅，模块会锁定下方的骷髅，即使名牌还没出现或暂时消失。普通 Spider Jockey 是骷髅骑蜘蛛，模块会锁定下方的蜘蛛。
 
@@ -231,7 +231,7 @@ Soulcry 就绪后，等待一次 `Slayer Click Delay (ms)`，期间照常攻击�
 ## 扩展其他 Slayer
 
 1. 在 `modules/combat/` 增加一个模块文件并在 [modules/loader.js](../loader.js) 导入。Hub 区域可参照 [WolfSlayer.js](WolfSlayer.js) 配置 `HubSlayerMacro`。其他岛屿可以继承 [SlayerMacro](../../utils/slayer/SlayerMacro.js)，指定任务名、等级范围、刷怪目标、区域边界和传送方式。
-2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。用 `queueLobbySwitch(reason)` 请求换厅，通用层会在延迟结束后调用 `switchLobby(reason)`，默认经 Hub 返回目标岛屿。可按需覆盖 `switchLobby(reason)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
+2. 通用层处理接取、奖励、电话、赶路、死亡恢复、超时重试、目标切换、Failsafe 计分和停机清理。用 `queueLobbySwitch(reason)` 请求换厅，通用层会在延迟结束后调用 `switchLobby(waitedMs)`，默认经 Hub 返回目标岛屿。可按需覆盖 `switchLobby(waitedMs)`、`onIsland()`、`warpCommand()` 或 `checkPopulation()`。有平台或传送门的区域可参照 [EndermanRoute](slayer/EndermanRoute.js)，在模块里覆盖 `atFarmArea()` 和 `travel()`。寻路坐标采用脚下支撑方块坐标。
 3. 常规 Boss 使用 [GenericSlayerBoss](../../utils/slayer/GenericSlayerBoss.js)。用 `bossModule` 为所有等级指定实现，参照 [EndermanSlayer.js](EndermanSlayer.js)。用 `bossModules` 覆盖特定等级，参照 [ZombieSlayer.js](ZombieSlayer.js)。默认近战由 `fightMelee()` 调用 [SlayerTerrain](../../utils/slayer/SlayerTerrain.js) 检查视线和落脚点。专属机制结束后可回到默认近战。需要独立寻路时，参照 [AtonedHorrorBoss](slayer/AtonedHorrorBoss.js) 复用 `meleeHit()`、`moveOnTerrain()` 和 `trackForAttack()`，并通过 `isMeleeStepSafe()` 排除危险位置。
 4. 通用部署和治疗由 [SlayerGear](../../utils/slayer/SlayerGear.js) 处理，可通过 `gearClass` 指定子类来增加武器技能。`tickTarget` 返回 `false` 时交回 Combat Bot 追击和攻击。自行换装的实现需在 `pause()` 和 `stop()` 清理按键、旋转与寻路。
 

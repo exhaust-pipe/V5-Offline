@@ -87,9 +87,9 @@ export class HubSlayerMacro extends SlayerMacro {
         return stage === 'completed' && this.checkAreaPopulation();
     }
 
-    switchLobby(reason) {
-        if (this.config.island !== 'Hub') return super.switchLobby(reason);
-        this.message(`${reason} Finding another Hub.`);
+    switchLobby(waitedMs) {
+        if (this.config.island !== 'Hub') return super.switchLobby(waitedMs);
+        this.message(`&eFinding another Hub after ${waitedMs} ms.`);
         this.questVerified = false;
         this.selectorClicks = 0;
         this.selectorAimed = false;

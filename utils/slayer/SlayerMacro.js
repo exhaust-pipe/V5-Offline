@@ -406,9 +406,13 @@ export class SlayerMacro extends ModuleBase {
         return (Math.min(first, second) + Math.random() * Math.abs(first - second)) * (click ? 1 : 1000);
     }
 
+    setReadyAt(readyAt) {
+        this.readyAt = readyAt;
+        this.deadline = readyAt + RESPONSE_TIMEOUT_MS;
+    }
+
     defer(minimum = 0, click = false) {
-        this.readyAt = Date.now() + minimum + this.randomDelay(click || this.menuClickDelay);
-        this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
+        this.setReadyAt(Date.now() + minimum + this.randomDelay(click || this.menuClickDelay));
     }
 
     transition(state, minimum = 0, click = false) {
@@ -491,7 +495,7 @@ export class SlayerMacro extends ModuleBase {
         if (this.inBossPhase()) {
             if (this.state === STATES.LOBBY) {
                 this.lobbyHop = null;
-                this.readyAt = Date.now();
+                this.setReadyAt(Date.now());
                 this.enterState(this.questVerified && this.questPhase === STATES.MOBS ? STATES.MOBS : STATES.ISLAND);
             }
             return false;
@@ -514,8 +518,7 @@ export class SlayerMacro extends ModuleBase {
         if (!player || !World.getWorld()) return this.stopCombat();
         if (player.isDeadOrDying()) {
             this.onPlayerDeath();
-            this.readyAt = Math.max(this.readyAt, Date.now() + RESPAWN_SETTLE_MS);
-            this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
+            this.setReadyAt(Math.max(this.readyAt, Date.now() + RESPAWN_SETTLE_MS));
             return;
         }
         if (this.handlePendingAction()) return;
@@ -590,7 +593,7 @@ export class SlayerMacro extends ModuleBase {
                     }
                     return;
                 }
-                this.switchLobby(this.pendingLobbySwitch);
+                this.switchLobby(Date.now() - this.lobbyWaitStartedAt);
                 this.pendingLobbySwitch = null;
                 break;
             case STATES.TRAVEL:
@@ -661,15 +664,19 @@ export class SlayerMacro extends ModuleBase {
         this.stopCombat();
         this.pathPending = false;
         this.pendingLobbySwitch = reason;
-        this.transition(STATES.LOBBY);
+        const delay = Math.ceil(this.randomDelay());
+        this.message(`&e${reason} Waiting ${delay} ms (Action Delay) before switching lobbies.`);
+        this.lobbyWaitStartedAt = Date.now();
+        this.setReadyAt(this.lobbyWaitStartedAt + delay);
+        this.enterState(STATES.LOBBY);
     }
 
-    switchLobby(reason) {
+    switchLobby(waitedMs) {
         if (++this.lobbyHops > MAX_ATTEMPTS) return this.fail(`Could not find another ${this.config.island} lobby.`);
         this.questVerified = false;
         this.warpAttempts = 0;
         this.lobbyHop = { previous: getLobbyId(), returning: false };
-        this.message(`&e${reason} Switching ${this.config.island} lobbies (${this.lobbyHops}/${MAX_ATTEMPTS}).`);
+        this.message(`&eSwitching ${this.config.island} lobbies after ${waitedMs} ms (${this.lobbyHops}/${MAX_ATTEMPTS}).`);
         this.warpTo('warp hub');
     }
 
@@ -1157,8 +1164,7 @@ export class SlayerMacro extends ModuleBase {
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
         ensureHeldSlot(this.combatSlot);
         if (autoRestart || switchingToBoss || (phase === STATES.BOSS && this.config.immediateBoss)) {
-            this.readyAt = Date.now();
-            this.deadline = this.readyAt + RESPONSE_TIMEOUT_MS;
+            this.setReadyAt(Date.now());
         } else this.defer();
         this.enterState(phase);
         this.bossStartedAt = this.readyAt;
