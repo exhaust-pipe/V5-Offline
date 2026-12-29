@@ -251,17 +251,17 @@ export class SlayerMacro extends ModuleBase {
         const toggle = this.addToggle(
             'Extra Boss Movement',
             update,
-            'React after Slayer Click Delay and move against boss movement, sidestepping obstacles. Applies on the next start.',
+            'After Slayer Click Delay, move against boss movement and sidestep obstacles. If you back out of reach, keep swinging in place for up to 1 second before chasing. Applies on the next start.',
             true
         );
-        this.config.movementRange = { low: 1.5, high: 3 };
+        this.config.movementRange = { low: 1, high: 3 };
         const range = this.addRangeSlider(
             'Boss Movement Range (blocks)',
-            1,
-            5,
+            0,
+            3,
             this.config.movementRange,
             (value) => (this.config.movementRange = value),
-            'Start moving below the lower distance and stop above the upper distance. Applies on the next start.'
+            'Back away below the lower distance and stop above the upper distance. With a lower limit of 0, keep moving whenever the boss is at or within the upper limit. Applies on the next start.'
         );
         range.step = 0.1;
         range.precision = 1;

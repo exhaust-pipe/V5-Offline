@@ -7,6 +7,7 @@ import { SlayerGear } from './SlayerGear';
 import { MeleeMovement } from './SlayerMovement';
 import { setSneak, SlayerTerrain } from './SlayerTerrain';
 
+export const OUT_OF_REACH_GRACE_MS = 1000;
 const PATH_RETRY_MS = 750;
 const HEALTH = /(?:^|\s)(\d[\d,.]*)([mk]?)(?:\s*\/\s*[\d,.]+[mk]?)?\s*(?:[❤\uE000\uE010]|$)/i;
 
@@ -103,10 +104,36 @@ export class GenericSlayerBoss {
         return !!hit && !hit.aim;
     }
 
+    waitAfterRetreat(target, hit, now) {
+        const retreat = this.meleeMovement?.retreat;
+        if (!retreat) return false;
+        if (hit) {
+            // Momentum can carry us beyond reach after the spacing keys have been released.
+            if (retreat.outOfReachSince === null && Player.getMotionX() * retreat.x + Player.getMotionZ() * retreat.z > 0) return false;
+        } else if (CombatBot.getMeleeGap(target) > 0) {
+            retreat.outOfReachSince ??= now;
+            if (now - retreat.outOfReachSince < OUT_OF_REACH_GRACE_MS) return true;
+        }
+        this.meleeMovement.retreat = null;
+        return false;
+    }
+
+    swingDuringRetreat(now) {
+        if (now >= CombatBot.nextAttackAt) CombatBot.clickMouse(now, 0);
+    }
+
     fightMelee(target, position, distance, now) {
         const detour = CombatBot.needsDetour(position, distance);
         const sneak = this.config.sneak;
         const hit = !detour && this.meleeHit(target);
+        if (this.waitAfterRetreat(target, hit, now)) {
+            if (Pathfinder.isPathing() || CombatBot.mobExit) CombatBot.cancelPath();
+            this.terrain.hold();
+            CombatBot.setState('FIGHTING');
+            CombatBot.trackTarget();
+            if (Aote.originalSlot === -1 && this.prepareWeapon(distance.distance, now)) this.swingDuringRetreat(now);
+            return true;
+        }
         const canWalk = !hit && !detour && CombatBot.canWalkIntoReach(position, distance);
         if (Pathfinder.isPathing() || CombatBot.mobExit) {
             if (Aote.originalSlot !== -1 || (!hit && !canWalk)) {
@@ -175,7 +202,10 @@ export class GenericSlayerBoss {
     tick() {
         const previous = this.target;
         const targets = this.getTargets();
-        if (this.target !== previous) this.terrain.reset();
+        if (this.target !== previous) {
+            this.terrain.reset();
+            this.meleeMovement?.reset();
+        }
         if (this.meleeMovement && this.meleeMovement.target) {
             const position = CombatBot.getTargetPosition(this.target);
             this.meleeMovement.observe(this.target, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity);

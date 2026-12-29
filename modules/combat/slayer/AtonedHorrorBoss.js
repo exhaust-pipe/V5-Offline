@@ -3,7 +3,7 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
 import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { CombatBot } from '../CombatBot';
-import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
+import { GenericSlayerBoss, OUT_OF_REACH_GRACE_MS } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { AtonedHorrorMovement } from './AtonedHorrorMovement';
 import { AtonedHorrorTracker, DANGEROUS_BLOCKS, RECOVERY_MS } from './AtonedHorrorTracker';
@@ -12,7 +12,6 @@ const SEARCH_INTERVAL_MS = 250;
 const PATH_TIMEOUT_MS = 6000;
 const ESCAPE_PATH_TIMEOUT_MS = 1200;
 const FAILED_GOAL_RETRY_MS = 5000;
-const OUT_OF_REACH_GRACE_MS = 1000;
 const DANGEROUS_GROUND_GRACE_MS = 250;
 const DANGEROUS_HORIZONTAL_RADIUS = 1;
 const ESCAPE_SEARCH_RADIUS = 8;
@@ -143,7 +142,10 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return;
         }
         if (this.gear.support(now, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity)) return;
-        if (!ensureHeldSlot(this.config.combatSlot) || !aimed || state === 'BLOCKED' || !Player.getPlayer().isWithinEntityInteractionRange(target.toMC(), 0)) {
+        if (!ensureHeldSlot(this.config.combatSlot)) return pauseMelee();
+        const waiting = this.meleeMovement?.retreat?.outOfReachSince != null;
+        if (state === 'FIGHTING' && waiting) return this.swingDuringRetreat(now);
+        if (!aimed || state === 'BLOCKED' || !Player.getPlayer().isWithinEntityInteractionRange(target.toMC(), 0)) {
             pauseMelee();
             return;
         }
@@ -205,11 +207,12 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return 'RETRY_ESCAPE';
         }
         if (mode === 'HOLD' || !position) {
+            this.meleeMovement?.reset();
             this.cancelNavigation();
             return mode || 'SEARCHING';
         }
         if (this.goal) return 'PATHING';
-        if (this.moveOnTerrain(target, position, inReach)) return 'FIGHTING';
+        if (!this.waitAfterRetreat(target, hit, now) && this.moveOnTerrain(target, position, inReach)) return 'FIGHTING';
         this.cancelNavigation();
         if (inReach || now - this.outOfReachSince < OUT_OF_REACH_GRACE_MS) return 'FIGHTING';
         if (now < this.nextSearchAt) return 'BLOCKED';
@@ -223,6 +226,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
     fightLegacy(target) {
         const position = CombatBot.getTargetPosition(target);
         if (!position) {
+            this.meleeMovement?.reset();
             this.gear.pending = null;
             this.cancelNavigation();
             this.dangerousSince = null;
@@ -239,7 +243,9 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         this.dangerousSince = dangerous ? (this.dangerousSince ?? now) : null;
         this.outOfReachSince = canAttack ? null : (this.outOfReachSince ?? now);
         const leaveDanger = dangerous && now - this.dangerousSince >= DANGEROUS_GROUND_GRACE_MS;
-        if (!this.goal && !dangerous && ready && this.moveOnTerrain(target, position, canAttack)) {
+        if (dangerous) this.meleeMovement?.reset();
+        const waiting = !this.goal && !dangerous && this.waitAfterRetreat(target, hit, now);
+        if (!this.goal && !dangerous && !waiting && ready && this.moveOnTerrain(target, position, canAttack)) {
             this.hasSafeGoal = true;
             CombatBot.setState('FIGHTING');
             return;
@@ -248,6 +254,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         const reachedFightPosition = Player.getPlayer().onGround() && this.isSafePosition(player) && (canAttack || this.goal?.escape);
         if (holdPosition || reachedFightPosition) {
             this.cancelNavigation();
+            if (waiting && ready && Aote.originalSlot === -1) this.swingDuringRetreat(now);
             this.hasSafeGoal = true;
             CombatBot.setState('FIGHTING');
             return;

@@ -90,6 +90,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowMovement.reset();
         }
         this.terrain.reset();
+        this.meleeMovement?.reset();
         this.movement?.stop();
         if (name && name !== 'HITSHIELD') setSneak(false);
         this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;

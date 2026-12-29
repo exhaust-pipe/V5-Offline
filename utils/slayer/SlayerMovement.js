@@ -231,6 +231,11 @@ export class MeleeMovement {
     }
 
     reset() {
+        this.retreat = null;
+        this.resetSteps();
+    }
+
+    resetSteps() {
         this.target = null;
         this.direction = null;
         this.previous = null;
@@ -241,8 +246,9 @@ export class MeleeMovement {
     }
 
     observe(target, distance) {
-        if (!target || this.target !== String(target.getUUID()) || distance > this.stopDistance) this.reset();
-        return !!target && (this.target !== null || distance < this.startDistance);
+        if (!target || (this.target && this.target !== String(target.getUUID()))) this.reset();
+        else if (this.target && distance > this.stopDistance) this.resetSteps();
+        return !!target && distance <= this.stopDistance && (this.startDistance === 0 || this.target !== null || distance < this.startDistance);
     }
 
     checkProgress(player, tick) {
@@ -376,6 +382,7 @@ export class MeleeMovement {
         if (!dir || dir.x * step.x + dir.z * step.z < 0.85) {
             this.progress = { x: player.getX(), z: player.getZ(), tick, dir: step };
         }
+        this.retreat = step.away > 0 ? { x: step.x, z: step.z, outOfReachSince: null } : null;
         Movement.setKeysForStraightLine(step.turn, false, false);
         return true;
     }
