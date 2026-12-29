@@ -261,7 +261,7 @@ export class SlayerMacro extends ModuleBase {
             3,
             this.config.movementRange,
             (value) => (this.config.movementRange = value),
-            'Back away below the lower distance and stop above the upper distance. With a lower limit of 0, keep moving whenever the boss is at or within the upper limit. Applies on the next start.'
+            'Start moving below the lower distance and stop above the upper distance. Applies on the next start.'
         );
         range.step = 0.1;
         range.precision = 1;

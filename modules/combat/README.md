@@ -24,7 +24,7 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - 任务结束时，模块按上述设置直接恢复刷怪或呼叫 Maddox 接任务，不再等待续接消息。死亡后会先返回刷怪区域。如果启动时无法识别陶瓦，模块会提示并按红色处理。
 - `Override Mob Rotation Speed` 控制刷怪时的转速，默认关闭。`Override Boss Rotation Speed` 控制 Boss 生成时的转身和战斗转速，默认开启。开启后可分别调整 `Mob Rotation Speed` 和 `Boss Rotation Speed`，范围与全局设置相同（30–60），初始值均为 35。阶段设置优先于 Combat Bot 和全局转速，关闭后沿用原有设置。寻路转速不受影响。
 - `Extra Boss Movement` 默认开启。距离小于 1 格时按 `Slayer Click Delay (ms)` 观察 Boss 的移动，再向大致相反的方向移动，距离大于 3 格时停止。两者之间保持原状态。仅在开启时显示 `Boss Movement Range (blocks)`，可分别调整启停距离，范围 0–3 格，步长 0.1 格，下次启动时生效。关闭后保留已设置的距离。
-- 下限设为 0 时，只要与 Boss 的距离小于或等于上限，就会持续走位。超过上限后停步，Boss 回到上限以内（含上限）时自动恢复走位。
+- 下限为 0 时，未超过上限就持续走位。
 - 开启 `Extra Boss Movement` 后，主动后退导致 Boss 超出近战攻击范围时，会停步、继续瞄准并按 Combat Bot 的攻击频率挥击。Boss 回到攻击范围后可直接命中，连续超出范围满 1 秒才会追击。
 - 近身走位会避开墙体和悬崖，四周都不安全时原地攻击。信标、激光、治疗和危险地面避让优先。
 - `Slayer Action Delay (s)` 可设为 0–5 秒，步长 0.1 秒，默认在 1–3 秒之间随机取值。发送命令、赶路、切换任务和换厅时使用此延迟。
