@@ -94,12 +94,13 @@ export class GenericSlayerBoss {
     }
 
     trackForAttack(target, hit) {
-        if (hit && hit.aim) {
+        // A custom aim check can reject a clear ray when another wolf is in front.
+        if (this.combatOptions.checkAim && hit && hit.aim) {
             Rotations.lookAtVector(hit.aim, { ...this.config.bossRotation, precision: 0.25 });
             return false;
         }
-        CombatBot.trackTarget();
-        return !!hit;
+        CombatBot.trackTarget(hit);
+        return !!hit && !hit.aim;
     }
 
     fightMelee(target, position, distance, now) {

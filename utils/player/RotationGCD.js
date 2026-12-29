@@ -68,5 +68,7 @@ export function applyToPlayer(yaw, pitch, constrain = null) {
     lastApplyAt = now;
     player.setYRot(lastYaw);
     player.setXRot(lastPitch);
+    // The 26.3 camera would otherwise interpolate each frame's turn again from the start of the tick.
+    player.setOldRot();
     return { yaw: lastYaw, pitch: lastPitch };
 }

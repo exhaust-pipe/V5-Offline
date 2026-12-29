@@ -231,8 +231,8 @@ export function getMeleeAngles(entity, reach, exposedPoint = null) {
     const eye = { x: eyes.x(), y: eyes.y(), z: eyes.z() };
     const current = { yaw: player.getYRot(), pitch: player.getXRot() };
     const hit = rayBoxInterval(eye, playerLookDirection(player), box, reach);
-    if (hit) {
-        if (unobstructed(player, hit)) return { ...current, constrainJitter: constrainJitter(player, eyes, eye, box, reach) };
+    if (hit && unobstructed(player, hit)) return { ...current, constrainJitter: constrainJitter(player, eyes, eye, box, reach) };
+    if (exposedPoint || hit) {
         const point = exposedPoint || target.getEyePosition();
         const dx = point.x() - eye.x;
         const dz = point.z() - eye.z;
