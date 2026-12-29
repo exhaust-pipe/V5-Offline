@@ -106,7 +106,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         // A glyph can take over a laser jump or disappear halfway through a running jump.
         const laserGlyph = this.mechanic === 'YANG_GLYPH' && this.lasers?.startedAt != null;
         if (this.mechanic === 'RADIATION' || laserGlyph) this.lastGround.guard = true;
-        if (this.lastGround.guard) protectLaserLanding(player, this.lastGround);
+        if (this.lastGround.guard) protectLaserLanding(player, this.lastGround, this.laserMovement?.takeoff?.canJumpInPlace);
         return handled;
     }
 

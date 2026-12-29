@@ -19,7 +19,16 @@ const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
 const scanOpening = (option, visit) => scanGround(option, 0.8, safeStep, MAX_DROP, visit, true);
 const frictionBelow = (world, player) => world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
 
-export function protectLaserLanding(player, ground) {
+function movementInput(player, turn, friction, jump) {
+    const yaw = (Player.getYaw() * Math.PI) / 180;
+    const angle = yaw + turn;
+    const sprint = Math.abs(turn) < Math.PI / 2 && (player.isSprinting() || Client.isKeyDown('sprint'));
+    const impulse = jump && sprint ? 0.2 : 0;
+    const speed = player.onGround() ? player.getSpeed() * (DEFAULT_FRICTION / friction) ** 3 : AIR_INPUT * (sprint ? 1.3 : 1);
+    return { x: -Math.sin(angle) * speed - Math.sin(yaw) * impulse, z: Math.cos(angle) * speed + Math.cos(yaw) * impulse };
+}
+
+export function protectLaserLanding(player, ground, canJumpInPlace = true) {
     const grounded = player.onGround();
     const jump = grounded && Client.isKeyDown('space');
     const forward = Number(Client.isKeyDown('w')) - Number(Client.isKeyDown('s'));
@@ -56,20 +65,14 @@ export function protectLaserLanding(player, ground) {
         return supported(speedX * landing, speedZ * landing) && supported(speedX * stop, speedZ * stop) && supported(speedX * padded, speedZ * padded);
     };
     if (forward || side) {
-        const yaw = (Player.getYaw() * Math.PI) / 180;
-        const angle = yaw + Math.atan2(side, forward);
-        const sprint = forward > 0 && (player.isSprinting() || Client.isKeyDown('sprint'));
-        const impulse = jump && sprint ? 0.2 : 0;
-        const speed = grounded ? player.getSpeed() * (DEFAULT_FRICTION / friction) ** 3 : AIR_INPUT * (sprint ? 1.3 : 1);
-        const dx = vx - Math.sin(angle) * speed - Math.sin(yaw) * impulse;
-        const dz = vz + Math.cos(angle) * speed + Math.cos(yaw) * impulse;
-        if (safe(dx, dz)) return;
+        const input = movementInput(player, Math.atan2(side, forward), friction, jump);
+        if (safe(vx + input.x, vz + input.z)) return;
         Client.stopMovement();
         Client.setKey('sprint', false);
     }
 
     if (safe(vx, vz)) {
-        if (jump) Client.setKey('space', true);
+        if (jump && canJumpInPlace) Client.setKey('space', true);
         return;
     }
     if (grounded) {
@@ -83,15 +86,13 @@ export function protectLaserLanding(player, ground) {
     else if (ground.x !== x || ground.z !== z) Movement.setKeysForStraightLineCoords(ground.x, player.getY(), ground.z, false, false);
 }
 
-function directions(center, rotation, previous) {
-    const dx = Player.getX() - center.x;
-    const dz = Player.getZ() - center.z;
-    const radius = Math.max(0.01, Math.hypot(dx, dz));
+function directions(dx, dz, rotation, previous) {
+    const radius = Math.hypot(dx, dz);
     const choices = movementDirections();
     for (const option of choices) {
-        option.away = (dx * option.x + dz * option.z) / radius;
+        option.away = radius ? (dx * option.x + dz * option.z) / radius : 1;
         // Bearing increases from +X toward +Z. Its opposite tangent is (dz, -dx).
-        option.counter = (rotation * (dz * option.x - dx * option.z)) / radius;
+        option.counter = radius ? (rotation * (dz * option.x - dx * option.z)) / radius : 0;
         option.alignment = previous ? option.x * previous.x + option.z * previous.z : 0;
         option.score = option.counter + 0.15 * option.alignment + (radius < MIN_DISTANCE ? 0.35 : 0.1) * option.away;
     }
@@ -108,23 +109,29 @@ export class LaserMovement {
         this.nextSearchAt = 0;
     }
 
-    move(center, lasers, jump, now) {
+    updateTakeoff(player, now) {
+        const takeoff = this.takeoff;
+        if (!takeoff) return;
+        const grounded = player.onGround();
+        if (grounded && !takeoff.airborne && now - takeoff.at < 150) return;
+        const hitCeiling = player.verticalCollision && !player.verticalCollisionBelow;
+        if ((grounded && !takeoff.airborne) || hitCeiling) {
+            this.blocked = { x: takeoff.x, z: takeoff.z, until: now + 1500 };
+            this.nextSearchAt = 0;
+        }
+        if (grounded || hitCeiling) this.takeoff = null;
+        else takeoff.airborne = true;
+    }
+
+    move(center, lasers, jumpRequested, now) {
         Client.stopMovement();
         Client.setKey('sprint', false);
         setSneak(false);
         const player = Player.getPlayer();
         const grounded = player.onGround();
+        this.updateTakeoff(player, now);
         const takeoff = this.takeoff;
-        if (takeoff) {
-            if (grounded && !takeoff.airborne && now - takeoff.at < 150) return;
-            const hitCeiling = player.verticalCollision && !player.verticalCollisionBelow;
-            if ((grounded && !takeoff.airborne) || hitCeiling) {
-                this.blocked = { x: takeoff.x, z: takeoff.z, until: now + 1500 };
-                this.nextSearchAt = 0;
-                this.takeoff = null;
-            } else if (grounded) this.takeoff = null;
-            else takeoff.airborne = true;
-        }
+        const jump = grounded && (jumpRequested || !!takeoff);
         if (grounded) {
             if (this.floor !== Player.getY()) {
                 this.explored.length = 0;
@@ -132,7 +139,15 @@ export class LaserMovement {
             }
             this.floor = Player.getY();
             if (this.blocked && (now >= this.blocked.until || !this.nearBlocked(0, 0))) this.blocked = null;
-        } else if (!this.takeoff || now < this.takeoff.moveAt || Player.getY() - this.floor <= STRAFE_HEIGHT) return;
+        } else if (!takeoff || player.horizontalCollision) return;
+
+        const dx = Player.getX() - center.x;
+        const dz = Player.getZ() - center.z;
+        const close = Math.hypot(dx, dz) < MIN_DISTANCE;
+        if (!grounded && !close) {
+            if (now < takeoff.moveAt || Player.getY() - this.floor <= STRAFE_HEIGHT) return;
+            if (Math.hypot(takeoff.x - center.x, takeoff.z - center.z) < MIN_DISTANCE) return;
+        }
 
         this.player = player;
         this.world = World.getWorld();
@@ -141,45 +156,65 @@ export class LaserMovement {
         this.body = grounded ? body : body.move(0, this.floor - Player.getY(), 0).setMaxY(this.floor + WALK_HEIGHT);
         const arc = jumpArc(player, this.floor);
         const height = Math.max(CLEAR_HEIGHT, arc.height);
-        const options = directions(center, lasers.rotation, this.previous);
+        const options = directions(dx, dz, lasers.rotation, this.previous);
         if (grounded) {
             if (this.blocked || !this.supported(0, 0) || !this.clear(0, 0, arc.height)) {
                 return this.seekOpening(options, height, arc.height, now);
             }
-            if (jump) {
-                arc.drag = frictionBelow(this.world, player) * AIR_DRAG;
-                if (!this.predictLanding(STILL, arc, arc.height)) {
-                    // Give momentum two ticks to decay, then move even if something keeps pushing us.
-                    this.brakeAt ??= now;
-                    if (now - this.brakeAt < 100 && Math.hypot(Player.getMotionX(), Player.getMotionZ()) > 0.05) return;
-                    return this.seekOpening(options, height, arc.height, now);
-                }
-            } else if (height > arc.height && !this.clear(0, 0, height)) return this.seekOpening(options, height, null, now);
+            if (!jump && height > arc.height && !this.clear(0, 0, height)) return this.seekOpening(options, height, null, now);
+            if (jump) arc.friction = frictionBelow(this.world, player);
+        }
+
+        const flight = jump || !grounded ? arc : null;
+        const drift = flight && (grounded || close) ? this.predictLanding(null, arc, arc.height) : null;
+        let direction;
+        if (close) {
+            direction = this.retreat(center, lasers, options, height, flight, drift);
+        } else if (!grounded) {
+            direction = options.find((option) => {
+                if (option.counter < 0.5 || option.away < -1e-6) return false;
+                const landing = this.predictLanding(option, arc, height);
+                if (!landing || dx * (landing.x - Player.getX()) + dz * (landing.z - Player.getZ()) < -1e-6) return false;
+                return lasers.canLand(center, takeoff, landing, arc.ticks);
+            });
+        }
+
+        if (jump && !direction && !drift) {
+            // Give momentum two ticks to decay, then move even if something keeps pushing us.
+            this.brakeAt ??= now;
+            if (now - this.brakeAt < 100 && Math.hypot(Player.getMotionX(), Player.getMotionZ()) > 0.05) return;
+            return this.seekOpening(options, height, arc.height, now);
+        }
+        if (grounded) {
             this.brakeAt = null;
             this.opening = null;
             this.explored.length = 0;
             this.nextSearchAt = 0;
-            if (!jump) {
-                this.previous = null;
-                if (Math.hypot(Player.getX() - center.x, Player.getZ() - center.z) < MIN_DISTANCE) {
-                    const away = options.sort((a, b) => b.away - a.away).find((option) => option.away > 0.1 && this.walkable(option, height, 1.6));
-                    if (away) this.press(away);
-                }
-                return;
-            }
-            lasers.jump(now);
-            this.takeoff = { x: Player.getX(), z: Player.getZ(), at: now, moveAt: now + this.clickDelay(), airborne: false };
-            return;
+            this.previous = null;
         }
+        // Setting direction keys also releases space, so apply the jump last.
+        if (direction) this.press(direction);
+        if (jump) this.jump(lasers, now, !!drift);
+    }
 
-        const dx = Player.getX() - center.x;
-        const dz = Player.getZ() - center.z;
-        if (player.horizontalCollision || Math.hypot(dx, dz) < MIN_DISTANCE || Math.hypot(takeoff.x - center.x, takeoff.z - center.z) < MIN_DISTANCE) return;
+    jump(lasers, now, canJumpInPlace) {
+        Client.setKey('space', true);
+        if (!this.takeoff) {
+            lasers.recordJump(now);
+            this.takeoff = { x: Player.getX(), z: Player.getZ(), at: now, moveAt: now + this.clickDelay(), airborne: false };
+        }
+        this.takeoff.canJumpInPlace = canJumpInPlace;
+    }
+
+    retreat(center, lasers, options, height, arc, drift) {
+        if (drift && Math.hypot(drift.x - center.x, drift.z - center.z) >= MIN_DISTANCE) return;
+        options.sort((a, b) => b.away - a.away);
+        if (!arc) return options.find((option) => option.away > 0.1 && this.walkable(option, height, 1.6));
+        const origin = this.takeoff ?? { x: Player.getX(), z: Player.getZ() };
         for (const option of options) {
-            if (option.counter < 0.5 || option.away < -1e-6) continue;
-            const landing = this.predictLanding(option, arc, height);
-            if (!landing || dx * (landing.x - Player.getX()) + dz * (landing.z - Player.getZ()) < -1e-6) continue;
-            if (lasers.canLand(center, takeoff, landing, arc.ticks)) return this.press(option);
+            if (option.away <= 0.1) break;
+            const landing = this.predictLanding(option, arc, arc.height);
+            if (landing && lasers.canLand(center, origin, landing, arc.ticks, drift)) return option;
         }
     }
 
@@ -267,15 +302,16 @@ export class LaserMovement {
 
     predictLanding(option, arc, height) {
         // Only commit one tick of input, then predict the remaining drift.
-        let vx = Player.getMotionX() + option.x * AIR_INPUT;
-        let vz = Player.getMotionZ() + option.z * AIR_INPUT;
+        const input = option ? movementInput(this.player, (option.turn * Math.PI) / 180, arc.friction, arc.friction != null) : STILL;
+        let vx = Player.getMotionX() + input.x;
+        let vz = Player.getMotionZ() + input.z;
         let x = 0;
         let z = 0;
         let lastX = 0;
         let lastZ = 0;
         let traveled = 0;
         for (let tick = 0; tick < arc.ticks; tick++) {
-            const drag = tick === 0 ? (arc.drag ?? AIR_DRAG) : AIR_DRAG;
+            const drag = tick === 0 ? (arc.friction ?? 1) * AIR_DRAG : AIR_DRAG;
             x += vx;
             z += vz;
             traveled += Math.hypot(vx, vz);

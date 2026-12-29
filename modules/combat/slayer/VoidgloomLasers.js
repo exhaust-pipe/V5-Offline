@@ -128,11 +128,20 @@ export class VoidgloomLasers {
         return impact <= this.lead && player.onGround() && now >= this.jumpAt;
     }
 
-    canLand(center, takeoff, landing, ticks) {
+    canLand(center, takeoff, landing, ticks, drift = null) {
         const angle = bearing(center, landing);
         const distance = radius(center, landing);
-        if (distance < radius(center, takeoff) || Math.abs(wrapTo180(angle - bearing(center, takeoff))) > MAX_STRAFE_DEGREES) return false;
+        const startDistance = radius(center, takeoff);
+        if (startDistance && Math.abs(wrapTo180(angle - bearing(center, takeoff))) > MAX_STRAFE_DEGREES) return false;
         const margin = beamMargin(distance);
+        if (drift) {
+            const previousDistance = radius(center, drift);
+            // Braking inward momentum helps even before we can recover the takeoff distance.
+            if (distance <= previousDistance) return false;
+            const turn = Math.abs(wrapTo180(angle - bearing(center, drift)));
+            // No beam prediction is needed if the retreat only narrows the angles that can hit us.
+            if (!previousDistance || turn + margin <= beamMargin(previousDistance) + 1e-6) return true;
+        } else if (distance < startDistance) return false;
         let tracked = false;
         for (const beam of this.beams) {
             if (!inRange(beam, distance, landing.y)) continue;
@@ -146,8 +155,7 @@ export class VoidgloomLasers {
         return tracked;
     }
 
-    jump(now) {
-        Client.setKey('space', true);
+    recordJump(now) {
         this.jumpAt = now + 500;
     }
 }
