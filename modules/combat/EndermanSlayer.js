@@ -11,7 +11,7 @@ const MINIBOSSES = ['Voidling Devotee', 'Voidling Radical', 'Voidcrazed Maniac']
 const AREAS = {
     'Void Sepulture': {
         warp: 'sepulture',
-        destination: [-570, 7, -318],
+        destination: [-570, 6, -318],
         names: ['Voidling Fanatic', 'Voidling Extremist', ...MINIBOSSES],
         boundaryCheck: (x, y, z) => x >= -630 && x <= -525 && y >= 0 && y <= 60 && z >= -390 && z <= -303,
     },
