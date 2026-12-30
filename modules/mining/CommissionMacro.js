@@ -522,7 +522,7 @@ class CommissionMacro extends ModuleBase {
             return;
         }
         if (this.pendingLobbySwitch && this.currentState !== STATES.REFUELING && Utils.area() === 'Dwarven Mines') {
-            this.reportFailsafeAction('Lobby Threshold', this.pendingLobbySwitch, 'Switching lobby');
+            this.reportFailsafeAction('Lobby Threshold', this.pendingLobbySwitch, 'Switching lobby', 'warning');
             return this.requestServerSwitch(this.pendingLobbySwitch);
         }
         if (Date.now() < this.transitionReadyAt) return;

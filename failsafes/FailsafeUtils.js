@@ -77,6 +77,8 @@ class FailsafeUtils {
             enabledMap[type] = Array.isArray(enabledList) ? !ORIGINAL_TYPES.includes(type) && fallback : (failsafesConfig[`${type} Failsafe`] ?? fallback);
         }
         const windowMs = Number.parseFloat(failsafesConfig[ROLLBACK_WINDOW.title]);
+        const sound = failsafesConfig['Play sound on check'];
+        const soundLevels = Array.isArray(sound) ? sound.filter((option) => option?.enabled).map((option) => option.name) : sound === false ? [] : ['Critical'];
         const normalized = {
             enabledMap,
             debug: failsafesConfig[FAILSAFE_DEBUG] === true,
@@ -84,7 +86,8 @@ class FailsafeUtils {
             lagGapRange: readLagRange(failsafesConfig[LAG_GAP_RANGE.title]),
             rollbackWindowMs: Math.max(ROLLBACK_WINDOW.min, Math.min(ROLLBACK_WINDOW.max, finiteNumber(windowMs, ROLLBACK_WINDOW.defaultValue))),
             playerProximityDistance: failsafesConfig['Player Proximity Distance'] ?? 3,
-            playSoundOnCheck: failsafesConfig['Play sound on check'] ?? true,
+            soundLevels,
+            playSoundOnCheck: soundLevels.length > 0,
             notifyMacroIntensity: failsafesConfig['Notify Macro Intensity'] ?? true,
             chatKeywords: list(failsafesConfig['Chat Keywords'] ?? DEFAULT_CHAT_KEYWORDS),
             ignoredPlayers: new Set(list(failsafesConfig['Ignored Players'] ?? '')),
@@ -166,9 +169,11 @@ class FailsafeUtils {
     reportFromRun(run, type, reason, details = {}) {
         const { MacroState } = require('../utils/MacroState');
         if (!run || !MacroState.isCurrentRun(run)) return;
-        const isGlobal = type === 'Item Change';
-        const recipients = isGlobal ? MacroState.getFailsafeRuns() : MacroState.getLocalFailsafeRuns(run);
-        this._publish({ type, reason, details }, recipients, isGlobal ? 'global' : 'local', run.module.name);
+        if (type === 'Item Change') {
+            this._publish({ type, reason, intensity: 50, details }, MacroState.getFailsafeRuns(), 'global', run.module.name);
+            return;
+        }
+        this._publish({ type, reason, details }, MacroState.getLocalFailsafeRuns(run), 'local', run.module.name);
     }
 
     reportTrigger(trigger) {

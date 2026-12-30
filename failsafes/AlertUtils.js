@@ -5,7 +5,7 @@ import { AudioSystem, File, FloatControl, GLFW, globalAssetsDir, IS_MC_26_3, SDL
 import { getConfigFile, writeConfigFile } from '../utils/Utils';
 import FailsafeUtils from './FailsafeUtils';
 
-export const alertSettings = { sound: true, soundName: 'Tave Check', volume: 100, overlay: true, focus: false };
+export const alertSettings = { soundLevels: ['critical'], soundName: 'Tave Check', volume: 75, overlay: true, focus: false };
 const DISMISS_KEY = 'Dismiss Failsafe Alert';
 const RANK = { warning: 1, high: 2, critical: 3 };
 const HISTORY_PAGE_SIZE = 5;
@@ -64,7 +64,7 @@ class AlertUtilsClass {
             this.overlay = { title, level, reason, status, preview };
             this.render ??= Render2D.registerV5Render(() => this._drawOverlay());
         }
-        if (alertSettings.sound) this.playSound();
+        if (alertSettings.soundLevels.includes(level)) this.playSound();
         if (!preview && alertSettings.focus) this._grabWindowOnFailsafe();
     }
 

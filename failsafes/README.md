@@ -33,7 +33,7 @@ Null teleport packets produce an informational `TP` event with `intensity: 0` an
 
 ## Global events and scoring
 
-**Item Change** is on by default. Three consecutive ticks with the wrong tool or a confirmed missing tool at startup or after refueling can trigger it. It has zero intensity and `infoOnly: false`. **Slot Change** contributes 50 to the recent global total. Neither event increases a built-in macro's exit or lobby counter.
+**Item Change** is on by default. Three consecutive ticks with the wrong tool or a confirmed missing tool at startup or after refueling can trigger it. **Item Change** and **Slot Change** each contribute 50 points to the recent global total. Neither event increases a built-in macro's exit or lobby counter.
 
 **Repeated Death** is on by default. You can turn it off under **Settings → Failsafes → Enabled Failsafes**. Each death observed while protection is active produces one global event, regardless of how many macros are running. The rolling five-minute window is shared across runs and lobby changes. It excludes deaths at least five minutes old. The first death has intensity 0 and `infoOnly: true`. Subsequent deaths contribute 25, 50, 100, 200 and so on. The event is delivered even when its intensity is zero.
 
@@ -82,9 +82,11 @@ Limbo recovery shares one pending command sequence across affected macros. Toggl
 - The recent total counts each detection once. Contributions fade linearly over **Intensity Window (s)** (default 60). The total clears after the last protected run ends. The recent total is independent of each macro's lobby and exit counters.
 - **Chat Keywords** and **Ignored Players** accept comma-separated lists. English words use word boundaries. Your own name is also checked in incoming chat. Ignored players are excluded from chat and proximity checks.
 - Informational events appear in local chat and history. Positive detections below 50 display a warning. A detection worth at least 50 points raises a high alert. A protection stop raises a critical alert. Repeated notifications of the same kind and macro are grouped for four seconds. A higher severity can still be displayed. High and critical alerts support sound, overlay and optional window focus.
-- In **Settings → Failsafes**, turn on **Play sound on check** to show **Alert Volume (%)**. The default is 100%. Set it to 0 to mute sounds without hiding the overlay. **Preview sound** uses the saved volume even when automatic alerts are muted.
+- A lobby switch shows a warning notification without an overlay, sound or window focus. The detection that prompted the switch keeps its own alert level.
+- In **Settings → Failsafes → Play sound on check**, select **High**, **Critical**, both or neither. Only **Critical** is selected by default. If you previously turned off alert sounds, both levels stay muted.
+- Selecting either level shows **Alert Volume (%)**, which defaults to 75%. Set it to 0 to mute sounds without hiding the overlay. **Preview sound** uses the saved volume even when neither level is selected.
 - To change the default **K** shortcut, click **Dismiss Failsafe Alert** and press a key. Press **Esc** to cancel. You can also change the shortcut under **Controls → Key Binds → V5 Core**. Existing **Cancel Reaction** bindings carry over. The shortcut or `/v5failsafes dismiss` closes the overlay and stops the sound without resuming a stopped macro.
-- **Preview alert** or `/v5failsafes preview` previews a high alert without changing macro state, score or history. The legacy `/trigger` shortcut works where the server has no command with that name.
+- **Preview alert** or `/v5failsafes preview` previews a high alert without changing macro state, score or history. It plays sound only when **High** is selected. The legacy `/trigger` shortcut works where the server has no command with that name.
 - `/v5failsafes [page]` displays the 50 most recent detections and actions in memory, five per page. History omits chat contents and player identifiers. Live callbacks still receive the original details.
 
 ## TP and Rotation intensity

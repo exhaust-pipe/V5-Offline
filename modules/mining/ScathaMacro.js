@@ -743,7 +743,7 @@ class ScathaMacro extends ModuleBase {
         if (event.scope === 'global') return this.updateIntensity(event);
         const { type, reason, details } = event;
         if (type === 'Blocks Not Breaking') {
-            this.reportFailsafeAction(type, reason, 'Switching lobby');
+            this.reportFailsafeAction(type, reason, 'Switching lobby', 'warning');
             return this.switchLobby(reason);
         }
         if (type === 'GUI Open' && details.timedOut) this.stopForFailsafe(reason, type);
@@ -794,7 +794,7 @@ class ScathaMacro extends ModuleBase {
         if (this.pendingLobbySwitch && !['HOP', 'WARP'].includes(this.state)) {
             const reason = this.pendingLobbySwitch;
             if (this.refueling) return this.stopForFailsafe(`Refueling interrupted. ${reason}`, 'Lobby Threshold');
-            this.reportFailsafeAction('Lobby Threshold', reason, 'Switching lobby');
+            this.reportFailsafeAction('Lobby Threshold', reason, 'Switching lobby', 'warning');
             return this.switchLobby(reason);
         }
         if (this.refueling) {

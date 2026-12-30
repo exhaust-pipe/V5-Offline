@@ -78,14 +78,16 @@ class Failsafes extends ModuleBase {
         channel('Show failsafe overlay', 'overlay', 'Show high and critical alerts until dismissed. Dismissing an alert leaves the macro state unchanged.');
         this.addDismissKey(sectionName);
         channel('Focus game window', 'focus', 'Bring the game to the foreground for high and critical alerts.');
-        this.addDirectToggle(
+        const soundLevels = this.addDirectMultiToggle(
             'Play sound on check',
-            (enabled) => {
-                alertSettings.sound = enabled;
-                volume.visible = enabled;
+            ['High', 'Critical'],
+            false,
+            (options) => {
+                alertSettings.soundLevels = options.filter((option) => option.enabled).map((option) => option.name.toLowerCase());
+                volume.visible = alertSettings.soundLevels.length > 0;
             },
-            'Play the selected sound for high and critical alerts.',
-            alertSettings.sound,
+            'Choose which alert levels play a sound. Clear both to mute automatic alerts.',
+            FailsafeUtils.settings.soundLevels,
             sectionName
         );
         const volume = this.addDirectSlider(
@@ -97,7 +99,7 @@ class Failsafes extends ModuleBase {
             'Adjust alerts and sound previews. Set to 0 to mute them.',
             sectionName
         );
-        volume.visible = alertSettings.sound;
+        soundLevels.callback(soundLevels.options);
         this.addDirectMultiToggle(
             'Failsafe sound',
             this.getFilesInDir(),
@@ -114,7 +116,7 @@ class Failsafes extends ModuleBase {
         this.addDirectButton(
             'Preview alert',
             () => AlertUtils.triggerReaction(),
-            'Preview a high alert without changing macro state or history. Also available with /v5failsafes preview.',
+            'Preview a high alert without changing macro state or history. Sound plays only if High is selected. Also available with /v5failsafes preview.',
             sectionName
         );
         this.addDirectButton(

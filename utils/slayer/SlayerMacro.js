@@ -534,7 +534,7 @@ export class SlayerMacro extends ModuleBase {
         if (!this.canSwitchLobby()) return false;
         if (!this.pendingLobbySwitch) {
             this.lobbyHops = 0;
-            this.reportFailsafeAction('Lobby Threshold', `Lobby intensity reached the threshold of ${this.lobbyThreshold}.`, 'Switching lobby');
+            this.reportFailsafeAction('Lobby Threshold', `Lobby intensity reached the threshold of ${this.lobbyThreshold}.`, 'Switching lobby', 'warning');
         }
         this.queueLobbySwitch(this.pendingLobbySwitch || 'Lobby failsafe threshold reached.');
         return true;
