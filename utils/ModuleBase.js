@@ -56,6 +56,7 @@ manager.subscribe('serverrestart', () => {
     restart = { owner, at: Date.now() + delay, handled: false, attempts: 0 };
     restartTick.register();
     owner.message(`&eServer restarting. Switching lobbies in ${(delay / 1000).toFixed(1)}s.`);
+    owner.onServerRestartNotice?.();
 });
 
 manager.subscribe('serverchange', () => {

@@ -20,6 +20,7 @@ const STATES = {
     STARTING: 'Starting in 5 seconds',
     WARP: 'Warping',
     ISLAND: 'Checking island',
+    RESTART: 'Waiting to leave restarting server',
     LOBBY: 'Waiting to switch lobbies',
     TRAVEL: 'Traveling',
     PREPARE_PHONE: 'Moving phone to hotbar',
@@ -505,15 +506,28 @@ export class SlayerMacro extends ModuleBase {
     canSwitchLobby() {
         if (this.recoveringSlayer) return false;
         const travelingToFarm = this.state === STATES.TRAVEL && this.afterTravel === STATES.CALL;
-        if (!travelingToFarm && ![STATES.MOBS, STATES.CALL].includes(this.state)) return false;
+        if (!travelingToFarm && ![STATES.MOBS, STATES.CALL, STATES.RESTART].includes(this.state)) return false;
         return !this.restartQuestPending && !Client.isInGui() && (this.onIsland() || (this.pendingLobbySwitch && getArea() === 'unknown'));
+    }
+
+    onServerRestartNotice() {
+        const fighting = this.state === STATES.BOSS || !!this.pendingBoss;
+        if (!fighting && this.questPhase !== STATES.BOSS && this.phoneSwap?.phase !== STATES.BOSS) return;
+
+        // The server refunds the spawn XP, so the ongoing quest resumes with mobs.
+        this.questPhase = STATES.MOBS;
+        this.noTargetAttempts = 0;
+        if (this.phoneSwap?.phase === STATES.BOSS) this.phoneSwap.phase = STATES.MOBS;
+        if (!fighting) return;
+        this.stopCombat();
+        this.enterState(STATES.RESTART);
     }
 
     onServerRestart() {
         if (this.pendingFailsafe || this.pendingLobbySwitch || this.lobbyHop || !this.canSwitchLobby() || this.inBossPhase()) return false;
         this.lobbyHops = 0;
         this.queueLobbySwitch('Server restarting.');
-        // A boss can spawn on the way to the Hub Selector and interrupt the transfer.
+        // A transfer can still be interrupted on the way to the Hub Selector.
         if (this.config.island === 'Hub') return false;
     }
 
@@ -623,6 +637,7 @@ export class SlayerMacro extends ModuleBase {
                 if (this.recoveringSlayer && !player.onGround()) return;
                 this.checkIsland();
                 break;
+            case STATES.RESTART:
             case STATES.LOBBY:
                 if (Client.isInGui()) {
                     if (guiReady && this.isSlayerGui(this.guiStability.guiName) && player.containerMenu.getCarried().isEmpty()) {
@@ -630,6 +645,10 @@ export class SlayerMacro extends ModuleBase {
                         this.defer(0, true);
                     }
                     return;
+                }
+                if (this.state === STATES.RESTART) {
+                    if (!this.serverRestartPending) this.transition(STATES.ISLAND);
+                    break;
                 }
                 this.switchLobby(Date.now() - this.lobbyWaitStartedAt);
                 this.pendingLobbySwitch = null;
@@ -1224,7 +1243,9 @@ export class SlayerMacro extends ModuleBase {
         if (heading === -1) return null;
         const quest = lines.slice(heading, heading + 4);
         if (quest.some((line) => /\bBoss slain\s*!/i.test(line))) return STATES.COMPLETE;
-        if (quest.some((line) => /\b(?:Slay the boss|Boss spawning)\b/i.test(line))) return STATES.BOSS;
+        if (quest.some((line) => /\b(?:Slay the boss|Boss spawning)\b/i.test(line))) {
+            return this.serverRestartPending || this.serverRestartHandled ? STATES.MOBS : STATES.BOSS;
+        }
         if (requireProgress) {
             const title = quest.find((line) => / [IVX]+$/i.test(line))?.replace(/^Slayer Quest:\s*/i, '');
             if (title && title.toLowerCase() !== this.questName.toLowerCase()) return null;
