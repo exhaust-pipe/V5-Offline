@@ -1,5 +1,6 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ArmorStandEntity, BP, ClipContext, Direction, Vec3d } from '../../utils/Constants';
+import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../../utils/MacroIntensity';
 import { calculateAbsoluteAngles, offsetPitch, wrapTo180 } from '../../utils/Math';
 import { MiningUtils, refuel } from '../../utils/MiningUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
@@ -11,7 +12,7 @@ import { Mouse } from '../../utils/Ungrab';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
 import { GuiStability } from '../../utils/player/GuiStability';
-import { clickSlot, closeInventory, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { clickSlot, closeInventory, ensureHeldSlot, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { applyToPlayer, clampPitch } from '../../utils/player/RotationGCD';
 import { getRotationCurveOffset, RotationModule, Rotations } from '../../utils/player/Rotations';
@@ -194,7 +195,7 @@ class ScathaMacro extends ModuleBase {
             if (this.enabled && this.state === 'WARP') this.stop('The Crystal Nucleus warp is not unlocked.');
         });
         registerSkyblockEvent('death', () => {
-            if (this.enabled) this.switchLobby('death');
+            if (this.enabled && !this.stopAtExitThreshold()) this.switchLobby('death');
         });
         registerSkyblockEvent('abilityready', () => {
             if (this.enabled && this.useTunnelVision) this.abilityFromChat = true;
@@ -219,7 +220,7 @@ class ScathaMacro extends ModuleBase {
                         Direction: () => (this.lane ? `${this.lane.sign > 0 ? '+' : '-'}${this.lane.axis.toUpperCase()}` : 'None'),
                         'Worm spawns': () => OverlayManager.getTrackedValue(this.oid, 'wormSpawns', 0),
                         'Scatha kills': () => OverlayManager.getTrackedValue(this.oid, 'scathaKills', 0),
-                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}`,
+                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingLobbySwitch ? ' (pending)' : ''}`,
                         'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}`,
                     },
                 },
@@ -344,8 +345,8 @@ class ScathaMacro extends ModuleBase {
             'How far ahead to stop for blocks during forward mining. 0 disables early stopping, but still clears blocks that obstruct movement.'
         );
         forwardBlockDistanceSlider.visible = this.switchForwardPitch;
-        slider('Lobby Failsafe Threshold', 'lobbyThreshold', 1, 1000, 200, 'Chat Mention and Player Grief intensity. Switching lobbies clears this counter.');
-        slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'All other failsafe events. Stops the macro when reached.');
+        slider('Lobby Failsafe Threshold', 'lobbyThreshold', 1, 1000, 100, 'Chat Mention and Player Grief intensity. Switching lobbies clears this counter.');
+        slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 150, 'Deaths and other scored events. Item and slot changes stop the macro immediately.');
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds.');
         this.wormDebug = false;
         this.addToggle(
@@ -368,15 +369,15 @@ class ScathaMacro extends ModuleBase {
             const item = inventory?.getStackInSlot(slot - 1);
             if (!MiningUtils.isMiningTool(item)) {
                 const itemName = item ? cleanChat(item.getName()) : 'empty';
-                return this.stop(`Mining slot ${slot} must contain a mining tool (found: ${itemName}).`);
+                const reason = `Mining slot ${slot} must contain a mining tool (found: ${itemName}).`;
+                if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot });
+                return this.stop(reason);
             }
         }
         this.restoreMouseOnDisable = !Client.isUngrabbed();
         Mouse.ungrab();
         this.generation++;
-        this.lobbyIntensity = 0;
-        this.exitIntensity = 0;
-        this.nextDecay = Date.now() + 10000;
+        resetMacroIntensity(this);
         this.hopAttempts = 0;
         this.previousServer = null;
         this.lobbyId = null;
@@ -420,8 +421,6 @@ class ScathaMacro extends ModuleBase {
             this.wormLastStandPosition = null;
             this.wormTargetUuid = null;
             this.wormConfirmation = null;
-            this.wormTargets = [];
-            this.wormCandidates?.clear();
             this.wormNametags?.clear();
             this.returnJob = null;
             this.recovery = null;
@@ -441,6 +440,7 @@ class ScathaMacro extends ModuleBase {
     }
 
     resetLobby() {
+        this.pendingLobbySwitch = null;
         this.refueling = null;
         this.tunnelY = this.targetY;
         this.lane = null;
@@ -457,8 +457,6 @@ class ScathaMacro extends ModuleBase {
         this.wormLastStandPosition = null;
         this.wormTargetUuid = null;
         this.wormConfirmation = null;
-        this.wormTargets = [];
-        this.wormCandidates = new Map();
         this.wormNametags = new Map();
         this.wormDebugScan = null;
         this.wormDebugLastAt = 0;
@@ -504,17 +502,14 @@ class ScathaMacro extends ModuleBase {
     stopActivities() {
         this.abilityUseAt = 0;
         this.abilityClickPending = false;
-        if (this.ownsCombat) {
-            CombatBot.toggle(false, true);
-            CombatBot.clearExternalTargets();
-            this.ownsCombat = false;
-        }
+        if (this.ownsCombat && CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
+        this.ownsCombat = false;
         if (this.ownsPath) {
             Pathfinder.resetPath();
             this.ownsPath = false;
         }
         if (this.returnOriginalSlot !== null) {
-            if (Player.getPlayer()) setItemSlot(this.returnOriginalSlot);
+            if (Player.getPlayer()) ensureHeldSlot(this.returnOriginalSlot);
             this.returnOriginalSlot = null;
         }
         this.stopControls();
@@ -684,6 +679,7 @@ class ScathaMacro extends ModuleBase {
 
     beginRefueling() {
         if (!this.enabled || this.refueling) return;
+        this.checkUnexpectedGui(false);
         const request = {
             snapshot: this.snapshot(),
             toolSlot: MiningUtils.isMiningTool(Player.getHeldItem()) ? Player.getHeldItemIndex() : this.getMiningSlot() - 1,
@@ -699,14 +695,17 @@ class ScathaMacro extends ModuleBase {
             (success) => {
                 if (!this.enabled || this.refueling !== request) return;
                 if (!success) return this.stop('Refueling failed.');
-                if (!MiningUtils.isMiningTool(Player.getInventory()?.getStackInSlot(request.toolSlot)))
-                    return this.stop('The mining tool is missing from its slot after refueling.');
+                if (!MiningUtils.isMiningTool(Player.getInventory()?.getStackInSlot(request.toolSlot))) {
+                    const reason = 'The mining tool is missing from its slot after refueling.';
+                    if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot: request.toolSlot + 1 });
+                    return this.stop(reason);
+                }
                 const elapsed = Date.now() - request.startedAt;
                 for (const field of ['wormWarningAt', 'wormLastSeenAt', 'wormMissingAt', 'goblinSpawnedAt', 'goblinMissingAt']) {
                     if (this[field]) this[field] += elapsed;
                 }
                 this.refueling = null;
-                setItemSlot(request.toolSlot);
+                setItemSlot(request.toolSlot, this);
                 this.message('&aRefueling successful. Resuming the previous state.');
                 if (request.snapshot.state === 'RESUME_PATH' && this.returnJob)
                     this.returnToSnapshot(this.returnJob.snapshot, this.returnJob.after, request.snapshot.returnElapsed);
@@ -722,26 +721,32 @@ class ScathaMacro extends ModuleBase {
         if (Player.getHeldItemIndex() === slot - 1) return true;
         Client.setKey('leftclick', false);
         Client.setKey('rightclick', false);
-        setItemSlot(slot - 1);
+        setItemSlot(slot - 1, this);
+        return false;
+    }
+
+    selectMiningSlot(slot) {
+        if (!this.selectSlot(slot)) return false;
+        if (
+            !this.isFailsafeEnabled('Item Change') ||
+            !this.checkFailsafeTool(MiningUtils.isMiningTool(Player.getHeldItem()), `Mining tool missing from slot ${slot}.`)
+        )
+            return true;
+        this.stopControls();
         return false;
     }
 
     onFailsafeTrigger(event) {
         if (!this.enabled) return;
-        this.decayIntensity();
-        const intensity = Number(event?.intensity);
-        if (!Number.isFinite(intensity) || intensity <= 0) return;
-        if (event.type === 'Chat Mention' || event.type === 'Player Grief') this.lobbyIntensity += intensity;
-        else this.exitIntensity += intensity;
-    }
-
-    decayIntensity() {
-        const now = Date.now();
-        if (!this.nextDecay || now < this.nextDecay) return;
-        const intervals = Math.floor((now - this.nextDecay) / 10000) + 1;
-        this.lobbyIntensity = Math.max(0, this.lobbyIntensity - intervals * this.intensityDecay);
-        this.exitIntensity = Math.max(0, this.exitIntensity - intervals * this.intensityDecay);
-        this.nextDecay += intervals * 10000;
+        if (isDirectExit(event)) return this.stopForFailsafe(event.reason, event.type);
+        if (event.infoOnly) return;
+        if (event.scope === 'global') return this.updateIntensity(event);
+        const { type, reason, details } = event;
+        if (type === 'Blocks Not Breaking') {
+            this.reportFailsafeAction(type, reason, 'Switching lobby');
+            return this.switchLobby(reason);
+        }
+        if (type === 'GUI Open' && details.timedOut) this.stopForFailsafe(reason, type);
     }
 
     onWorldUnload() {
@@ -769,10 +774,29 @@ class ScathaMacro extends ModuleBase {
         this.setState('HOP', delay);
     }
 
+    stopAtExitThreshold() {
+        if (this.exitIntensity < this.exitThreshold) return false;
+        this.stopForFailsafe(`Exit intensity reached ${this.exitIntensity}/${this.exitThreshold}.`, 'Exit Threshold');
+        return true;
+    }
+
+    updateIntensity(event) {
+        updateMacroIntensity(this, event);
+        if (this.stopAtExitThreshold()) return;
+        if (this.lobbyIntensity >= this.lobbyThreshold) {
+            this.pendingLobbySwitch ??= `Lobby intensity reached ${this.lobbyIntensity}/${this.lobbyThreshold}.`;
+        }
+    }
+
     tick() {
-        this.decayIntensity();
-        if (this.exitIntensity >= this.exitThreshold) return this.stop('Exit failsafe threshold reached.');
-        if (this.lobbyIntensity >= this.lobbyThreshold && !['HOP', 'WARP'].includes(this.state)) return this.switchLobby('Lobby failsafe threshold reached');
+        this.updateIntensity();
+        if (!this.enabled) return;
+        if (this.pendingLobbySwitch && !['HOP', 'WARP'].includes(this.state)) {
+            const reason = this.pendingLobbySwitch;
+            if (this.refueling) return this.stopForFailsafe(`Refueling interrupted. ${reason}`, 'Lobby Threshold');
+            this.reportFailsafeAction('Lobby Threshold', reason, 'Switching lobby');
+            return this.switchLobby(reason);
+        }
         if (this.refueling) {
             if (Date.now() - this.refueling.startedAt > 120000) return this.stop('Refueling timed out.');
             Client.stopMovement();
@@ -805,17 +829,14 @@ class ScathaMacro extends ModuleBase {
         // Keep tracking without starting combat or interrupting the GUI transition.
         if (this.state === 'LOADOUT' && this.loadoutRequest?.nextState === 'WAIT_WORM') this.findWormTargets();
         if (Date.now() < this.readyAt) return;
-        if (Client.isInGui() && this.state !== 'LOADOUT' && !this.hotmRequest) {
+        const paused = Client.isInGui() && this.state !== 'LOADOUT' && !this.hotmRequest;
+        this.checkUnexpectedGui(paused && !Client.isInChat());
+        if (!this.enabled) return;
+        if (paused) {
             this.stopActivities();
             const now = Date.now();
             if (!this.guiPausedAt) this.guiPausedAt = now;
             if (now < this.loadoutCloseUntil && isLoadoutMenu()) return closeInventory();
-            if (now - this.guiPausedAt > 30000) {
-                const guiName = getGuiName();
-                const guiClass = Client.currentGui.getClassName();
-                const guiInfo = guiName ? `"${guiName}" (${guiClass})` : guiClass;
-                this.stop(`Close the open screen before restarting. Open GUI: ${guiInfo}.`);
-            }
             return;
         }
         if (this.guiPausedAt) {
@@ -965,7 +986,6 @@ class ScathaMacro extends ModuleBase {
                 break;
             case 'WAIT_WORM':
                 this.wormConfirmation = null;
-                this.wormTargets = [];
                 this.wormMissingAt = 0;
                 break;
             case 'RESUME_PATH':
@@ -1475,7 +1495,7 @@ class ScathaMacro extends ModuleBase {
         CombatBot.setExternalTargets([target], stayInPlace ? GOBLIN_STATIONARY_COMBAT_OPTIONS : GOBLIN_CHASE_COMBAT_OPTIONS);
         if (!this.ownsCombat) {
             this.ownsCombat = true;
-            CombatBot.toggle(true, true);
+            CombatBot.toggle(true, this);
         }
     }
 
@@ -1701,7 +1721,7 @@ class ScathaMacro extends ModuleBase {
             this.nextTunnelCheck = Date.now() + 5000;
         }
         if (Date.now() >= this.forwardUntil) return this.beginBackward(false);
-        if (!this.selectSlot(this.miningSlot)) return;
+        if (!this.selectMiningSlot(this.miningSlot)) return;
         if (!this.forwardPitch) this.setForwardPitch(this.preferHead);
         this.aimAt({ forward: true });
         if (!this.forwardAligned) {
@@ -1973,7 +1993,7 @@ class ScathaMacro extends ModuleBase {
             this.clearForwardObstacles(direction, 'backwardObstacle');
             return;
         }
-        if (!this.selectSlot(this.getMiningSlot())) return;
+        if (!this.selectMiningSlot(this.getMiningSlot())) return;
         const obstacle = this.blockingAhead(direction, scanDistance);
         if (obstacle) {
             if (obstacle.unknown) {
@@ -2158,7 +2178,9 @@ class ScathaMacro extends ModuleBase {
             } else mining.attemptMs = 0;
             mining.lastTick = now;
             if (mining.attackedMs > mining.timeoutMs) {
-                this.switchLobby('A tunnel block did not break within its mining timeout');
+                const reason = 'A tunnel block did not break within its mining timeout';
+                if (this.isFailsafeEnabled('Blocks Not Breaking')) this.emitFailsafe('Blocks Not Breaking', reason);
+                else this.switchLobby(reason);
                 return false;
             }
             if (mining.attemptMs >= mining.retryAfterMs) {
@@ -2199,7 +2221,7 @@ class ScathaMacro extends ModuleBase {
             this.abilityClickPending = true;
             return true;
         }
-        if (Client.getMinecraft().gameMode.isDestroying() || !this.selectSlot(this.getMiningSlot())) return true;
+        if (Client.getMinecraft().gameMode.isDestroying() || !this.selectMiningSlot(this.getMiningSlot())) return true;
         Client.rightClick();
         this.lastAbilityUseAt = now;
         this.abilityFromChat = false;
@@ -2217,7 +2239,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (name === 'minecraft:bedrock') return;
         if (isChest(name) && !this.openedChests.has(key(point))) return this.openChest(point);
-        if (!this.selectSlot(this.getMiningSlot())) return;
+        if (!this.selectMiningSlot(this.getMiningSlot())) return;
         const now = Date.now();
         const target = this.mineTarget;
         if (target && (target.key !== key(point) || target.name !== name)) {
@@ -2623,7 +2645,6 @@ class ScathaMacro extends ModuleBase {
         this.wormLastStandPosition = null;
         this.wormTargetUuid = null;
         this.wormConfirmation = null;
-        this.wormCandidates.clear();
         this.wormNametags.clear();
         this.wormDebugScan = null;
         this.wormDebugLastAt = 0;
@@ -2763,10 +2784,13 @@ class ScathaMacro extends ModuleBase {
         if (!this.wormSearch) return [];
 
         const now = Date.now();
-        const available = new Map();
         const freshSegments = new Map();
         const freshNametags = new Map();
-        const updatedCandidates = new Map();
+        // A returning segment can be outside the tunnel, but only a loaded stand can be targeted.
+        const segmentSeenAt = (this.wormSearch.segmentSeenAt ??= new Map());
+        for (const [uuid, seenAt] of segmentSeenAt) {
+            if (now - seenAt > WORM_SEGMENT_GRACE_MS) segmentSeenAt.delete(uuid);
+        }
         let nearestApproachPoint = null;
         let nearestApproachDistance = Infinity;
         let nearestStandPoint = null;
@@ -2782,9 +2806,8 @@ class ScathaMacro extends ModuleBase {
             if (debug && inBounds) debug.inBounds++;
             const uuid = CombatBot.getTargetUuid(stand);
             if (!uuid) continue;
-            const candidate = this.wormCandidates.get(uuid);
             const knownNametag = this.wormNametags.get(uuid);
-            const tracked = uuid === this.wormSearch.motionHeadUuid || (candidate && now - candidate.seenAt <= WORM_SEGMENT_GRACE_MS);
+            const tracked = uuid === this.wormSearch.motionHeadUuid || segmentSeenAt.has(uuid);
             if (!inBounds && !tracked && !(knownNametag && now - knownNametag.seenAt <= WORM_NAMETAG_GRACE_MS)) continue;
 
             if (/(?:^|[^a-z])(?:Scatha|Stoneworm)(?![a-z])/i.test(cleanChat(stand.getName()))) {
@@ -2801,9 +2824,8 @@ class ScathaMacro extends ModuleBase {
 
             if (!this.isWormSegment(stand)) continue;
             if (debug && !inBounds) debug.trackedOutside++;
-            available.set(uuid, stand);
             freshSegments.set(uuid, stand);
-            updatedCandidates.set(uuid, { target: stand, seenAt: now });
+            segmentSeenAt.set(uuid, now);
 
             // Remember actual coordinates separately from entity wrappers:
             // unloaded stands must not erase the last place we saw one.
@@ -2824,12 +2846,6 @@ class ScathaMacro extends ModuleBase {
         for (const [uuid, marker] of this.wormNametags) {
             if (now - marker.seenAt > WORM_NAMETAG_GRACE_MS) this.wormNametags.delete(uuid);
         }
-        for (const [uuid, candidate] of this.wormCandidates) {
-            if (available.has(uuid) || now - candidate.seenAt > WORM_SEGMENT_GRACE_MS || !this.isWormSegment(candidate.target)) continue;
-            available.set(uuid, candidate.target);
-            updatedCandidates.set(uuid, candidate);
-        }
-        this.wormCandidates = updatedCandidates;
         if (nearestApproachPoint || nearestStandPoint) this.wormLastStandPosition = nearestApproachPoint || nearestStandPoint;
         const movingHead = this.findMovingWormHead(freshSegments, now, debug);
 
@@ -2838,7 +2854,7 @@ class ScathaMacro extends ModuleBase {
         const maxDistanceSq = WORM_NAMETAG_HEAD_MAX_DISTANCE ** 2;
         for (const marker of (requireFresh ? freshNametags : this.wormNametags).values()) {
             const point = new Vec3d(marker.point.x, marker.point.y, marker.point.z);
-            for (const segment of (requireFresh ? freshSegments : available).values()) {
+            for (const segment of freshSegments.values()) {
                 try {
                     const distanceSq = segment.toMC().getBoundingBox().distanceToSqr(point);
                     if (debug) {
@@ -2862,7 +2878,7 @@ class ScathaMacro extends ModuleBase {
                 fresh: requireFresh,
                 heads: freshSegments.size,
                 nametags: freshNametags.size,
-                cachedHeads: available.size,
+                cachedHeads: segmentSeenAt.size,
                 cachedNametags: this.wormNametags.size,
                 source: fromMotion ? 'motion' : 'nametag',
                 matchedUuid: nearest ? CombatBot.getTargetUuid(nearest) : null,
@@ -3222,7 +3238,6 @@ class ScathaMacro extends ModuleBase {
             if (uuid && uuid === this.wormConfirmation.uuid) {
                 this.reportWormDebug(now, 'verified', this.wormConfirmation.uuid, uuid);
                 this.wormTargetUuid = uuid;
-                this.wormTargets = [target];
                 this.wormConfirmation = null;
                 this.setState('WORM', 0);
                 this.message('&aWorm confirmed. Starting combat.');
@@ -3250,8 +3265,7 @@ class ScathaMacro extends ModuleBase {
 
         // The nametag and player-head equipment are needed only for initial
         // detection. Follow the same armor stand by UUID during combat.
-        const loaded = World.getAllEntitiesOfType(ArmorStandEntity).find((entity) => CombatBot.getTargetUuid(entity) === uuid);
-        const target = loaded || this.wormTargets.find((entity) => CombatBot.getTargetUuid(entity) === uuid);
+        const target = World.getAllEntitiesOfType(ArmorStandEntity).find((entity) => CombatBot.getTargetUuid(entity) === uuid);
         return target && CombatBot.isCombatTargetCandidate(target, true, true, true) ? target : null;
     }
 
@@ -3261,7 +3275,6 @@ class ScathaMacro extends ModuleBase {
         if (now - this.startedAt > 120000) return this.switchLobby('Worm combat timed out');
         const target = this.findLockedWormTarget();
         if (target) {
-            this.wormTargets = [target];
             this.wormLastSeenAt = now;
             this.wormLastStandPosition = { x: target.getX(), y: target.getY(), z: target.getZ() };
             this.wormMissingAt = 0;
@@ -3270,7 +3283,7 @@ class ScathaMacro extends ModuleBase {
             CombatBot.setExternalTargets([target], WORM_COMBAT_OPTIONS);
             if (!this.ownsCombat) {
                 this.ownsCombat = true;
-                CombatBot.toggle(true, true);
+                CombatBot.toggle(true, this);
             }
             return;
         }
@@ -3301,8 +3314,6 @@ class ScathaMacro extends ModuleBase {
         this.wormLastStandPosition = null;
         this.wormTargetUuid = null;
         this.wormConfirmation = null;
-        this.wormTargets = [];
-        this.wormCandidates.clear();
         this.wormNametags.clear();
         this.restore(snapshot);
     }

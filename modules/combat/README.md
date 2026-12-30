@@ -58,13 +58,15 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 
 各个 Slayer 分别保存以下设置。浮窗显示当前值和阈值，每次启动时两项都从 0 开始。
 
-| 选项                       | 默认值 | 作用                                                                   |
-| -------------------------- | ------ | ---------------------------------------------------------------------- |
-| `Lobby Failsafe Threshold` | 100    | 聊天提及（Chat Mention）和玩家干扰（Player Grief）累加到此值时换大厅。 |
-| `Exit Failsafe Threshold`  | 200    | 其他 Failsafe 事件累加到此值时停止当前 Slayer。                        |
-| `Intensity Decay per 10s`  | 5      | 每 10 秒从两项中各扣除指定数值，最低降至 0。设为 0 停止衰减。          |
+| 选项                       | 默认值 | 作用                                                          |
+| -------------------------- | ------ | ------------------------------------------------------------- |
+| `Lobby Failsafe Threshold` | 100    | 聊天提及、玩家干扰和反复死亡累计到此值时换大厅。              |
+| `Exit Failsafe Threshold`  | 150    | TP、Rotation、Velocity 累计到此值时停止当前 Slayer。          |
+| `Intensity Decay per 10s`  | 5      | 每 10 秒从两项中各扣除指定数值，最低降至 0。设为 0 停止衰减。 |
 
-Boss 生成和战斗期间继续计分。达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，两项同时触发时优先退出。
+收到全局 `Item Change` 或 `Slot Change` 时直接请求退出，两项分数都不增加。Boss 生成和战斗期间继续计分。直接退出或达到阈值后，浮窗显示 `pending`，等 Boss 阶段结束再执行。衰减不会取消待处理的动作，同时触发时优先退出。
+
+`Repeated Death` 默认开启。最近 5 分钟内每次死亡依次增加 0、25、50、100、200……大厅分。死亡后的复活与落地等待仍按原流程执行。
 
 所有 Slayer 每次换厅前都会停止战斗和寻路，等待一次 `Slayer Action Delay (s)`。Boss 阶段触发换厅时，等 Boss 阶段结束后才开始计时。上一轮残留的 Boss 计分板不会打断倒计时。等待期间若生成新 Boss，先打完 Boss，再重新抽取并等待完整的延迟。
 

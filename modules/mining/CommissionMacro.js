@@ -1,6 +1,7 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { notificationManager } from '../../gui/NotificationManager';
 import { CommissionClaimer } from '../../utils/CommissionUtils';
+import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../../utils/MacroIntensity';
 import { MathUtils } from '../../utils/Math';
 import { MacroState } from '../../utils/MacroState';
 import { MiningUtils } from '../../utils/MiningUtils';
@@ -8,7 +9,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { Guis } from '../../utils/player/Inventory';
+import { Guis, toolId } from '../../utils/player/Inventory';
 import { manager } from '../../utils/SkyblockEvents';
 import { TabListUtils } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
@@ -30,7 +31,6 @@ const STATES = {
     SWITCHING: 'Switching Server',
 };
 const TRAVEL_MODES = ['Walk', 'Fast Etherwarp'];
-const INTENSITY_DECAY_INTERVAL_MS = 10000;
 
 class CommissionMacro extends ModuleBase {
     constructor() {
@@ -54,11 +54,6 @@ class CommissionMacro extends ModuleBase {
         this.lastAvoidanceRepathAt = 0;
         this.currentPathWaypoint = null;
         this.currentPathWaypoints = [];
-        this.macroIntensity = 0;
-        this.intensityDecayAmount = 5;
-        this.nextIntensityDecayAt = 0;
-        this.intensityIncreasedThisWindow = false;
-        this.intensitySwitchThreshold = 200;
         this.transitionDelay = { low: 1, high: 3 };
         this.occupancyCheckInterval = { low: 5, high: 10 };
         this.transitionReadyAt = 0;
@@ -90,6 +85,7 @@ class CommissionMacro extends ModuleBase {
         this.claimMethodReady = false;
         this.claimMethod = null;
         this.commissionClaimer = new CommissionClaimer({
+            owner: this,
             getLocations: () => this.getAvailableEmissaryLocations(),
             ensureToolEquipped: () => this.ensureDrillEquippedForEmissaryClaim(),
             isClaiming: () => this.enabled && this.currentState === STATES.CLAIMING,
@@ -139,7 +135,8 @@ class CommissionMacro extends ModuleBase {
                         Commission: () => this.currentCommission?.name || 'None',
                         Progress: () => this.getCommissionProgressDisplay(),
                         Tool: () => this.getTruncatedToolName(),
-                        'Failsafe Intensity Increase': () => this.macroIntensity,
+                        'Lobby intensity': () => `${this.lobbyIntensity ?? 0}/${this.lobbyThreshold}${this.pendingLobbySwitch ? ' (pending)' : ''}`,
+                        'Exit intensity': () => `${this.exitIntensity ?? 0}/${this.exitThreshold}`,
                     },
                 },
                 {
@@ -180,7 +177,7 @@ class CommissionMacro extends ModuleBase {
         });
 
         manager.subscribe('death', () => {
-            if (this.enabled) this.delayedReset(10);
+            if (this.enabled) this.onWorldTransition(10);
         });
 
         manager.subscribe('serverchange', () => {
@@ -191,25 +188,33 @@ class CommissionMacro extends ModuleBase {
             this.onWorldTransition();
         });
 
-        this.addSlider(
-            'Intensity Switch Threshold',
+        const intensitySlider = (title, field, min, max, value, description) => {
+            this[field] = value;
+            this.addSlider(title, min, max, value, (input) => (this[field] = Math.max(min, Math.min(max, finiteNumber(input, value)))), description);
+        };
+        intensitySlider(
+            'Lobby Failsafe Threshold',
+            'lobbyThreshold',
             1,
             1000,
-            this.intensitySwitchThreshold,
-            (value) => {
-                this.intensitySwitchThreshold = Math.max(1, finiteNumber(value, 200));
-            },
-            'Record the increase in failsafe intensity after enabling the macro; once this threshold is exceeded, the server will auto-switch and the recording will restart from zero.'
+            100,
+            'Chat Mention and Player Grief count toward a lobby switch. Returning to the Dwarven Mines clears this counter.'
         );
-        this.addSlider(
-            'Intensity Decay Amount',
+        intensitySlider(
+            'Exit Failsafe Threshold',
+            'exitThreshold',
+            1,
+            1000,
+            150,
+            'Stop at this intensity, including points from repeated deaths. Item Change and Slot Change stop the macro immediately.'
+        );
+        intensitySlider(
+            'Intensity Decay per 10s',
+            'intensityDecay',
             0,
             50,
-            this.intensityDecayAmount,
-            (value) => {
-                this.intensityDecayAmount = Math.max(0, Math.min(50, finiteNumber(value, 5)));
-            },
-            'Reduce accumulated intensity every 10 seconds unless a failsafe intensity increase was received during that interval. Set to 0 to disable decay.'
+            5,
+            'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.'
         );
         this.addRangeSlider(
             'Transition Delay (s)',
@@ -322,9 +327,8 @@ class CommissionMacro extends ModuleBase {
     }
 
     onEnable() {
-        this.macroIntensity = 0;
-        this.nextIntensityDecayAt = Date.now() + INTENSITY_DECAY_INTERVAL_MS;
-        this.intensityIncreasedThisWindow = false;
+        resetMacroIntensity(this);
+        this.pendingLobbySwitch = null;
         this.message('&aEnabled');
 
         const drills = MiningUtils.getDrills();
@@ -332,6 +336,7 @@ class CommissionMacro extends ModuleBase {
         this.pickaxe = this.drill;
 
         if (!this.drill) {
+            if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', 'No mining tool available in the hotbar.');
             this.message('&cNo drill or pickaxe found in hotbar!');
             this.toggle(false);
             return;
@@ -376,9 +381,8 @@ class CommissionMacro extends ModuleBase {
     }
 
     onDisable() {
-        this.macroIntensity = 0;
-        this.nextIntensityDecayAt = 0;
-        this.intensityIncreasedThisWindow = false;
+        resetMacroIntensity(this);
+        this.pendingLobbySwitch = null;
         this.message('&cDisabled');
         this.resetState();
         this.claimMethodReady = false;
@@ -390,6 +394,8 @@ class CommissionMacro extends ModuleBase {
 
     resetState() {
         this.stateRevision++;
+        this.cancelRefuel?.();
+        this.cancelRefuel = null;
         this.pendingStateAction = null;
         this.commissionCompletionAt = null;
         this.transitionReadyAt = 0;
@@ -417,19 +423,18 @@ class CommissionMacro extends ModuleBase {
         this.currentPathWaypoint = null;
         this.currentPathWaypoints = [];
 
-        MiningBot.toggle(false, true);
-        CombatBot.clearExternalTargets();
-        CombatBot.toggle(false);
+        this.stopWorker(MiningBot);
+        this.stopWorker(CombatBot);
         FastEtherwarp.cancel(true);
         Pathfinder.resetPath(true);
     }
 
-    delayedReset(delay) {
-        this.resetState();
-        this.delay(delay);
+    stopWorker(worker) {
+        if (worker.failsafeRun?.parent?.module === this) worker.toggle(false, true);
     }
 
     setState(newState, onReady = null, withDelay = true) {
+        if (this.currentState === STATES.CLAIMING && newState !== STATES.CLAIMING) this.commissionClaimer.reset();
         this.stateRevision++;
         this.commissionCompletionAt = null;
         this.choosingMiningSpot = false;
@@ -444,29 +449,41 @@ class CommissionMacro extends ModuleBase {
         return (Math.min(low, high) + Math.random() * Math.abs(high - low)) * 1000;
     }
 
-    onFailsafeIntensity(delta) {
-        const increase = Math.max(0, finiteNumber(delta));
-        if (!this.enabled || increase === 0) return;
-        this.updateIntensityDecay();
-        this.intensityIncreasedThisWindow = true;
-        this.macroIntensity += increase;
+    isExpectedTeleport(details) {
+        return (
+            (this.currentState === STATES.TRAVELING || this.currentState === STATES.CLAIMING) &&
+            this.travelMode !== 'Walk' &&
+            FastEtherwarp.isExpectedTeleport(details)
+        );
     }
 
-    updateIntensityDecay() {
-        if (!this.enabled || this.nextIntensityDecayAt === 0) return;
-        const now = Date.now();
-        if (now < this.nextIntensityDecayAt) return;
-
-        const elapsedWindows = Math.floor((now - this.nextIntensityDecayAt) / INTENSITY_DECAY_INTERVAL_MS) + 1;
-        const decayWindows = elapsedWindows - (this.intensityIncreasedThisWindow ? 1 : 0);
-        this.macroIntensity = Math.max(0, this.macroIntensity - decayWindows * this.intensityDecayAmount);
-        this.intensityIncreasedThisWindow = false;
-        this.nextIntensityDecayAt += elapsedWindows * INTENSITY_DECAY_INTERVAL_MS;
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isDirectExit(event)) return this.stopForFailsafe(event.reason, event.type);
+        if (event.infoOnly) return;
+        if (event.scope === 'global') return this.updateIntensity(event);
+        const { type, reason, details, source } = event;
+        if ((type === 'GUI Open' && details.timedOut) || (type === 'Blocks Not Breaking' && source === MiningBot.name)) {
+            this.stopForFailsafe(source === this.name ? reason : `${source} - ${reason}`, type);
+        }
     }
 
-    onWorldTransition() {
+    updateIntensity(event) {
+        updateMacroIntensity(this, event);
+        if (this.exitIntensity >= this.exitThreshold) {
+            return this.stopForFailsafe(`Exit intensity reached ${this.exitIntensity}/${this.exitThreshold}.`, 'Exit Threshold');
+        }
+        // A switch may need to wait for refueling or respawn. Decay must not cancel it during that wait.
+        if (!this.lobbySwitch && !this.pendingLobbySwitch && this.lobbyIntensity >= this.lobbyThreshold) {
+            this.pendingLobbySwitch = `Lobby intensity reached ${this.lobbyIntensity}/${this.lobbyThreshold}.`;
+        }
+    }
+
+    onWorldTransition(delay = 67) {
         const lobbySwitch = this.lobbySwitch;
-        this.delayedReset(67);
+        this.resetState();
+        if (!this.claimMethodReady) this.beginClaimMethodSetup();
+        this.delay(delay);
         if (lobbySwitch) {
             this.lobbySwitch = lobbySwitch;
             this.setState(STATES.SWITCHING);
@@ -475,24 +492,23 @@ class CommissionMacro extends ModuleBase {
 
     runLogic() {
         if (!this.enabled) return;
-        this.updateIntensityDecay();
-        if (!World.isLoaded() || !Player.getPlayer()) return;
+        this.updateIntensity();
+        if (!this.enabled || !World.isLoaded() || !Player.getPlayer()) return;
 
         if (!this.claimMethodReady) {
             this.commissionClaimer.handleClaimMethodSetup();
             return;
         }
 
-        MiningBot.setCost(MiningBot.mithrilCosts);
-
-        if (
-            !this.lobbySwitch &&
-            this.currentState !== STATES.REFUELING &&
-            this.macroIntensity > this.intensitySwitchThreshold &&
-            Utils.area() === 'Dwarven Mines'
-        ) {
-            this.requestServerSwitch('Failsafe intensity gained since enabling this macro, after previous switch deductions, exceeded the switch threshold.');
+        const paused = [STATES.WAITING_GUI_CLOSE, STATES.SLAYER, STATES.MINING].includes(this.currentState) && Client.isInGui();
+        this.checkUnexpectedGui(paused && !Client.isInChat() && MiningBot.failsafeRun?.parent !== this.failsafeRun);
+        if (!this.enabled) return;
+        if (paused) {
+            this.stopWorker(CombatBot);
+            return;
         }
+
+        if (!MiningBot.enabled || MiningBot.failsafeRun?.parent === this.failsafeRun) MiningBot.setCost(MiningBot.mithrilCosts);
 
         if (this.commissionCompletionAt !== null && Date.now() >= this.commissionCompletionAt) {
             this.finishCommission(true);
@@ -504,6 +520,10 @@ class CommissionMacro extends ModuleBase {
         if (this.pauseTicks > 0) {
             this.pauseTicks--;
             return;
+        }
+        if (this.pendingLobbySwitch && this.currentState !== STATES.REFUELING && Utils.area() === 'Dwarven Mines') {
+            this.reportFailsafeAction('Lobby Threshold', this.pendingLobbySwitch, 'Switching lobby');
+            return this.requestServerSwitch(this.pendingLobbySwitch);
         }
         if (Date.now() < this.transitionReadyAt) return;
         if (this.pendingStateAction) {
@@ -728,7 +748,7 @@ class CommissionMacro extends ModuleBase {
     }
 
     beginCommissionTravel(waypoints) {
-        if (MiningBot.enabled) MiningBot.toggle(false, true);
+        this.stopWorker(MiningBot);
         this.miningWaypoint = null;
         const revision = this.stateRevision;
         const onComplete = (success) => {
@@ -764,11 +784,12 @@ class CommissionMacro extends ModuleBase {
     }
 
     requestServerSwitch(reason, restart = false) {
-        if (this.lobbySwitch) return;
+        if (this.lobbySwitch || this.currentState === STATES.REFUELING) return;
         this.message(`&e${reason}`);
         this.resetState();
         Guis.closeInv();
-        this.lobbySwitch = { phase: 'TO_HUB', threshold: restart ? 0 : this.intensitySwitchThreshold, lastCommandAt: null };
+        this.pendingLobbySwitch = null;
+        this.lobbySwitch = { phase: 'TO_HUB', lastCommandAt: null };
         this.setState(STATES.SWITCHING, null, !restart);
     }
 
@@ -784,8 +805,8 @@ class CommissionMacro extends ModuleBase {
             return;
         }
         if (switching.phase === 'TO_MINES' && switching.lastCommandAt !== null && area === 'Dwarven Mines') {
-            this.macroIntensity = Math.max(0, this.macroIntensity - switching.threshold);
-            this.message(`&aServer switched. Remaining failsafe intensity increase: ${this.macroIntensity}`);
+            this.lobbyIntensity = 0;
+            this.message(`&aServer switched. Lobby intensity cleared. Exit intensity: ${this.exitIntensity}/${this.exitThreshold}.`);
             this.resetState();
             this.setState(STATES.CHOOSING);
             return;
@@ -815,11 +836,20 @@ class CommissionMacro extends ModuleBase {
 
     handleSlayer() {
         if (!this.currentMobConfig) {
-            CombatBot.clearExternalTargets();
-            CombatBot.toggle(false, true);
+            this.stopWorker(CombatBot);
             return;
         }
 
+        const equipment = this.isWeaponSlayerCommission() ? this.weapon : this.pickaxe;
+        if (equipment && this.isFailsafeEnabled('Item Change')) {
+            const item = Player.getInventory()?.getStackInSlot(equipment.slot);
+            const valid = equipment === this.weapon ? toolId(item) === equipment.id : MiningUtils.isMiningTool(item);
+            if (this.checkFailsafeTool(valid, `Commission weapon changed in slot ${equipment.slot + 1}.`)) {
+                this.stopWorker(CombatBot);
+                return;
+            }
+        }
+        if (CombatBot.isParentManaged && CombatBot.failsafeRun?.parent !== this.failsafeRun) return this.workerBusy(CombatBot);
         const mobs = CombatBot.findMob(this.currentMobConfig, this.mobWhitelist);
         if (!mobs || mobs.length === 0) {
             CombatBot.setExternalTargets([]);
@@ -827,9 +857,7 @@ class CommissionMacro extends ModuleBase {
         }
 
         CombatBot.setExternalTargets(mobs);
-        if (!CombatBot.enabled) {
-            CombatBot.toggle(true, true);
-        }
+        if (CombatBot.failsafeRun?.parent !== this.failsafeRun) CombatBot.toggle(true, this);
     }
 
     handleSelling() {
@@ -894,7 +922,7 @@ class CommissionMacro extends ModuleBase {
         if (!this.drill) return true;
 
         if (Player.getHeldItemIndex() !== this.drill.slot) {
-            Guis.setItemSlot(this.drill.slot);
+            Guis.setItemSlot(this.drill.slot, this);
             this.delay(3);
             return false;
         }
@@ -940,7 +968,7 @@ class CommissionMacro extends ModuleBase {
         if (this.drill) {
             const itemName = ChatLib.removeFormatting(this.drill.item.getName());
             this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
-            Guis.setItemSlot(this.drill.slot);
+            Guis.setItemSlot(this.drill.slot, this);
         }
     }
 
@@ -1078,7 +1106,13 @@ class CommissionMacro extends ModuleBase {
         this.setState(STATES.IDLE);
     }
 
+    workerBusy(worker) {
+        this.message(`&c${worker.name} is already in use. Stopping Commission Macro.`);
+        this.toggle(false);
+    }
+
     startMining() {
+        if (MiningBot.isParentManaged && MiningBot.failsafeRun?.parent !== this.failsafeRun) return this.workerBusy(MiningBot);
         if (Client.isInGui()) {
             this.message('&eWaiting for GUI to close before mining...');
             this.setState(STATES.WAITING_GUI_CLOSE);
@@ -1089,7 +1123,8 @@ class CommissionMacro extends ModuleBase {
         this.drill = drills.drill;
 
         if (!this.drill) {
-            notificationManager.add('No drill or pickaxe found!', 'What happened?', 'ERROR', '5000');
+            if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', 'No mining tool available in the hotbar.');
+            notificationManager.add('No drill or pickaxe found!', 'Check your hotbar.', 'ERROR', '5000');
             this.toggle(false);
             return;
         }
@@ -1097,26 +1132,28 @@ class CommissionMacro extends ModuleBase {
         const itemName = ChatLib.removeFormatting(this.drill.item.getName());
         this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
 
-        Guis.setItemSlot(this.drill.slot);
+        Guis.setItemSlot(this.drill.slot, this);
 
         const isTitaniumCommission = this.currentCommission.name.includes('Titanium');
         MiningBot.setPrioritizeTitanium(isTitaniumCommission);
         MiningBot.setPrioritizeGrayMithril(true);
 
-        MiningBot.toggle(true, true);
+        MiningBot.toggle(true, this);
+        if (!this.enabled) return;
         this.nextOccupancyCheckAt = Date.now() + this.randomIntervalMs(this.occupancyCheckInterval, 5, 10);
     }
 
     startSlayer() {
+        if (CombatBot.isParentManaged && CombatBot.failsafeRun?.parent !== this.failsafeRun) return this.workerBusy(CombatBot);
         const name = this.currentCommission.name;
         let mobType;
 
         if (this.isWeaponSlayerCommission(name)) {
             mobType = name === 'Goblin Slayer' ? 'goblin' : 'treasure';
-            Guis.setItemSlot(this.weapon.slot);
+            Guis.setItemSlot(this.weapon.slot, this);
         } else if (name === 'Glacite Walker Slayer' || name === 'Mines Slayer') {
             mobType = 'icewalker';
-            Guis.setItemSlot(this.pickaxe.slot);
+            Guis.setItemSlot(this.pickaxe.slot, this);
         } else {
             this.toggle(false);
             return;
@@ -1129,9 +1166,7 @@ class CommissionMacro extends ModuleBase {
         }
 
         CombatBot.setExternalTargets([]);
-        if (!CombatBot.enabled) {
-            CombatBot.toggle(true, true);
-        }
+        if (CombatBot.failsafeRun?.parent !== this.failsafeRun) CombatBot.toggle(true, this);
     }
 
     onCommissionComplete() {
@@ -1147,10 +1182,9 @@ class CommissionMacro extends ModuleBase {
     finishCommission(skipDelay = false) {
         FastEtherwarp.cancel(true);
         Pathfinder.resetPath();
-        MiningBot.toggle(false, true);
+        this.stopWorker(MiningBot);
 
-        CombatBot.clearExternalTargets();
-        CombatBot.toggle(false, true);
+        this.stopWorker(CombatBot);
 
         this.travelPurpose = null;
         this.currentPathWaypoint = null;
@@ -1164,7 +1198,7 @@ class CommissionMacro extends ModuleBase {
     onInventoryFull() {
         if (this.commissionCompletionAt !== null) return;
         this.message('&eInventory full! Selling items...');
-        MiningBot.toggle(false, true);
+        this.stopWorker(MiningBot);
         this.savedState = this.currentState;
         this.setState(STATES.SELLING);
     }
@@ -1179,24 +1213,25 @@ class CommissionMacro extends ModuleBase {
         this.commissionClaimer.cancelNpcRotation();
 
         this.message('&eDrill empty! Refueling...');
-        MiningBot.toggle(false, true);
+        this.stopWorker(MiningBot);
         this.setState(STATES.REFUELING, () => this.beginRefueling(stateAfterRefueling));
     }
 
     beginRefueling(stateAfterRefueling) {
         const revision = this.stateRevision;
-        MiningUtils.doRefueling(true, (success) => {
+        this.cancelRefuel = MiningUtils.doRefueling(true, (success) => {
             if (!this.enabled || this.stateRevision !== revision) return;
+            this.cancelRefuel = null;
             if (!success) {
                 this.message('&cRefueling failed!');
                 this.toggle(false);
                 return;
             }
 
+            this.drill = MiningUtils.getDrills()?.drill;
+            this.pickaxe = this.drill;
+            if (!this.drill && this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', 'No mining tool available after refueling.');
             this.message('&aRefueling successful!');
-            const drills = MiningUtils.getDrills();
-            this.drill = drills.drill;
-
             if (this.drill) {
                 const itemName = ChatLib.removeFormatting(this.drill.item.getName());
                 this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
@@ -1212,7 +1247,7 @@ class CommissionMacro extends ModuleBase {
         if (!item) return null;
 
         const name = ChatLib.removeFormatting(item.getName());
-        return name.includes('Mithril') || name.includes('Titanium') || name === '' ? null : { slot, name };
+        return name.includes('Mithril') || name.includes('Titanium') || name === '' ? null : { slot, name, id: toolId(item) };
     }
 
     commissionsEqual(a, b) {

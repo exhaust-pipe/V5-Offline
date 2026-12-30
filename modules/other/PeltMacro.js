@@ -1,5 +1,6 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ClipContext, MCHand, Vec3d } from '../../utils/Constants';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { getModuleActiveHours } from '../../utils/MacroState';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ServerboundUseItemPacket } from '../../utils/Packets';
@@ -8,7 +9,7 @@ import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { destroyPathExecutor } from '../../utils/pathfinder/PathExecutor';
 import { angleToPlayer, fastDistance, formatRoundedNumber } from '../../utils/Math';
-import { area } from '../../utils/Utils';
+import { area, isLoadedEntity } from '../../utils/Utils';
 import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { applyToPlayer } from '../../utils/player/RotationGCD';
@@ -195,6 +196,7 @@ class PeltMacro extends ModuleBase {
         );
 
         this.on('tick', () => this.handleTick());
+        this.on('worldUnload', () => this.onWorldUnload());
         this.on('chat', ({ message }) => {
             this.trackPelts(message);
             const target = this.getTrevorTarget(message);
@@ -203,7 +205,35 @@ class PeltMacro extends ModuleBase {
         });
     }
 
+    onWorldUnload() {
+        const hunting = this.pendingTrevorTarget || this.areaTravelState || this.currentMobId;
+        this.pendingTrevorTarget = null;
+        if (hunting) this.stopMovement();
+        // A requested /warp trap may change worlds before the first AOTE packet is sent.
+        if (this.travelState?.phase !== 'warp') {
+            this.cancelTravelSequence();
+            this.resetAreaTravelState();
+        }
+        this.resetMobTracking();
+        if (hunting && !this.restartActive) this.mobTrackedAt = Date.now();
+    }
+
+    isExpectedTeleport(details) {
+        if (this.restartActive || this.travelState?.phase === 'settle') return true;
+        if (this.travelState?.phase === 'warp') return fastDistance(details.toX, details.toY, details.toZ, ...TRAP_WARP_POSITION) <= 3;
+        return this.useEtherwarpPathfinder && FastEtherwarp.isExpectedTeleport(details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (isDirectExit(event) || (event.type === 'Repeated Death' && event.intensity >= 50)) return this.stopForFailsafe(event.reason, event.type);
+        if (!isMovementCorrection(event) || event.type === 'Velocity' || event.intensity < 50) return;
+        if (event.type === 'Rotation' && (this.restartActive || this.travelState || (this.useEtherwarpPathfinder && FastEtherwarp.isPathing()))) return;
+        this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
+        this.previousQol = { enabled: PeltQOLModule.enabled, autoAcceptQuest: PeltQOLModule.autoAcceptQuest, renderESP: PeltQOLModule.renderESP };
         PeltQOLModule.ensureForceEnabled();
         ungrab();
         this.status = 'Calling Trevor';
@@ -221,6 +251,7 @@ class PeltMacro extends ModuleBase {
         const areaName = area();
         this.syncMobJumpHold(this.enabled && this.shouldHoldMobJump());
         if (!this.enabled || this.restartActive || !areaName) return;
+        if (areaName === 'unknown' && this.travelState?.phase === 'warp' && Date.now() - this.travelState.startedAt <= 5000) return;
         if (areaName != 'The Farming Islands') {
             this.restartTrevorHunt();
             return;
@@ -311,9 +342,10 @@ class PeltMacro extends ModuleBase {
         return getModuleActiveHours(this.name);
     }
 
-    findPeltMob() {
+    findPeltMob(mobId = null) {
         for (const entity of World.getAllEntities()) {
-            if (!PELT_NAMES.has(entity.getName()) || entity.isDead()) continue;
+            if (!PELT_NAMES.has(entity.getName()) || !isLoadedEntity(entity)) continue;
+            if (mobId && this.getMobId(entity) !== mobId) continue;
             const maxHp = entity.getMaxHP();
             if (!PELT_HP.has(maxHp) && !(maxHp % 2 === 0 && PELT_HP.has(maxHp / 2))) continue;
             return entity;
@@ -470,13 +502,12 @@ class PeltMacro extends ModuleBase {
         this.mobRepositions = 0;
         this.mobRepositionUntil = 0;
         this.mobTrackedAt = 0;
-        this.mobPathExpand = 5;
-        this.mobPathActive = false;
-        this.mobPathToken++;
+        this.resetMobPathState();
         this.syncMobJumpHold(false);
     }
 
     resetMobPathState() {
+        this.mobPathToken++;
         this.mobPathExpand = 5;
         this.mobPathActive = false;
     }
@@ -600,7 +631,7 @@ class PeltMacro extends ModuleBase {
             sequenceToken: this.travelSequenceToken,
         };
 
-        setItemSlot(slot);
+        setItemSlot(slot, this);
 
         if (atTrapWarp) {
             this.status = `AOTEing ${target.name}`;
@@ -661,7 +692,7 @@ class PeltMacro extends ModuleBase {
         for (let index = 0; index < directions.length; index++) {
             const direction = directions[index];
             const isLast = index === directions.length - 1;
-            ScheduleTask(index + 1, () => sendPacket(direction, isLast));
+            this.scheduleTask(index + 1, () => sendPacket(direction, isLast));
         }
 
         return true;
@@ -675,6 +706,13 @@ class PeltMacro extends ModuleBase {
 
     handleWarpPhase() {
         if (this.isAtTrapWarpPosition()) {
+            const slot = this.getAOTESlot();
+            if (slot === -1) return this.fallbackToAreaPath();
+            if (Player.getHeldItemIndex() !== slot) {
+                if (Date.now() - this.travelState.startedAt > 5000) return this.fallbackToAreaPath();
+                setItemSlot(slot, this);
+                return true;
+            }
             this.status = `AOTEing ${this.travelState.areaName}`;
             const route = AOTE_ROUTES[this.travelState.areaName];
             if (!this.sendAOTEPackets(route)) {
@@ -721,7 +759,6 @@ class PeltMacro extends ModuleBase {
             return true;
         }
 
-        if (isNewMob) this.resetMobPathState();
         if (!this.shouldStartMobPath(isNewMob, forcePath)) return true;
 
         this.startMobPath(mob, mobId, distance);
@@ -861,9 +898,9 @@ class PeltMacro extends ModuleBase {
         if (!remaining.length) return;
         if (this.findPeltMob()) return;
 
-        ScheduleTask(2, () => {
+        this.scheduleTask(2, () => {
             const latestState = this.areaTravelState;
-            if (!this.enabled || !latestState || latestState.token !== stateToken) return;
+            if (pathToken !== this.areaPathRequestToken || latestState?.token !== stateToken) return;
             this.startAreaPath();
         });
     }
@@ -883,6 +920,7 @@ class PeltMacro extends ModuleBase {
 
     trackCurrentMob(mobId) {
         if (this.currentMobId !== mobId) {
+            this.resetMobPathState();
             this.resetEtherwarpLandingBlacklist();
             if (FastEtherwarp.isPathing()) FastEtherwarp.cancel(true);
             this.resetAreaTravelState();
@@ -925,6 +963,7 @@ class PeltMacro extends ModuleBase {
     restartTrevorHunt(viaHub = false) {
         if (this.restartActive) return;
 
+        PeltQOLModule.cancelTrevorCall();
         this.restartActive = true;
         this.restartToken++;
         const token = this.restartToken;
@@ -966,9 +1005,13 @@ class PeltMacro extends ModuleBase {
         const token = ++this.mobPathToken;
         this.status = `Mob ${Math.round(distance)}m`;
 
-        const runWalkMobPath = () => {
+        const runWalkMobPath = (target) => {
+            if (!target) {
+                this.mobPathActive = false;
+                return;
+            }
             Pathfinder.resetPath();
-            Pathfinder.findPath(this.getMobGoals(mob, this.mobPathExpand), (success) => {
+            Pathfinder.findPath(this.getMobGoals(target, this.mobPathExpand), (success) => {
                 if (!this.enabled || token !== this.mobPathToken) return;
 
                 this.mobPathActive = false;
@@ -994,8 +1037,8 @@ class PeltMacro extends ModuleBase {
                         this.mobPathExpand = 5;
                     },
                     onFail: () => {
-                        if (!this.enabled || token !== this.mobPathToken) return;
-                        runWalkMobPath();
+                        if (!this.enabled || token !== this.mobPathToken || this.currentMobId !== mobId) return;
+                        runWalkMobPath(this.findPeltMob(mobId));
                     },
                 });
                 if (started) {
@@ -1005,7 +1048,7 @@ class PeltMacro extends ModuleBase {
             }
         }
 
-        runWalkMobPath();
+        runWalkMobPath(mob);
     }
 
     isMobRepositioning() {
@@ -1038,8 +1081,8 @@ class PeltMacro extends ModuleBase {
 
         this.status = 'Shooting Mob';
         const aimPoint = this.getAimPoint(entity);
-        setItemSlot(this.weaponSlot);
-        if (!Rotations.active) Rotations.trackEntity(entity);
+        setItemSlot(this.weaponSlot, this);
+        if (!Rotations.isTrackingEntity(entity) && !Rotations.trackEntity(entity)) return;
 
         if (Date.now() - this.lastShotAt < SHOOT_COOLDOWN_MS) return;
         if (!this.isAimedAt(aimPoint)) return;
@@ -1108,7 +1151,14 @@ class PeltMacro extends ModuleBase {
         return angleData.yawAbs <= AIM_TOLERANCE && angleData.pitchAbs <= AIM_TOLERANCE;
     }
 
-    onDisable() {
+    onDisable(context) {
+        PeltQOLModule.cancelTrevorCall();
+        if (context === 'failsafe' && this.previousQol) {
+            if (this.previousQol.enabled) PeltQOLModule.reset();
+            else PeltQOLModule.toggle(false);
+            PeltQOLModule.autoAcceptQuest = this.previousQol.autoAcceptQuest;
+            PeltQOLModule.renderESP = this.previousQol.renderESP;
+        }
         this.status = 'Idle';
         this.lastShotAt = 0;
         this.pendingTrevorTarget = null;

@@ -124,7 +124,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
         // A right click on a nearby, pickable sac stand interacts with it instead of using the bow.
         const aimed = Player.lookingAt();
         const stand = aimed instanceof Entity && aimed.toMC();
-        if (!(stand instanceof ArmorStandEntity) || !shot.targets.some((egg) => egg.id === stand.getId())) return false;
+        if (!(stand instanceof ArmorStandEntity) || !shot.targets.some((egg) => egg.entity === stand)) return false;
         const player = Player.getPlayer();
         if (player.onGround()) {
             const point = CombatBot.getTargetPosition(stand);
@@ -161,7 +161,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
         const step = this.bowStep;
         const target = step && eggs.get(step.id);
         // A narrow opening can fall between two probes on the next tick. Keep the checked spot while it is still reachable.
-        if (target && player.tickCount < step.until && Math.abs(player.getY() - step.y) < 0.1) {
+        if (target && target.uuid === step.uuid && player.tickCount < step.until && Math.abs(player.getY() - step.y) < 0.1) {
             const dx = step.x - player.getX();
             const dz = step.z - player.getZ();
             if (Math.hypot(dx, dz) <= 6 && canShootEgg(this.terrain.eye(false, step), target.aim, player) && this.canStep(player, dx, dz)) {
@@ -173,7 +173,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
             const canHit = (eye) => eye.distanceTo(egg.aim) <= BOW_REACH && canShootEgg(eye, egg.aim, player);
             const point = this.terrain.findViewStep(egg.entity, false, BOW_REACH, { ...BOW_SIGHT, canHit });
             if (!point) continue;
-            this.bowStep = { ...point, id: egg.id, until: player.tickCount + 40 };
+            this.bowStep = { ...point, id: egg.id, uuid: egg.uuid, until: player.tickCount + 40 };
             return this.walkToShot(player, egg.aim);
         }
         return false;

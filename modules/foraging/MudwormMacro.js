@@ -5,6 +5,8 @@ import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 
+const ItemDisplay = Java.type('net.minecraft.world.entity.Display$ItemDisplay');
+const AABB = net.minecraft.world.phys.AABB;
 const FALLBACK_TARGET = { x: -648, y: 124, z: 5 };
 const TORRHUS_FALLBACK_TARGET = { x: -608, y: 104, z: 248 };
 const TARGET_TIMEOUT_MS = 2000;
@@ -37,6 +39,7 @@ class MudwormMacro extends ModuleBase {
         this.rewarping = false;
         this.rewarpToken = 0;
         this.waitingForEntities = false;
+        this.waitingForHubWorld = false;
         this.waitingForGalateaWorld = false;
         this.lastGalateaWarpAt = 0;
         this.currentTarget = null;
@@ -82,22 +85,31 @@ class MudwormMacro extends ModuleBase {
 
     onTick() {
         if (this.rewarping || !World.isLoaded()) return;
+        let targets;
         if (this.waitingForEntities) {
-            if (!this.getTargets().size) return;
+            targets = this.getTargets();
+            if (!targets.size) return;
             this.waitingForEntities = false;
             this.message('&aResumed.');
         }
         if (this.currentTarget && Date.now() - this.targetStartedAt >= TARGET_TIMEOUT_MS) return this.blacklistCurrentTarget();
         if (this.busy || FastEtherwarp.isPathing()) return;
 
-        const targets = this.getTargets();
+        targets ??= this.getTargets();
         this.processedTargets.forEach((key) => {
             if (!targets.has(key)) this.processedTargets.delete(key);
         });
 
-        const target = [...targets.values()]
-            .filter((target) => !this.processedTargets.has(target.key))
-            .sort((a, b) => this.distanceSq(a) - this.distanceSq(b))[0];
+        let target;
+        let nearest = Infinity;
+        for (const candidate of targets.values()) {
+            if (this.processedTargets.has(candidate.key)) continue;
+            const distance = this.distanceSq(candidate);
+            if (distance < nearest) {
+                target = candidate;
+                nearest = distance;
+            }
+        }
         if (!target) {
             if (!this.fallbackChecked) return this.checkFallback();
             if (Date.now() < this.fallbackWaitUntil) return;
@@ -120,22 +132,42 @@ class MudwormMacro extends ModuleBase {
     getTargets() {
         const targets = new Map();
         World.getAllEntities().forEach((entity) => {
-            if (String(entity?.toMC?.().getType?.()) !== 'entity.minecraft.item_display') return;
-            if (entity.getY() < 80) return;
+            const display = entity.toMC();
+            if (!(display instanceof ItemDisplay) || display.getY() < 80) return;
 
-            const x = Math.floor(entity.getX());
-            const y = Math.floor(entity.getY());
-            const z = Math.floor(entity.getZ());
+            const x = Math.floor(display.getX());
+            const y = Math.floor(display.getY());
+            const z = Math.floor(display.getZ());
             const key = `${x},${y},${z}`;
-            targets.set(key, { x, y, z, key });
+            targets.set(key, { x, y, z, key, id: display.getId() });
         });
         return targets;
     }
 
+    isTargetLoaded({ id, x, y, z }) {
+        const world = World.getWorld();
+        if (!world) return false;
+        const matches = (entity) =>
+            entity instanceof ItemDisplay &&
+            !entity.isRemoved() &&
+            Math.floor(entity.getX()) === x &&
+            Math.floor(entity.getY()) === y &&
+            Math.floor(entity.getZ()) === z;
+        if (matches(world.getEntity(id))) return true;
+        // A reloaded display can have a new ID and a zero-size box on a block boundary.
+        const box = new AABB(x - 0.01, y - 0.01, z - 0.01, x + 1, y + 1, z + 1);
+        for (const display of world.getEntitiesOfClass(ItemDisplay, box)) {
+            if (matches(display)) return true;
+        }
+        return false;
+    }
+
     clickTarget(target) {
+        if (!this.enabled || this.currentTarget !== target) return;
         Rotations.lookAtAngles(Player.getYaw(), 90, { speedMultiplier: 420691337161 });
         ScheduleTask(1, () => {
             if (this.currentTarget !== target) return;
+            if (!this.isTargetLoaded(target)) return this.stopCurrentAction();
             Client.leftClick();
             OverlayManager.incrementTrackedValue(this.oid, 'clicks');
             this.finishTarget(target);
@@ -143,6 +175,7 @@ class MudwormMacro extends ModuleBase {
     }
 
     finishTarget(target) {
+        if (!this.enabled || this.currentTarget !== target) return;
         this.processedTargets.add(target.key);
         this.currentTarget = null;
         this.targetStartedAt = 0;
@@ -158,10 +191,15 @@ class MudwormMacro extends ModuleBase {
     checkFallback() {
         this.busy = true;
         this.checkingFallback = true;
+        const token = this.rewarpToken;
         const started = FastEtherwarp.findPath(this.autoRewarp === 'Warp Torrhus' ? TORRHUS_FALLBACK_TARGET : FALLBACK_TARGET, {
             silent: true,
-            onSuccess: () => this.finishFallback(),
-            onFail: () => this.failFallback(),
+            onSuccess: this.guardCallback(() => {
+                if (token === this.rewarpToken) this.finishFallback();
+            }),
+            onFail: this.guardCallback(() => {
+                if (token === this.rewarpToken) this.failFallback();
+            }),
         });
         if (!started) this.failFallback();
     }
@@ -196,17 +234,24 @@ class MudwormMacro extends ModuleBase {
 
     onWorldUnload() {
         this.stopCurrentAction();
-        if (!this.waitingForGalateaWorld) return;
-
+        this.processedTargets.clear();
+        this.checkingFallback = false;
+        this.fallbackChecked = false;
+        this.fallbackWaitUntil = 0;
+        if (this.waitingForHubWorld) {
+            this.waitingForHubWorld = false;
+            return;
+        }
+        this.rewarpToken++;
+        this.waitingForEntities = this.waitingForGalateaWorld;
         this.waitingForGalateaWorld = false;
         this.rewarping = false;
-        this.waitingForEntities = true;
     }
 
     onWorldLoad() {
         if (!this.waitingForEntities) return;
 
-        ScheduleTask(ENTITY_LOAD_WAIT_TICKS, () => {
+        this.scheduleTask(ENTITY_LOAD_WAIT_TICKS, () => {
             if (!this.enabled || !this.waitingForEntities) return;
             this.waitingForEntities = false;
             this.message('&aResumed.');
@@ -225,6 +270,7 @@ class MudwormMacro extends ModuleBase {
         if (this.autoRewarp === 'Disabled') return;
 
         this.rewarping = true;
+        this.waitingForHubWorld = false;
         this.waitingForEntities = false;
         this.waitingForGalateaWorld = false;
         this.processedTargets.clear();
@@ -240,11 +286,13 @@ class MudwormMacro extends ModuleBase {
             if (!this.enabled || token !== this.rewarpToken) return;
 
             const remainingMs = this.lastGalateaWarpAt + GALATEA_HUB_DELAY_MS - Date.now();
-            if (remainingMs > 0) return ScheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
+            if (remainingMs > 0) return this.scheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
 
+            this.waitingForHubWorld = true;
             ChatLib.command('warp hub');
             ScheduleTask(100, () => {
                 if (!this.enabled || token !== this.rewarpToken) return;
+                this.waitingForHubWorld = false;
                 this.waitingForGalateaWorld = true;
                 this.lastGalateaWarpAt = Date.now();
                 ChatLib.command(`warp ${destination}`);
@@ -265,13 +313,31 @@ class MudwormMacro extends ModuleBase {
         this.busy = false;
     }
 
+    isExpectedTeleport(details) {
+        return this.rewarping || (this.busy && FastEtherwarp.isExpectedTeleport(details));
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if (type === 'Repeated Death' && details.count >= 3) return this.stopForFailsafe(event.reason, type);
+        if (this.rewarping || this.waitingForEntities) return;
+        if ((type === 'TP' || type === 'Velocity') && intensity >= 50) return this.stopForFailsafe(event.reason, type);
+        if (type === 'Rotation' && this.currentTarget && intensity >= 50) return this.stopForFailsafe(event.reason, type);
+        if (type === 'Slot Change' && details.toSlot !== this.harvestSlot + 1 && details.toSlot !== FastEtherwarp.getEtherwarpSlot() + 1) {
+            this.stopForFailsafe(event.reason, type);
+        }
+    }
+
     onEnable() {
+        this.harvestSlot = Player.getHeldItemIndex();
         this.message('&aEnabled.');
     }
 
     onDisable() {
         this.rewarpToken++;
         this.rewarping = false;
+        this.waitingForHubWorld = false;
         this.waitingForEntities = false;
         this.waitingForGalateaWorld = false;
         this.processedTargets.clear();

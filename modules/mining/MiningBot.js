@@ -1,6 +1,8 @@
 import { BP, ClipContext, CritParticle, HappyVillagerParticle, IS_MC_26_3, MCHand, Vec3d } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { MiningUtils } from '../../utils/MiningUtils';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { NukerUtils } from '../../utils/NukerUtils';
@@ -8,12 +10,13 @@ import { createSwingPacket, getLevelParticleData, ClientboundLevelParticlesPacke
 import { Raytrace, visibilityChecker } from '../../utils/Raytrace';
 import { manager } from '../../utils/SkyblockEvents';
 import { Utils } from '../../utils/Utils';
-import { Guis } from '../../utils/player/Inventory';
+import { ensureHeldSlot, toolId } from '../../utils/player/Inventory';
 import { OreRotations } from '../../utils/player/OreRotations';
 import { RotationModule } from '../../utils/player/Rotations';
 import { ServerInfo } from '../../utils/player/ServerInfo';
 import { TabListUtils } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
+import { MiningProgress } from './MiningProgress';
 
 const ORTHO_FACE_AXES = {
     x: ['y', 'z'],
@@ -62,6 +65,7 @@ class Bot extends ModuleBase {
             isMacro: true,
         });
 
+        this.miningProgress = new MiningProgress(this);
         this.foundLocations = [];
         this.lowestCostBlockIndex = 0;
 
@@ -275,19 +279,46 @@ class Bot extends ModuleBase {
 
         this.on('packetReceived', (packet) => this.onPrecisionMinerParticle(packet)).setFilteredClass(ClientboundLevelParticlesPacket);
         this.on('worldUnload', () => {
+            this.miningStatsRefreshToken++;
+            if (this.refreshingMiningStats) {
+                this.refreshingMiningStats = false;
+                this.loadAbilitySetting();
+            }
+            this.state = this.STATES.MINING;
+            this.currentTarget = null;
+            this.foundLocations = [];
+            this.allowScan = true;
+            this.nukedBlock = false;
             this.resetMiningTiming();
             this.cancelPendingAbility();
             this.resetRandomMovement();
+            Client.stopMovement();
+            Client.setKey('leftclick', false);
+            Client.setKey('space', false);
+            this.setSneak(false, true);
+            OreRotations.stop();
         });
         this.on('tick', () => {
             if (!this.enabled || !World.isLoaded() || !Player.getPlayer()) return;
+            if (this.refreshingMiningStats && !this.statsRefreshCurrent()) {
+                this.refreshingMiningStats = false;
+                this.loadAbilitySetting();
+                this.state = this.STATES.MINING;
+            }
             if (this.refreshingMiningStats) {
+                this.miningProgress.reset();
                 this.stopMiningControls(true);
                 OreRotations.stop();
                 return;
             }
-            if (Client.isInGui()) {
+            const inGui = Client.isInGui();
+            this.checkUnexpectedGui(inGui && !Client.isInChat());
+            if (!this.enabled) return;
+            if (inGui) {
+                this.miningProgress.reset();
                 this.stopRandomMovement();
+                Client.setKey('leftclick', false);
+                Client.stopMovement();
                 OreRotations.stop();
                 return;
             }
@@ -634,11 +665,24 @@ class Bot extends ModuleBase {
 
     ensureDrillEquipped(drill) {
         if (!drill || drill.slot === undefined || drill.slot === null) return false;
-        if (Player.getHeldItemIndex() !== drill.slot) {
-            Guis.setItemSlot(drill.slot);
+        if (!ensureHeldSlot(drill.slot)) {
+            Client.setKey('leftclick', false);
+            return true;
+        }
+        if (this.invalidDrill()) {
+            Client.setKey('leftclick', false);
+            Client.stopMovement();
+            OreRotations.stop();
             return true;
         }
         return false;
+    }
+
+    invalidDrill() {
+        if (!this.isFailsafeEnabled('Item Change')) return this.checkFailsafeTool(true);
+        const held = Player.getHeldItem();
+        const valid = MiningUtils.isMiningTool(held) && toolId(held) === this.toolId;
+        return this.checkFailsafeTool(valid, `Expected ${this.toolId} in mining slot ${this.drill.slot + 1}.`);
     }
 
     loadAbilitySetting() {
@@ -811,12 +855,17 @@ class Bot extends ModuleBase {
         Client.setKey('leftclick', false);
     }
 
-    handleBreaking(blockName, fakeLookMode) {
+    handleBreaking(blockName, fakeLookMode, onTarget) {
         if (fakeLookMode === 'Off') {
             const wasAttacking = Client.isKeyDown('leftclick');
-            if (Client.setKey('leftclick', true) && !wasAttacking) {
+            const attacking = Client.setKey('leftclick', true);
+            if (attacking && !wasAttacking) {
                 // Mining-stat menus leave an attack cooldown behind when mining was paused before they closed.
                 Client.resumeHeldKeys();
+            }
+            if (attacking && onTarget && !this.isAirOrBedrock(blockName)) {
+                const { x, y, z } = this.currentTarget;
+                return this.miningProgress.attempt(x, y, z, this.totalTicks);
             }
         } else {
             Client.setKey('leftclick', false);
@@ -829,10 +878,27 @@ class Bot extends ModuleBase {
                 if (fakeLookMode === 'Instant') {
                     // Instant nuker might be bad dont use it
                     //NukerUtils.nuke(pos, this.totalTicks);
-                } else if (fakeLookMode === 'Queued') NukerUtils.nukeQueueAdd(pos, this.miningSpeedAdaptation ? this.clickTicks : this.totalTicks);
+                } else if (fakeLookMode === 'Queued') {
+                    const session = this.miningStatsRefreshToken;
+                    const run = this.failsafeRun;
+                    const ticks = this.miningSpeedAdaptation ? this.clickTicks : this.totalTicks;
+                    NukerUtils.nukeQueueAdd(pos, ticks, {
+                        ready: () =>
+                            this.enabled &&
+                            this.failsafeRun === run &&
+                            this.miningStatsRefreshToken === session &&
+                            this.state === this.STATES.MINING &&
+                            !Client.isInGui() &&
+                            !this.SCAN_ONLY &&
+                            Player.getHeldItemIndex() === this.drill.slot &&
+                            !this.invalidDrill(),
+                        attempt: () => this.miningProgress.attempt(...pos, ticks, ticks),
+                    });
+                }
                 this.nukedBlock = true;
             }
         }
+        return true;
     }
 
     shouldGlideToNextBlock(blockName) {
@@ -918,6 +984,7 @@ class Bot extends ModuleBase {
         this.tickCount++;
 
         if (this.SCAN_ONLY) {
+            this.miningProgress.reset();
             this.cancelPendingAbility();
             this.scanForBlock(this.COSTTYPE);
             this.stopMiningControls(this.MOVEMENT);
@@ -1004,6 +1071,7 @@ class Bot extends ModuleBase {
 
         const fakeLookMode = this.getFakeLookMode();
 
+        const previousMineTicks = this.mineTickCount;
         this.incrementMiningCountersIfLookingAtCurrent(fakeLookMode);
 
         if (!this.currentTarget) return;
@@ -1019,7 +1087,7 @@ class Bot extends ModuleBase {
         this.totalTicks = mineTicks + lagTicks;
         this.updateMiningTiming(mineTicks, actualSpeed, blockName);
 
-        this.handleBreaking(blockName, fakeLookMode);
+        if (!this.handleBreaking(blockName, fakeLookMode, this.mineTickCount > previousMineTicks)) return;
 
         const timedOut = this.tickCount > (this.miningSpeedAdaptation ? Math.max(this.totalTicks, this.clickTicks) : this.totalTicks) * 2;
         const shouldGlide = this.shouldGlideToNextBlock(blockName);
@@ -1913,19 +1981,30 @@ class Bot extends ModuleBase {
         return Math.max(0, 20 + this.ADDITIONAL_LAG_COMP - Math.trunc(ServerInfo.getTPS()));
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || (event.scope === 'global' && this.failsafeRun?.parent)) return;
+        if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
+        this.miningProgress.reset();
         this.resetMiningTiming();
         this.cancelPendingAbility();
         this.resetRandomMovement();
         this.drill = MiningUtils.getDrills()?.drill;
         if (!this.drill) {
+            if (this.isParentManaged && this.isFailsafeEnabled('Item Change'))
+                return this.emitFailsafe('Item Change', 'No mining tool available in the hotbar.', { missing: true, location: 'hotbar' });
             this.message('&cNo drill detected!');
             this.toggle(false);
             return;
         }
+        this.toolId = toolId(this.drill.item);
 
         this.refreshingMiningStats = true;
         const refreshToken = ++this.miningStatsRefreshToken;
+        const current = this.guardCallback(() => refreshToken === this.miningStatsRefreshToken);
+        this.statsRefreshCurrent = current;
         this.state = this.STATES.WAITING;
         this.fakeLookModeName = this.getEnabledOptionName(this.FAKELOOK, 'Off');
         this.selectedTypeName = this.getEnabledOptionName(this.TYPE, this.selectedTypeName);
@@ -1940,15 +2019,16 @@ class Bot extends ModuleBase {
         this.allowScan = true;
         this.FOVPenalty = true;
         MiningUtils.refreshMiningStatsIfNeeded(() => {
-            if (!this.enabled || refreshToken !== this.miningStatsRefreshToken) return;
+            if (!current()) return;
             this.loadAbilitySetting();
             this.refreshingMiningStats = false;
             this.state = this.usePickaxeAbility ? this.STATES.ABILITY : this.STATES.MINING;
-        });
+        }, current);
         this.normalRender.register();
     }
 
     onDisable() {
+        this.miningProgress.reset();
         if (!this.isParentManaged) {
             this.message('&cDisabled');
             Mouse.regrab();

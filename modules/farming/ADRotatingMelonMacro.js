@@ -1,4 +1,5 @@
 import { FarmingMacro } from './FarmingMacro';
+import { farmingSettings } from './FarmingSettings';
 
 const STATES = {
     LEFT: 'Left',
@@ -40,11 +41,14 @@ class ADRotatingMelonMacro extends FarmingMacro {
     }
 
     updateFarmState(player) {
-        if (this.state === STATES.ROTATING || this.consumeIgnoreTicks(player)) return;
-        if (!this.isStationaryForTicks(player, 2)) return;
-
-        this.nextState = this.state === STATES.LEFT ? STATES.RIGHT : STATES.LEFT;
-        this.state = STATES.ROTATING;
+        if (this.state === STATES.ROTATING) {
+            // Mousemat delivers its completion on the tick after it becomes idle.
+            if (farmingSettings.useMousemat) return;
+        } else {
+            if (this.consumeIgnoreTicks(player) || !this.isStationaryForTicks(player, 2)) return;
+            this.nextState = this.state === STATES.LEFT ? STATES.RIGHT : STATES.LEFT;
+            this.state = STATES.ROTATING;
+        }
         this.rotateTo(this.nextState === STATES.LEFT ? this.leftYaw : this.leftYaw + 90, 42, () => {
             if (!this.enabled) return;
             this.state = this.nextState;

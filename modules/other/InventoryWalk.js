@@ -1,7 +1,6 @@
 import { TypingState } from '../../gui/Utils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundOpenScreenPacket, ServerboundContainerClickPacket } from '../../utils/Packets';
-import { ScheduleTask } from '../../utils/ScheduleTask';
 
 class InventoryWalk extends ModuleBase {
     constructor() {
@@ -32,8 +31,8 @@ class InventoryWalk extends ModuleBase {
             const sincePing = Date.now() - this.lastPacketTime;
             if ((!this.clicked && sincePing < 100) || Date.now() > this.time + 350 + sincePing) {
                 const token = this.actionToken;
-                ScheduleTask(0, () => {
-                    if (!this.enabled || token !== this.actionToken) return;
+                this.scheduleTask(() => {
+                    if (token !== this.actionToken || Client.isInChat() || (Client.isInGui() && TypingState.isTyping)) return;
                     this.keybinds.forEach((keybind) => {
                         const down = keybind.isPhysicalKeyDown();
                         if (down) keybind.setState(down);
@@ -47,6 +46,7 @@ class InventoryWalk extends ModuleBase {
         });
 
         this.on('packetSent', () => {
+            this.actionToken++;
             this.clicked = true;
             this.time = Date.now();
             this.keybinds.forEach((keybind) => {
@@ -57,8 +57,8 @@ class InventoryWalk extends ModuleBase {
         this.on('packetReceived', () => {
             this.clicked = false;
             const token = this.actionToken;
-            ScheduleTask(0, () => {
-                if (!this.enabled || token !== this.actionToken) return;
+            this.scheduleTask(() => {
+                if (token !== this.actionToken || TypingState.isTyping) return;
                 this.keybinds.forEach((keybind) => {
                     const down = keybind.isPhysicalKeyDown() && !Client.isInChat();
                     keybind.setState(down);
@@ -69,12 +69,18 @@ class InventoryWalk extends ModuleBase {
         this.on('packetReceived', () => {
             this.lastPacketTime = Date.now();
         });
+        this.on('worldUnload', () => this.resetKeys());
     }
 
     onDisable() {
+        this.resetKeys();
+    }
+
+    resetKeys() {
         this.actionToken++;
         this.clicked = false;
         this.time = 0;
+        this.lastPacketTime = Date.now();
         this.keybinds.forEach((keybind) => keybind.setState(false));
     }
 }

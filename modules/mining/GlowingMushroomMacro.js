@@ -4,6 +4,8 @@
 // great
 // love it
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { getModule } from '../../utils/MacroState';
@@ -13,7 +15,7 @@ import { getVisiblePoint, isLineClear } from '../../utils/Raytrace';
 import { queueNuke } from '../../utils/NukerUtils';
 import { area } from '../../utils/Utils';
 import { getTrackedGlowingMushrooms, isGlowingMushroomBlock } from '../visuals/GlowingMushroomESP';
-import { ScheduleTask } from '../../utils/ScheduleTask';
+import { MiningProgress } from './MiningProgress';
 
 const MAX_REACH = 4.5;
 const NUKER_PATH_LOOKAHEAD = 12;
@@ -45,6 +47,7 @@ class GlowingMushroomMacro extends ModuleBase {
 
         this.bindToggleKey();
 
+        this.miningProgress = new MiningProgress(this);
         this.status = 'Idle';
         this.loopToken = 0;
         this.autoEnabledEsp = false;
@@ -60,6 +63,10 @@ class GlowingMushroomMacro extends ModuleBase {
         this.trackedCount = 0;
         this.reachableCount = 0;
         this.blacklistedMushrooms = new Map();
+        this.on('worldUnload', () => {
+            this.stopHarvesting();
+            this.blacklistedMushrooms.clear();
+        });
         this.on('tick', () => this.runLoop(this.loopToken));
         registerSkyblockEvent('fasttravellocked', () => {
             if (!this.enabled || !this.warpStartedAt) return;
@@ -95,6 +102,12 @@ class GlowingMushroomMacro extends ModuleBase {
         ]);
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || (isMovementCorrection(event) && area() === 'The Farming Islands' && !this.warpStartedAt))
+            this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         this.loopToken++;
         this.status = 'Starting';
@@ -114,6 +127,7 @@ class GlowingMushroomMacro extends ModuleBase {
     }
 
     stopHarvesting() {
+        this.miningProgress.reset();
         this.loopToken++;
         this.cancelCurrentPathing();
         this.harvestRequestActive = false;
@@ -153,7 +167,15 @@ class GlowingMushroomMacro extends ModuleBase {
     }
 
     runLoop(token) {
-        if (!this.enabled || this.serverRestartHandled || token !== this.loopToken) return;
+        if (!this.enabled || this.serverRestartHandled || token !== this.loopToken || !World.isLoaded() || !Player.getPlayer()) return;
+        const inGui = Client.isInGui();
+        this.checkUnexpectedGui(inGui && !Client.isInChat());
+        if (!this.enabled) return;
+        if (inGui) {
+            if (this.status !== 'Paused') this.stopHarvesting();
+            this.status = 'Paused';
+            return;
+        }
         if (!this.ensureFarmingIslands()) return;
         const mushrooms = this.getFreshMushrooms();
         this.trackedCount = mushrooms.length;
@@ -410,7 +432,10 @@ class GlowingMushroomMacro extends ModuleBase {
 
         for (const target of targets) {
             if (!isGlowingMushroomBlock(target.x, target.y, target.z)) continue;
-            queueNuke([target.x, target.y, target.z], 1);
+            queueNuke([target.x, target.y, target.z], 1, {
+                ready: () => this.enabled && token === this.loopToken && !Client.isInGui() && isGlowingMushroomBlock(target.x, target.y, target.z),
+                attempt: () => this.miningProgress.attempt(target.x, target.y, target.z),
+            });
             onDone(1);
             return;
         }
@@ -420,6 +445,7 @@ class GlowingMushroomMacro extends ModuleBase {
 
     clickMushroomChain(targets, index, token, clicks, onDone, retryCount = 0) {
         if (!this.enabled || token !== this.loopToken) return;
+        if (Client.isInGui()) return this.stopHarvesting();
         let currentIndex = index;
         let target = null;
         let point = null;
@@ -438,19 +464,24 @@ class GlowingMushroomMacro extends ModuleBase {
             return;
         }
 
-        Rotations.lookAtVector(point);
+        const onCancel = () => {
+            if (this.enabled && token === this.loopToken) onDone(clicks);
+        };
+        if (!Rotations.lookAtVector(point, { onCancel })) return onCancel();
         Rotations.onComplete(() => {
             if (!this.enabled || token !== this.loopToken) return;
+            if (Client.isInGui()) return this.stopHarvesting();
 
             const refreshedEye = this.getPlayerEye();
             const refreshedPoint = this.getMushroomAimPoint(target, refreshedEye);
             let totalClicks = clicks;
 
             if (refreshedPoint && this.isPointWithinReach(refreshedPoint, refreshedEye)) {
+                if (!this.miningProgress.attempt(target.x, target.y, target.z)) return;
                 Client.leftClick();
                 totalClicks++;
 
-                ScheduleTask(() => {
+                this.scheduleTask(() => {
                     if (!this.enabled || token !== this.loopToken) return;
                     if (isGlowingMushroomBlock(target.x, target.y, target.z) && retryCount < MAX_TARGET_CLICK_RETRIES) {
                         this.clickMushroomChain(targets, currentIndex, token, totalClicks, onDone, retryCount + 1);

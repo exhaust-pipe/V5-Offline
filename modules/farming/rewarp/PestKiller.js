@@ -26,6 +26,8 @@ const STATES = {
 
 class PestKiller {
     constructor() {
+        this.pathToken = 0;
+        this.runToken = 0;
         register('packetReceived', (packet) => this.onParticle(packet)).setFilteredClass(ClientboundLevelParticlesPacket);
         registerSkyblockEvent('plotteleport', () => this.onTeleport());
     }
@@ -36,7 +38,9 @@ class PestKiller {
         this.currentPlot = null;
         this.teleportedToPlot = false;
         this.visitedPlots = new Set();
-        this.pathToken = 0;
+        this.pathToken++;
+        this.runToken++;
+        this.particleSearchGrace = 0;
         farmingSettings.originalSlot = Player.getHeldItemIndex();
     }
 
@@ -162,11 +166,17 @@ class PestKiller {
         });
     }
 
+    selectVacuum() {
+        const run = this.runToken;
+        const state = this.state;
+        return farmingSettings.selectVacuum(() => this.running && this.runToken === run && this.state === state);
+    }
+
     kill(pest) {
         this.stopPath();
         this.state = STATES.KILLING;
         Client.unpressKeys();
-        if (!farmingSettings.selectVacuum()) return false;
+        if (!this.selectVacuum()) return false;
         if (angleToPlayer(pest).distance >= PEST_ANGLE) Rotations.lookAtVector(pest, { precision: 5 });
         Client.setKey('rightclick', true);
         return false;
@@ -193,7 +203,7 @@ class PestKiller {
 
     startParticleSearch() {
         if (this.particleSearchGrace >= Date.now()) return false;
-        if (!farmingSettings.selectVacuum()) return false;
+        if (!this.selectVacuum()) return false;
         this.firstParticle = null;
         this.lastParticle = null;
         this.state = STATES.CAPTURING_PARTICLES;

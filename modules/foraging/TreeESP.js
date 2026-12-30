@@ -31,6 +31,7 @@ class TreeESP extends ModuleBase {
         });
 
         this.trees = [];
+        this.pendingScan = null;
         this.treeType = TREE_TYPES.Fig;
         this.addMultiToggle(
             'Tree Type',
@@ -38,7 +39,7 @@ class TreeESP extends ModuleBase {
             true,
             (options) => {
                 this.treeType = TREE_TYPES[options.find((option) => option.enabled)?.name] || TREE_TYPES.Fig;
-                this.trees = [];
+                this.clearTrees();
             },
             'Select which grove to scan.',
             'Fig'
@@ -52,45 +53,64 @@ class TreeESP extends ModuleBase {
             () => this.render(),
             true
         );
-        this.on('worldUnload', () => (this.trees = []));
+        this.on('worldUnload', () => this.clearTrees());
+    }
+
+    clearTrees() {
+        this.pendingScan = null;
+        this.trees = [];
     }
 
     scan() {
+        if (!World.isLoaded()) return this.clearTrees();
+        if (this.pendingScan) return;
+        const request = (this.pendingScan = {});
+        const treeType = this.treeType;
         executeAsync(() => {
-            if (!this.enabled || !World.isLoaded()) return (this.trees = []);
+            if (request !== this.pendingScan) return;
+            let trees;
+            try {
+                trees = this.collectTrees(treeType);
+            } finally {
+                Client.scheduleTask(() => {
+                    if (request !== this.pendingScan) return;
+                    this.pendingScan = null;
+                    if (trees) this.trees = trees;
+                });
+            }
+        });
+    }
 
-            const treeType = this.treeType;
-            const { block, bounds } = treeType;
-            const blocks = World.getBlocksInBox(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ, [block]);
-            const remaining = new HashMap();
-            for (const block of blocks) remaining.put(new BP(block.x, block.y, block.z), block);
+    collectTrees({ block, bounds }) {
+        const blocks = World.getBlocksInBox(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ, [block]);
+        const remaining = new HashMap();
+        for (const block of blocks) remaining.put(new BP(block.x, block.y, block.z), block);
 
-            const trees = [];
+        const trees = [];
 
-            while (!remaining.isEmpty()) {
-                const entry = remaining.entrySet().iterator().next();
-                const startPos = entry.getKey();
-                const startBlock = entry.getValue();
-                const tree = [startBlock];
-                const positions = [startPos];
-                remaining.remove(startPos);
+        while (!remaining.isEmpty()) {
+            const entry = remaining.entrySet().iterator().next();
+            const startPos = entry.getKey();
+            const startBlock = entry.getValue();
+            const tree = [startBlock];
+            const positions = [startPos];
+            remaining.remove(startPos);
 
-                for (let i = 0; i < tree.length; i++) {
-                    const pos = positions[i];
-                    for (const [dx, dy, dz] of NEIGHBOR_OFFSETS) {
-                        const neighborPos = pos.offset(dx, dy, dz);
-                        const neighbor = remaining.remove(neighborPos);
-                        if (!neighbor) continue;
-                        tree.push(neighbor);
-                        positions.push(neighborPos);
-                    }
+            for (let i = 0; i < tree.length; i++) {
+                const pos = positions[i];
+                for (const [dx, dy, dz] of NEIGHBOR_OFFSETS) {
+                    const neighborPos = pos.offset(dx, dy, dz);
+                    const neighbor = remaining.remove(neighborPos);
+                    if (!neighbor) continue;
+                    tree.push(neighbor);
+                    positions.push(neighborPos);
                 }
-
-                trees.push(tree);
             }
 
-            if (this.enabled && World.isLoaded() && this.treeType === treeType) this.trees = trees;
-        });
+            trees.push(tree);
+        }
+
+        return trees;
     }
 
     render() {
@@ -111,7 +131,7 @@ class TreeESP extends ModuleBase {
     }
 
     onDisable() {
-        this.trees = [];
+        this.clearTrees();
     }
 }
 

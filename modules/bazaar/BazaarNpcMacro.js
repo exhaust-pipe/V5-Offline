@@ -1,4 +1,5 @@
 import requestV2 from '../../utils/Request';
+import { interruptsBazaar, onMarketResponse } from '../../utils/BazaarMacro';
 import { chat } from '../../utils/Chat';
 import { DataComponents } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
@@ -157,6 +158,10 @@ class BazaarNpcMacro extends ModuleBase {
         this.reset();
     }
 
+    onFailsafeTrigger(event) {
+        if (this.enabled && interruptsBazaar(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         if (MacroState.getModule('Buy Order to Sacks')?.enabled || MacroState.getModule('Gemstone Flip')?.enabled) {
             this.startBlocked = true;
@@ -210,6 +215,8 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     reset() {
+        this.orderGuiStability.reset();
+        this.afterTrades = null;
         this.pendingClaim = null;
         this.pendingSale = null;
         this.action = null;
@@ -343,6 +350,7 @@ class BazaarNpcMacro extends ModuleBase {
     }
 
     tick() {
+        if (!this.enabled) return;
         const now = Date.now();
         if (this.checkNpcLimit()) return;
         if (this.deadline && now >= this.deadline) return this.restart(`Timed out while ${this.status.toLowerCase()}.`);
@@ -352,7 +360,7 @@ class BazaarNpcMacro extends ModuleBase {
         const action = this.action;
         const retryAction = this.retryAction;
         if (action) action.call(this);
-        if (this.action !== action || this.retryAction !== retryAction || now < this.nextActionAt) return;
+        if (!this.enabled || this.action !== action || this.retryAction !== retryAction || now < this.nextActionAt) return;
         if (retryAction && now >= this.retryAt) {
             this.nextActionAt = now + this.getDelay(this.actionDelay);
             this.retryAt = this.nextActionAt + STUCK_RETRY_DELAY;
@@ -440,55 +448,53 @@ class BazaarNpcMacro extends ModuleBase {
 
     fetchPrices(adoptOnly = false, resumeChecks = false) {
         const token = ++this.requestToken;
+        const generation = ChatTriggers.getScriptGeneration();
         this.loadingPrices = true;
         this.setAction(null, 'Loading prices', 0, 25_000);
 
-        const failed = () => {
-            if (this.enabled && token === this.requestToken) this.fail('Could not load Hypixel Bazaar prices.');
+        const failed = () => this.fail('Could not load Hypixel Bazaar prices.');
+        const loaded = (responses) => {
+            const bazaar = responses[0];
+            const items = responses[1];
+            if (
+                !bazaar?.success ||
+                !bazaar.products ||
+                typeof bazaar.products !== 'object' ||
+                Array.isArray(bazaar.products) ||
+                !Object.keys(bazaar.products).length ||
+                !items?.success ||
+                !Array.isArray(items.items) ||
+                !items.items.length
+            )
+                return failed();
+            this.bazaarData = bazaar;
+            this.itemData = items;
+            this.adoptOpenOrders(bazaar, items);
+            if (!adoptOnly) {
+                this.orderQueue = this.findBestFlips(bazaar, items);
+                this.refillIds.clear();
+            }
+            this.loadingPrices = false;
+            this.clearErrorRetries('prices');
+            if (adoptOnly) return this.setAction(this.inspectOrder, 'Checking duplicates');
+            if (!this.orderQueue.length) {
+                if (!this.activeTargets.length) {
+                    this.clearErrorRetries();
+                    return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
+                }
+                if (resumeChecks) return this.setAction(this.inspectOrder, 'Checking orders', this.clickDelayRange, 0);
+                return this.setAction(this.openOrders, 'Checking orders', 0, 0);
+            }
+
+            this.message(`Found &b${this.orderQueue.length}&f profitable item${this.orderQueue.length === 1 ? '' : 's'}.`);
+            this.placeNextOrder();
         };
         requestV2({ url: BAZAAR_URL, method: 'GET', json: true, timeout: 10_000 })
             .then((bazaar) => {
-                if (!this.enabled || token !== this.requestToken) return;
+                if (!ChatTriggers.isScriptGenerationCurrent(generation) || !this.enabled || token !== this.requestToken) return;
                 return requestV2({ url: ITEMS_URL, method: 'GET', json: true, timeout: 10_000 }).then((items) => [bazaar, items]);
             })
-            .then((responses) => {
-                if (!this.enabled || token !== this.requestToken) return;
-                const bazaar = responses[0];
-                const items = responses[1];
-                if (
-                    !bazaar?.success ||
-                    !bazaar.products ||
-                    typeof bazaar.products !== 'object' ||
-                    Array.isArray(bazaar.products) ||
-                    !Object.keys(bazaar.products).length ||
-                    !items?.success ||
-                    !Array.isArray(items.items) ||
-                    !items.items.length
-                )
-                    return failed();
-                this.bazaarData = bazaar;
-                this.itemData = items;
-                this.adoptOpenOrders(bazaar, items);
-                if (!adoptOnly) {
-                    this.orderQueue = this.findBestFlips(bazaar, items);
-                    this.refillIds.clear();
-                }
-                this.loadingPrices = false;
-                this.clearErrorRetries('prices');
-                if (adoptOnly) return this.setAction(this.inspectOrder, 'Checking duplicates');
-                if (!this.orderQueue.length) {
-                    if (!this.activeTargets.length) {
-                        this.clearErrorRetries();
-                        return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
-                    }
-                    if (resumeChecks) return this.setAction(this.inspectOrder, 'Checking orders', this.clickDelayRange, 0);
-                    return this.setAction(this.openOrders, 'Checking orders', 0, 0);
-                }
-
-                this.message(`Found &b${this.orderQueue.length}&f profitable item${this.orderQueue.length === 1 ? '' : 's'}.`);
-                this.placeNextOrder();
-            })
-            .catch(failed);
+            .then(onMarketResponse(this, token, loaded), onMarketResponse(this, token, failed));
     }
 
     findBestFlips(bazaar, itemData) {

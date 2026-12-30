@@ -1,6 +1,10 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { wrapTo180 } from '../../utils/Math';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { getAreaOrDimension } from '../../utils/TabListUtils';
+import { toolId } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { angleDifference, applyToPlayer } from '../../utils/player/RotationGCD';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
@@ -47,12 +51,16 @@ class PowderMacro extends ModuleBase {
         this.initSettings();
         this.resetState();
         this.registerSkyblockEvents();
+        this.on('worldUnload', () => this.onWorldUnload());
+        this.on('tick', (tick) => {
+            if (this.waitingForWorld && tick % 10 === 0) this.tryResume();
+        });
 
         this.createOverlay([
             {
                 title: 'Status',
                 data: {
-                    State: () => this.state,
+                    State: () => (this.waitingForWorld ? 'Paused' : this.state),
                     'Target Chest': () => (this.targetChest ? 'Found' : 'Searching'),
                 },
             },
@@ -87,7 +95,7 @@ class PowderMacro extends ModuleBase {
     }
 
     onChestSpawn() {
-        if (!this.enabled || this.state === State.CHEST) return;
+        if (!this.enabled || this.waitingForWorld || this.state === State.CHEST) return;
         const player = Player.getPlayer();
         if (!player) return;
 
@@ -101,7 +109,7 @@ class PowderMacro extends ModuleBase {
     }
 
     onChestOpen() {
-        if (!this.enabled) return;
+        if (!this.enabled || this.waitingForWorld || this.state !== State.CHEST) return;
 
         this.targetChest = null;
         Rotations.stop();
@@ -116,6 +124,11 @@ class PowderMacro extends ModuleBase {
         this.state = newState;
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         const player = Player.getPlayer();
         if (!player) {
@@ -123,6 +136,14 @@ class PowderMacro extends ModuleBase {
             return;
         }
 
+        this.miningArea = getAreaOrDimension();
+        this.miningTool = toolId(Player.getHeldItem());
+        this.startMining(player);
+        this.message('&aPowder Macro Enabled!');
+    }
+
+    startMining(player) {
+        this.waitingForWorld = false;
         Client.setKey('leftclick', true);
         Client.setKey('shift', true);
 
@@ -132,24 +153,39 @@ class PowderMacro extends ModuleBase {
         };
         this.startTime = Date.now();
 
-        this.message('&aPowder Macro Enabled!');
-
         this.setState(State.MINING);
         this.rotateLoop(++this.loopToken);
     }
 
-    onDisable() {
+    stopMining() {
         this.loopToken++;
         Client.setKey('leftclick', false);
         Client.setKey('shift', false);
         Rotations.stop();
         this.resetState();
+    }
 
+    onWorldUnload() {
+        if (this.waitingForWorld) return;
+        this.waitingForWorld = true;
+        this.stopMining();
+        this.message('&ePaused. Hold the same tool in the original area to resume, or toggle to restart.');
+    }
+
+    tryResume() {
+        if (!this.enabled || !this.waitingForWorld || !this.miningArea || getAreaOrDimension(true) !== this.miningArea) return;
+        if (!this.miningTool || toolId(Player.getHeldItem()) !== this.miningTool) return;
+        this.startMining(Player.getPlayer());
+    }
+
+    onDisable() {
+        this.waitingForWorld = false;
+        this.stopMining();
         this.message('&cPowder Macro Disabled!');
     }
 
     rotateLoop(token) {
-        if (!this.enabled || token !== this.loopToken) return;
+        if (!this.enabled || this.waitingForWorld || token !== this.loopToken) return;
         const player = Player.getPlayer();
         if (!player) {
             setTimeout(() => this.rotateLoop(token), TICK_INTERVAL_MS);
@@ -162,7 +198,7 @@ class PowderMacro extends ModuleBase {
                     this.tickMining();
                     break;
                 case State.CHEST:
-                    this.tickChest();
+                    this.tickChest(token);
                     break;
                 case State.RETURNING:
                     this.tickReturning();
@@ -172,7 +208,7 @@ class PowderMacro extends ModuleBase {
             console.error(e);
         }
 
-        setTimeout(() => this.rotateLoop(token), TICK_INTERVAL_MS);
+        if (token === this.loopToken) setTimeout(() => this.rotateLoop(token), TICK_INTERVAL_MS);
     }
 
     tickMining() {
@@ -188,17 +224,15 @@ class PowderMacro extends ModuleBase {
         applyToPlayer(targetYaw, targetPitch);
     }
 
-    tickChest() {
+    tickChest(token) {
         Client.setKey('leftclick', false);
         Client.setKey('shift', false);
 
-        if (!this.validateTargetChest()) {
-            this.targetChest = this.findNearestChest();
-        }
-
-        if (this.targetChest) {
-            this.rotateToTarget(this.getBlockCenter(this.targetChest));
-        }
+        const request = this.savedRotation;
+        const chest = this.validateTargetChest() ? this.targetChest : this.findNearestChest();
+        if (token !== this.loopToken || this.state !== State.CHEST || request !== this.savedRotation) return;
+        this.targetChest = chest;
+        if (chest) this.rotateToTarget(this.getBlockCenter(chest));
     }
 
     tickReturning() {

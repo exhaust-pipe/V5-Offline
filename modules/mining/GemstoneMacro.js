@@ -1,11 +1,12 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { MCHand, Vec3d } from '../../utils/Constants';
 import { distanceToPlayerFeet, getDistanceToPlayer } from '../../utils/Math';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ServerboundUseItemPacket } from '../../utils/Packets';
 import { isLineClear } from '../../utils/Raytrace';
 import { getFileFromCallback, getFilesInDir, loadRouteFromFile } from '../../utils/Router';
-import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { area } from '../../utils/Utils';
 import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
@@ -204,23 +205,30 @@ class GemstoneMacro extends ModuleBase {
                     }
 
                     if (!this.rotatedToPoint) {
-                        setItemSlot(aotv);
+                        if (Rotations.active) return;
+                        setItemSlot(aotv, this);
                         Client.setKey('shift', true);
-                        const player = Player.getPlayer();
                         if (!Player.isSneaking()) return;
 
-                        Rotations.lookAtVector(this.closestPoint, { speedMultiplier: 1 });
-                        Rotations.onComplete(() => {
-                            if (!this.enabled) return;
-                            ScheduleTask(this.FASTAOTV ? 2 : 5, () => {
-                                this.rightClickEtherWarp(this.closestPoint);
-                                this.attemptedEtherwarp = true;
-                                this.lastX = Player.getX();
-                                this.lastY = Player.getY();
-                                this.lastZ = Player.getZ();
-                                Client.setKey('shift', false);
-                            });
-                        });
+                        const target = this.closestPoint;
+                        const onCancel = () => {
+                            if (this.closestPoint === target) this.rotatedToPoint = false;
+                        };
+                        if (!Rotations.lookAtVector(target, { speedMultiplier: 1, onCancel })) return;
+                        Rotations.onComplete(
+                            this.guardCallback(() => {
+                                if (this.closestPoint !== target || this.state !== this.STATES.ETHERWARPING) return;
+                                this.scheduleTask(this.FASTAOTV ? 2 : 5, () => {
+                                    if (this.closestPoint !== target || this.state !== this.STATES.ETHERWARPING) return;
+                                    this.rightClickEtherWarp(target);
+                                    this.attemptedEtherwarp = true;
+                                    this.lastX = Player.getX();
+                                    this.lastY = Player.getY();
+                                    this.lastZ = Player.getZ();
+                                    Client.setKey('shift', false);
+                                });
+                            })
+                        );
                         this.rotatedToPoint = true;
                     }
 
@@ -259,7 +267,7 @@ class GemstoneMacro extends ModuleBase {
                     }
 
                     if (MiningBot.foundLocations.length > 0) {
-                        if (!MiningBot.enabled) MiningBot.toggle(true, true);
+                        if (!MiningBot.enabled) MiningBot.toggle(true, this);
                     } else {
                         MiningBot.foundLocations = [];
                         MiningBot.toggle(false, true);
@@ -426,6 +434,11 @@ class GemstoneMacro extends ModuleBase {
         Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || (isMovementCorrection(event) && this.state === this.STATES.MINING)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         ungrab();
 
@@ -437,8 +450,8 @@ class GemstoneMacro extends ModuleBase {
 
     onDisable() {
         Rotations.stop();
-        MiningBot.toggle(false, true);
-        MiningBot.foundLocations = [];
+        if (MiningBot.failsafeRun?.parent?.module === this) MiningBot.toggle(false, true);
+        if (!MiningBot.enabled) MiningBot.foundLocations = [];
         Client.unpressKeys();
         regrab();
 

@@ -3,6 +3,8 @@ import { OverlayManager } from '../../gui/OverlayUtils';
 import { CommissionClaimer } from '../../utils/CommissionUtils';
 import { getModuleElapsedMs } from '../../utils/MacroState';
 import { getDebuff, getDrills, readCommissionsFromGui } from '../../utils/MiningUtils';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { finiteNumber } from '../../utils/Math';
@@ -59,6 +61,7 @@ class GlaciteCommissionMacro extends ModuleBase {
         this.noSupportedMessageAt = 0;
         this.drill = null;
         this.commissionClaimer = new CommissionClaimer({
+            owner: this,
             getLocations: () => [EMISSARY_LOCATION],
             ensureToolEquipped: () => this.ensureDrillEquippedForClaim(),
             isClaiming: () => this.enabled && this.currentState === STATES.CLAIMING,
@@ -142,6 +145,15 @@ class GlaciteCommissionMacro extends ModuleBase {
         });
     }
 
+    isExpectedTeleport(details) {
+        return tunnelsMiner.failsafeRun?.parent === this.failsafeRun && tunnelsMiner.isExpectedTeleport(details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || (isMovementCorrection(event) && this.currentState === STATES.MINING)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         this.message('&aEnabled');
         ungrab();
@@ -175,7 +187,7 @@ class GlaciteCommissionMacro extends ModuleBase {
         this.lastTunnelRestartAt = 0;
         this.noSupportedMessageAt = 0;
         this.areaCheckTime = null;
-        this.commissionClaimer.cancelNpcRotation();
+        this.commissionClaimer.reset();
         this.stopTunnelMiner();
         FastEtherwarp.cancel(true);
         Pathfinder.resetPath(true);
@@ -191,7 +203,6 @@ class GlaciteCommissionMacro extends ModuleBase {
     onServerRestart() {
         if (area() !== 'Dwarven Mines') return false;
         this.resetState();
-        this.commissionClaimer.reset();
         if (Client.isInGui()) closeInventory();
         return 'warp hub';
     }
@@ -199,6 +210,10 @@ class GlaciteCommissionMacro extends ModuleBase {
     runLogic() {
         if (!this.enabled || this.serverRestartHandled) return;
         if (!Player.getPlayer()) return;
+
+        const paused = (this.currentState === STATES.MINING || this.currentState === STATES.WAITING_GUI_CLOSE) && Client.isInGui();
+        this.checkUnexpectedGui(paused && !Client.isInChat() && tunnelsMiner.failsafeRun?.parent !== this.failsafeRun);
+        if (paused || !this.enabled) return;
 
         const cold = getDebuff('cold');
         if (this.currentState === STATES.WAITING_COLD) {
@@ -360,19 +375,18 @@ class GlaciteCommissionMacro extends ModuleBase {
     beginTunnelMiner() {
         tunnelsMiner.setSelectedOreNames(this.activeOreTypes);
         tunnelsMiner.setTravelMode(this.travelMode);
-        if (tunnelsMiner.enabled) {
-            tunnelsMiner.restart();
-        } else {
-            tunnelsMiner.toggle(true, true);
-        }
+        const running = tunnelsMiner.enabled;
+        tunnelsMiner.toggle(true, this);
+        if (running) tunnelsMiner.restart();
+        if (!this.enabled) return;
 
         this.lastTunnelRestartAt = Date.now();
         this.setState(STATES.MINING);
     }
 
     stopTunnelMiner() {
-        if (tunnelsMiner.enabled) tunnelsMiner.toggle(false, true);
-        if (MiningBot.enabled) MiningBot.toggle(false, true);
+        if (tunnelsMiner.failsafeRun?.parent?.module === this) tunnelsMiner.toggle(false, true);
+        if (MiningBot.failsafeRun?.parent?.parent?.module === this) MiningBot.toggle(false, true);
     }
 
     onCommissionComplete() {
@@ -403,7 +417,7 @@ class GlaciteCommissionMacro extends ModuleBase {
     refreshDrillReference() {
         const drills = getDrills();
         this.drill = drills.drill;
-        if (this.drill) setItemSlot(this.drill.slot);
+        if (this.drill) setItemSlot(this.drill.slot, this);
     }
 
     ensureDrillEquippedForClaim() {
@@ -411,7 +425,7 @@ class GlaciteCommissionMacro extends ModuleBase {
         if (!this.drill) return true;
 
         if (Player.getHeldItemIndex() !== this.drill.slot) {
-            setItemSlot(this.drill.slot);
+            setItemSlot(this.drill.slot, this);
             this.delay(3);
             return false;
         }
@@ -539,6 +553,7 @@ class GlaciteCommissionMacro extends ModuleBase {
     }
 
     setState(newState) {
+        if (this.currentState === STATES.CLAIMING && newState !== STATES.CLAIMING) this.commissionClaimer.reset();
         if (this.currentState !== newState) this.currentState = newState;
     }
 }

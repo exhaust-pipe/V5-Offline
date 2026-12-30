@@ -33,15 +33,28 @@ class SeaLumie extends ModuleBase {
             },
         ]);
 
+        this.on('worldUnload', () => this.resetScan(this.STATES.SCANNING));
         this.on('tick', () => {
+            if (!World.isLoaded()) return;
             switch (this.state) {
                 case this.STATES.SCANNING:
                     if (!this.startedScan) {
-                        this.startedScan = true;
+                        const scan = (this.startedScan = {});
 
                         const generation = ChatTriggers.getScriptGeneration();
+                        const current = () => this.startedScan === scan && ChatTriggers.isScriptGenerationCurrent(generation);
+                        const finish = (target) =>
+                            Client.scheduleTask(() => {
+                                if (!current()) return;
+                                this.closestPickle = target;
+                                this.startedScan = false;
+                                this.state = target ? this.STATES.GOINGTO : this.STATES.SCANNING;
+                                this.message(
+                                    target ? `Found the closest pickle using BFS at x=${target.x}, y=${target.y}, z=${target.z}` : 'Failed to find a pickle!'
+                                );
+                            });
                         const scanThread = new Thread(() => {
-                            if (!ChatTriggers.isScriptGenerationCurrent(generation)) return;
+                            if (!current()) return;
                             let queue = [
                                 {
                                     x: Math.floor(Player.getX()),
@@ -60,7 +73,7 @@ class SeaLumie extends ModuleBase {
                             let count = 0;
                             let maxIterations = radius * radius * radius * 8;
 
-                            while (queue.length > 0 && count < maxIterations && ChatTriggers.isScriptGenerationCurrent(generation)) {
+                            while (queue.length > 0 && count < maxIterations && current()) {
                                 let currentBlock = queue.shift();
                                 count++;
 
@@ -76,11 +89,7 @@ class SeaLumie extends ModuleBase {
                                 if (block?.type?.getRegistryName()?.includes('pickle')) {
                                     let blockAbove = World.getBlockAt(currentBlock.x, currentBlock.y + 1, currentBlock.z);
                                     if (blockAbove?.type?.getRegistryName()?.includes('water')) {
-                                        this.closestPickle = currentBlock;
-                                        this.message(
-                                            `Found the closest pickle using BFS at x=${this.closestPickle.x}, y=${this.closestPickle.y}, z=${this.closestPickle.z}`
-                                        );
-                                        this.state = this.STATES.GOINGTO;
+                                        finish(currentBlock);
                                         return;
                                     }
                                 }
@@ -133,11 +142,7 @@ class SeaLumie extends ModuleBase {
                                 });
                             }
 
-                            if (!ChatTriggers.isScriptGenerationCurrent(generation)) return;
-                            this.closestPickle = null;
-                            this.message('Failed to find a pickle!');
-                            this.startedScan = false;
-                            this.state = this.STATES.SCANNING;
+                            finish(null);
                         });
                         scanThread.setDaemon(true);
                         scanThread.start();
@@ -209,16 +214,23 @@ class SeaLumie extends ModuleBase {
         });
     }
 
-    onEnable() {
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (event.type === 'Repeated Death' || (event.type === 'TP' && event.intensity >= 50)) this.stopForFailsafe(event.reason, event.type);
+    }
+
+    resetScan(state) {
         this.closestPickle = null;
         this.startedScan = false;
-        this.state = this.STATES.SCANNING;
+        this.state = state;
+    }
+
+    onEnable() {
+        this.resetScan(this.STATES.SCANNING);
     }
 
     onDisable() {
-        this.closestPickle = null;
-        this.startedScan = false;
-        this.state = this.STATES.WAITING;
+        this.resetScan(this.STATES.WAITING);
     }
 }
 if (isDeveloperModeEnabled()) new SeaLumie();

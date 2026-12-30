@@ -53,7 +53,7 @@ class JerryBoxMacro extends ModuleBase {
                                 return;
                             }
 
-                            setItemSlot(slot);
+                            setItemSlot(slot, this);
                             this.setState(this.STATES.RIGHT_CLICK);
                             return;
                         }

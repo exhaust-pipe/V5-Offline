@@ -1,14 +1,16 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
+import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../MacroIntensity';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
 import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket, ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
 import { GuiStability } from '../player/GuiStability';
-import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, setItemSlot } from '../player/Inventory';
+import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, toolId } from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
 import { getLobbyId } from '../player/ServerInfo';
 import { getArea, resetAreaCache } from '../TabListUtils';
 import { Mouse } from '../Ungrab';
+import { isLoadedEntity, sameEntityInstance } from '../Utils';
 import { CombatBot } from '../../modules/combat/CombatBot';
 import { GenericSlayerBoss } from './GenericSlayerBoss';
 import { findMobExit } from './SlayerMovement';
@@ -54,10 +56,8 @@ const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
 const MOB_RECOVERY_DELAY_MS = 1500;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
-const INTENSITY_DECAY_MS = 10000;
 const RESPAWN_SETTLE_MS = 1000;
 const BOSS_TURN_JITTER_DEGREES = 30;
-const roundIntensity = (value) => Math.max(0, Math.round(value * 10) / 10);
 const clean = (value) => ChatLib.removeFormatting(String(value ?? '')).trim();
 const cleanLabel = (value) =>
     clean(value)
@@ -170,8 +170,22 @@ export class SlayerMacro extends ModuleBase {
             const update = (value) => (this[field] = Math.max(min, Math.min(max, Math.round(finiteNumber(value, initial)))));
             this.addSlider(title, min, max, initial, update, description);
         };
-        slider('Lobby Failsafe Threshold', 'lobbyThreshold', 1, 1000, 100, 'Chat Mention and Player Grief. Wait for the boss fight to end before switching.');
-        slider('Exit Failsafe Threshold', 'exitThreshold', 1, 1000, 200, 'Other failsafe events. Wait for the boss fight to end before stopping.');
+        slider(
+            'Lobby Failsafe Threshold',
+            'lobbyThreshold',
+            1,
+            1000,
+            100,
+            'Chat Mention, Player Grief and deaths. Wait for the boss fight to end before switching.'
+        );
+        slider(
+            'Exit Failsafe Threshold',
+            'exitThreshold',
+            1,
+            1000,
+            150,
+            'Other scored events. Item and slot changes bypass the threshold. Wait for the boss fight to end before stopping.'
+        );
         slider('Intensity Decay per 10s', 'intensityDecay', 0, 50, 5, 'Subtract this amount from both counters every 10 seconds. Set to 0 to disable decay.');
 
         // Register the counters before ModuleBase starts the timer. The selected area determines the rows on enable.
@@ -182,7 +196,7 @@ export class SlayerMacro extends ModuleBase {
             .setPriority(Priority.HIGH)
             .unregister();
         this.on('entityDamage', (entity) => {
-            if (this.state !== STATES.MOBS || this.pendingBoss || !CombatBot.sameTarget(entity, CombatBot.target)) return;
+            if (this.state !== STATES.MOBS || this.pendingBoss || !sameEntityInstance(entity, CombatBot.target)) return;
             this.lastMobTarget = entity;
             this.mobProgress = null;
         });
@@ -197,15 +211,26 @@ export class SlayerMacro extends ModuleBase {
         this.on('worldLoad', () => this.onWorldChange());
     }
 
+    handleBossBlocks(packet) {
+        const tracker = this.bossModule?.tracker;
+        if (!tracker) return;
+        const updates = [];
+        const schedule = (callback) => updates.push(callback);
+        if (packet instanceof ClientboundBlockUpdatePacket) tracker.blockUpdate(packet.getPos(), packet.getBlockState(), schedule);
+        else if (packet instanceof ClientboundSectionBlocksUpdatePacket) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state, schedule));
+        if (!updates.length) return;
+        Client.scheduleTask(
+            this.guardCallback(() => {
+                // A new fight can start inside the same macro session.
+                if (this.bossModule?.tracker !== tracker) return;
+                for (const apply of updates) apply();
+            })
+        );
+    }
+
     trackBossBlocks() {
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule?.tracker;
-            if (tracker && packet instanceof ClientboundBlockUpdatePacket) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
-        }).setFilteredClass(ClientboundBlockUpdatePacket);
-        this.on('packetReceived', (packet) => {
-            const tracker = this.bossModule?.tracker;
-            if (tracker && packet instanceof ClientboundSectionBlocksUpdatePacket) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
-        }).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
+        this.on('packetReceived', (packet) => this.handleBossBlocks(packet)).setFilteredClass(ClientboundBlockUpdatePacket);
+        this.on('packetReceived', (packet) => this.handleBossBlocks(packet)).setFilteredClass(ClientboundSectionBlocksUpdatePacket);
     }
 
     option(key, title, description, initial = true) {
@@ -296,8 +321,10 @@ export class SlayerMacro extends ModuleBase {
         this.questName = `${this.config.boss} ${tierName}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
+        this.combatToolId = null;
         this.bossModule = new BossModule({
             ...this.config,
+            owner: this,
             tierName,
             combatSlot: this.combatSlot,
             clickDelay: () => this.randomDelay(true),
@@ -305,13 +332,12 @@ export class SlayerMacro extends ModuleBase {
         });
         this.originalSlot = Player.getHeldItemIndex();
         activeSlayer = this;
-        this.lobbyIntensity = 0;
-        this.exitIntensity = 0;
+        resetMacroIntensity(this);
         this.pendingFailsafe = null;
+        this.pendingDirectExit = null;
         this.pendingLobbySwitch = null;
         this.lobbyHop = null;
         this.lobbyHops = 0;
-        this.nextDecay = Date.now() + INTENSITY_DECAY_MS;
         this.phoneSwap = null;
         this.displacedItem = null;
         this.menuAttempts = 0;
@@ -328,6 +354,7 @@ export class SlayerMacro extends ModuleBase {
         this.staleScoreboardPhase = null;
         this.recoveringSlayer = false;
         Mouse.ungrab();
+        if (CombatBot.enabled) CombatBot.toggle(false);
         this.stopCombat();
         this.transition(STATES.STARTING, 5000);
         this.message(`&a${this.questName}. Starting in 5 seconds. Toggle off to cancel.`);
@@ -345,7 +372,7 @@ export class SlayerMacro extends ModuleBase {
             this.cancelPhoneSwap();
             this.guiStability.reset();
             if (Player.getPlayer() && this.isSlayerGui(getGuiName())) closeInventory();
-            if (Player.getPlayer()) setItemSlot(this.originalSlot);
+            if (Player.getPlayer()) ensureHeldSlot(this.originalSlot);
         } finally {
             activeSlayer = null;
             Mouse.regrab();
@@ -379,6 +406,7 @@ export class SlayerMacro extends ModuleBase {
         this.menuAttempts = 0;
         this.warpAttempts = 0;
         this.cancelPhoneSwap();
+        if (this.pendingFailsafe === 'exit') return this.executePendingExit();
         this.message(`&e${reason} Returning to ${this.config.area} to resume Slayer.`);
         this.pathTo([this.config.destination], STATES.CALL, this.config.area, RESPAWN_SETTLE_MS);
     }
@@ -435,8 +463,7 @@ export class SlayerMacro extends ModuleBase {
         this.lastKilledMobPosition = null;
         if (activeSlayer !== this) return;
         this.bossModule?.stop();
-        CombatBot.toggle(false, true);
-        CombatBot.clearExternalTargets();
+        if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
         Pathfinder.resetPath();
         Client.stopMovement();
         Client.setKey('sprint', false);
@@ -446,29 +473,31 @@ export class SlayerMacro extends ModuleBase {
     }
 
     onFailsafeTrigger(event) {
-        if (this.enabled) this.updateIntensity(event);
+        if (!this.enabled) return;
+        if (isDirectExit(event)) {
+            this.pendingDirectExit ??= { type: event.type, reason: event.reason };
+            this.pendingFailsafe = 'exit';
+            return this.handlePendingAction();
+        }
+        if (event.infoOnly) return;
+        if (event.scope === 'global') return this.updateIntensity(event);
+        if (event.type === 'GUI Open' && event.details.timedOut) this.stopForFailsafe(event.reason, event.type);
+    }
+
+    executePendingExit() {
+        if (this.pendingDirectExit) return this.stopForFailsafe(this.pendingDirectExit.reason, this.pendingDirectExit.type);
+        this.stopForFailsafe(`Exit intensity reached the threshold of ${this.exitThreshold}.`, 'Exit Threshold');
     }
 
     updateIntensity(event) {
-        const now = Date.now();
-        if (now >= this.nextDecay) {
-            const intervals = Math.floor((now - this.nextDecay) / INTENSITY_DECAY_MS) + 1;
-            const decay = intervals * this.intensityDecay;
-            this.lobbyIntensity = roundIntensity(this.lobbyIntensity - decay);
-            this.exitIntensity = roundIntensity(this.exitIntensity - decay);
-            this.nextDecay += intervals * INTENSITY_DECAY_MS;
-        }
-        const intensity = event ? finiteNumber(event.intensity) : 0;
-        if (intensity > 0) {
-            if (event.type === 'Chat Mention' || event.type === 'Player Grief') this.lobbyIntensity = roundIntensity(this.lobbyIntensity + intensity);
-            else this.exitIntensity = roundIntensity(this.exitIntensity + intensity);
-        }
+        updateMacroIntensity(this, event, 'lobby');
         // Decay during a boss fight must not cancel an action that already reached its threshold.
         if (this.exitIntensity >= this.exitThreshold) this.pendingFailsafe = 'exit';
         else if (!this.pendingFailsafe && this.lobbyIntensity >= this.lobbyThreshold) this.pendingFailsafe = 'lobby';
     }
 
     inBossPhase() {
+        if (this.state === STATES.STARTING) return false;
         if (this.state === STATES.BOSS || this.pendingBoss || this.phoneSwap?.phase === STATES.BOSS) return true;
         return (this.activeScoreboardPhase(true) || this.questPhase) === STATES.BOSS;
     }
@@ -499,12 +528,14 @@ export class SlayerMacro extends ModuleBase {
             return false;
         }
         if (this.pendingFailsafe === 'exit') {
-            this.message('&cExit failsafe threshold reached.');
-            this.toggle(false, this.isParentManaged, 'failsafe');
+            this.executePendingExit();
             return true;
         }
         if (!this.canSwitchLobby()) return false;
-        if (!this.pendingLobbySwitch) this.lobbyHops = 0;
+        if (!this.pendingLobbySwitch) {
+            this.lobbyHops = 0;
+            this.reportFailsafeAction('Lobby Threshold', `Lobby intensity reached the threshold of ${this.lobbyThreshold}.`, 'Switching lobby');
+        }
         this.queueLobbySwitch(this.pendingLobbySwitch || 'Lobby failsafe threshold reached.');
         return true;
     }
@@ -516,11 +547,15 @@ export class SlayerMacro extends ModuleBase {
         if (!player || !World.getWorld()) return this.stopCombat();
         if (player.isDeadOrDying()) {
             this.onPlayerDeath();
+            if (!this.enabled) return;
             this.setReadyAt(Math.max(this.readyAt, Date.now() + RESPAWN_SETTLE_MS));
             return;
         }
         if (this.handlePendingAction()) return;
         const guiReady = this.guiStability.update();
+        const inCombat = this.state === STATES.MOBS || this.state === STATES.BOSS;
+        this.checkUnexpectedGui(inCombat && Client.isInGui() && !Client.isInChat() && !this.isSlayerGui(this.guiStability.guiName));
+        if (!this.enabled) return;
         if (guiReady && this.guiStability.windowId > 0 && isOtherPlayerProfile(this.guiStability.guiName)) {
             if (!player.containerMenu.getCarried().isEmpty()) return;
             if (this.state === STATES.PHONE || this.state === STATES.SLAYER) return this.retryMenu('A player profile interrupted the call');
@@ -551,7 +586,12 @@ export class SlayerMacro extends ModuleBase {
             case STATES.STARTING: {
                 const inventory = Player.getInventory();
                 const weapon = inventory && inventory.getStackInSlot(this.combatSlot);
-                if (!weapon) return this.fail('Select an occupied Slayer Weapon Slot.');
+                if (!weapon) {
+                    const reason = 'Select an occupied Slayer Weapon Slot.';
+                    if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot: this.combatSlot + 1 });
+                    return this.fail(reason);
+                }
+                this.combatToolId = toolId(weapon);
                 const gear = this.bossModule.gear;
                 const issue = gear.hotbarIssue && gear.hotbarIssue(weapon);
                 if (issue) return this.fail(issue);
@@ -1117,7 +1157,7 @@ export class SlayerMacro extends ModuleBase {
                     this.pathTo([this.config.destination], STATES.CALL, this.config.area);
                     return;
                 }
-                if (!pending.rotating) {
+                if (!pending.rotating && !Rotations.active) {
                     const { x, y, z } = pending.spawnPoint;
                     const angles = Rotations.getAnglesFromVector([x, y + 1, z]);
                     if (
@@ -1125,12 +1165,13 @@ export class SlayerMacro extends ModuleBase {
                         Rotations.lookAtAngles(
                             angles.yaw + (Math.random() * 2 - 1) * BOSS_TURN_JITTER_DEGREES,
                             angles.pitch + (Math.random() * 2 - 1) * BOSS_TURN_JITTER_DEGREES,
-                            this.config.bossRotation
+                            { ...this.config.bossRotation, onCancel: () => (pending.rotating = false) }
                         )
                     ) {
                         pending.rotating = true;
                         Rotations.onComplete(() => {
                             if (!this.enabled || this.state !== STATES.MOBS || this.pendingBoss !== pending) return;
+                            pending.rotating = false;
                             pending.readyAt = Date.now();
                         });
                     }
@@ -1147,6 +1188,7 @@ export class SlayerMacro extends ModuleBase {
         if (!newQuest) this.staleScoreboardPhase = null;
         else if (this.activeScoreboardPhase() === STATES.COMPLETE) this.staleScoreboardPhase = STATES.COMPLETE;
         this.combatOptions = {
+            owner: this,
             rotation: this.mobRotation,
             roam: true,
             preferMelee: true,
@@ -1194,11 +1236,11 @@ export class SlayerMacro extends ModuleBase {
 
     rememberMobKill(entity) {
         if (this.state !== STATES.MOBS || this.pendingBoss) return;
-        if (!CombatBot.sameTarget(entity, this.lastMobTarget) && !CombatBot.sameTarget(entity, CombatBot.target)) return;
+        if (!sameEntityInstance(entity, this.lastMobTarget) && !sameEntityInstance(entity, CombatBot.target)) return;
         this.mobProgress = null;
         const position = CombatBot.getTargetPosition(entity);
         if (position) this.lastKilledMobPosition = position;
-        if (CombatBot.sameTarget(entity, this.lastMobTarget)) this.lastMobTarget = null;
+        if (sameEntityInstance(entity, this.lastMobTarget)) this.lastMobTarget = null;
     }
 
     mobStallTime() {
@@ -1219,7 +1261,9 @@ export class SlayerMacro extends ModuleBase {
         if (this.state === STATES.MOBS && !this.pendingBoss) {
             for (const target of [this.lastMobTarget, CombatBot.target]) {
                 const entity = target?.toMC ? target.toMC() : target;
-                if (entity && (entity.isDeadOrDying?.() || target.isDead?.())) this.rememberMobKill(target);
+                // CT also reports isDead() for a healthy entity that left client tracking range.
+                if (entity?.isDeadOrDying()) this.rememberMobKill(target);
+                else if (target === this.lastMobTarget && !isLoadedEntity(entity)) this.lastMobTarget = null;
             }
             if (CombatBot.isCombatTargetCandidate(CombatBot.target, true)) this.lastMobTarget = CombatBot.target;
         }
@@ -1235,12 +1279,27 @@ export class SlayerMacro extends ModuleBase {
         }
         if (Client.isInGui()) {
             if (this.state === STATES.BOSS) this.bossModule.pause();
-            else CombatBot.toggle(false, true);
+            else if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
             this.noTargetSince = null;
             if (guiReady && this.isSlayerGui(getGuiName())) {
                 closeInventory();
                 this.defer(0, true);
             }
+            return;
+        }
+        // A confirmed change already queued the exit. Keep the fight running until the boss phase ends.
+        if (
+            !this.pendingDirectExit &&
+            this.combatToolId &&
+            this.isFailsafeEnabled('Item Change') &&
+            this.checkFailsafeTool(
+                toolId(Player.getInventory()?.getStackInSlot(this.combatSlot)) === this.combatToolId,
+                `Slayer weapon changed in slot ${this.combatSlot + 1}.`
+            )
+        ) {
+            if (!this.enabled) return;
+            if (this.state === STATES.BOSS) this.bossModule.pause();
+            else if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
             return;
         }
         if (this.state === STATES.MOBS && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
@@ -1301,6 +1360,7 @@ export class SlayerMacro extends ModuleBase {
         this.lastCompletedAt = Date.now();
         OverlayManager.incrementTrackedValue(this.oid, 'bossesSlain');
         this.questPhase = null;
+        if (this.pendingFailsafe === 'exit') return this.executePendingExit();
         if (!this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('completed')) return;
         if (this.autoSlayer.afterSuccess) return this.startCombat(STATES.MOBS, true);
         this.questVerified = false;
@@ -1310,6 +1370,7 @@ export class SlayerMacro extends ModuleBase {
     onChat(message) {
         if (!this.enabled) return;
         for (const line of message.split(/\r?\n/)) {
+            if (!this.enabled) break;
             this.onQuestLine(
                 line
                     .trim()

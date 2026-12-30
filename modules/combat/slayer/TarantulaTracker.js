@@ -30,11 +30,11 @@ function readEgg(columns, entity, point, text, maxHp, previous, now) {
     const timed = label && Number(label[3]) === maxHp && Number(label[2]) <= maxHp;
     const skull = entity instanceof ArmorStandEntity && getHeadTexture(entity.getItemBySlot(HEAD)) === EGG_TEXTURE;
     const unconfirmed = !skull && !timed;
-    if (unconfirmed) {
-        // A live marker can lose its name between updates. Never carry it over to another entity or location.
-        if (label || !previous || now - previous.confirmedAt >= EGG_LABEL_GRACE_MS || !entity.isAlive()) return;
-        if (!previous.entity.getUUID().equals(entity.getUUID()) || previous.aim.distanceTo(entity.getEyePosition()) > 0.1) return;
-    }
+    if (unconfirmed && (label || !previous || now - previous.confirmedAt >= EGG_LABEL_GRACE_MS || !entity.isAlive())) return;
+    // The server can reuse a numeric ID while arrows for the old sac are still in flight.
+    const uuid = String(entity.getUUID());
+    const sameEgg = previous?.uuid === uuid;
+    if (unconfirmed && (!sameEgg || previous.aim.distanceTo(entity.getEyePosition()) > 0.1)) return;
     // The timer can be on a separate display above several stacked skulls.
     const key = [point.x, point.z].join(',');
     const column = columns.get(key) || { point };
@@ -44,6 +44,8 @@ function readEgg(columns, entity, point, text, maxHp, previous, now) {
     }
     if (!column.entity || column.unconfirmed || (skull && (!column.skull || point.y > column.entity.getY()))) {
         column.entity = entity;
+        column.uuid = uuid;
+        column.previous = sameEgg ? previous : null;
         column.skull = skull;
         column.unconfirmed = unconfirmed;
     }
@@ -110,11 +112,11 @@ export class TarantulaTracker {
         }
     }
 
-    blockUpdate(pos, state) {
+    blockUpdate(pos, state, schedule) {
         if (!this.maxEggHp || this.conjoined || !Blocks.COBWEB.equals(state.getBlock())) return;
         // Section updates reuse the packet's mutable BlockPos.
         const web = { x: pos.getX(), y: pos.getY(), z: pos.getZ(), at: Date.now() };
-        Client.scheduleTask(() => {
+        schedule(() => {
             const player = CombatBot.getTargetPosition(Player.getPlayer());
             if ((this.anchor && nearWeb(this.anchor, web)) || (player && nearWeb(player, web))) this.web = web;
         });
@@ -189,22 +191,21 @@ export class TarantulaTracker {
         if (!columns.size && !this.waitUntil) return;
         const next = new Map();
         let nest = position;
-        columns.forEach(({ point, entity, hp, seconds, unconfirmed }) => {
+        columns.forEach(({ point, entity, uuid, previous, hp, seconds, unconfirmed }) => {
             const base = aboveNest(point, position) ? position : landing;
             if (foreign.some((other) => flat(point, other) < flat(point, base) + 0.5)) return;
             const id = entity.getId();
             // The server countdown can stall or restart. Only a zero timer can age out a live sac.
-            if (hp === 0) this.hatchTimes.set(id, now);
-            else if (seconds > 0) this.hatchTimes.delete(id);
-            else if (seconds === 0 && !this.hatchTimes.has(id)) this.hatchTimes.set(id, now + EGG_LABEL_GRACE_MS);
-            if (now >= (this.hatchTimes.get(id) ?? Infinity)) return;
+            if (hp === 0) this.hatchTimes.set(uuid, now);
+            else if (seconds > 0) this.hatchTimes.delete(uuid);
+            else if (seconds === 0 && !this.hatchTimes.has(uuid)) this.hatchTimes.set(uuid, now + EGG_LABEL_GRACE_MS);
+            if (now >= (this.hatchTimes.get(uuid) ?? Infinity)) return;
             if (base === landing) nest = landing;
-            const previous = this.eggs.get(id);
             const health = hp ?? previous?.hp ?? this.maxEggHp;
             const shots = updateShots(previous, health, now);
             const confirmedAt = unconfirmed ? previous.confirmedAt : now;
             const pending = unconfirmed || shots.reduce((sum, shot) => sum + shot.damage, 0) >= health;
-            next.set(id, { id, entity, aim: entity.getEyePosition(), hp: health, shots, pending, confirmedAt });
+            next.set(id, { id, uuid, entity, aim: entity.getEyePosition(), hp: health, shots, pending, confirmedAt });
         });
         this.eggs = next;
         if (next.size) {
@@ -248,13 +249,13 @@ export class TarantulaTracker {
                 best = shot;
                 break;
             }
-            const angle = egg.id === this.focus ? -1 : angleToPlayer(shot.aim).distance;
+            const angle = egg.uuid === this.focus ? -1 : angleToPlayer(shot.aim).distance;
             if (!best || shot.targets.length > best.targets.length || (shot.targets.length === best.targets.length && angle < turn)) {
                 turn = angle;
                 best = shot;
             }
         }
-        this.focus = best ? best.targets[0].id : null;
+        this.focus = best ? best.targets[0].uuid : null;
         return best && { ...best, fire: ready.length > 0 };
     }
 

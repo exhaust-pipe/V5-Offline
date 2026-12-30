@@ -1,5 +1,6 @@
 import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, TextDisplay, Vec3d, ZombieEntity } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
+import { isDirectExit } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
@@ -9,6 +10,7 @@ import { Rotations } from '../../utils/player/Rotations';
 import { Raytrace } from '../../utils/Raytrace';
 import { findWalkExit, stride, WALK } from '../../utils/slayer/SlayerMovement';
 import { SlayerTerrain } from '../../utils/slayer/SlayerTerrain';
+import { isLoadedEntity, sameEntityInstance } from '../../utils/Utils';
 
 const STATES = {
     IDLE: 'IDLE',
@@ -85,6 +87,19 @@ const COMBAT_PRESETS = {
         boundaryCheck: (x, y, z) => y >= 127 && y <= 145 && z <= 180 && z >= 130 && x <= 80,
     },
 };
+
+function createMobExclusionCheck(whitelist) {
+    if (!whitelist) return null;
+    if (!(whitelist instanceof Set || whitelist instanceof Map)) return (uuid) => whitelist.has(uuid);
+    if (!whitelist.size) return null;
+
+    // Rhino can wrap the same Java UUID differently on each read. Compare JS collection keys by value.
+    const ids = new Set();
+    for (const id of whitelist.keys()) {
+        if (id != null) ids.add(String(id).toLowerCase());
+    }
+    return (uuid) => ids.has(String(uuid));
+}
 
 class Combat extends ModuleBase {
     constructor() {
@@ -269,6 +284,17 @@ class Combat extends ModuleBase {
 
         this.on('postRenderWorld', () => this.renderTargets());
         this.on('tick', () => this.onTick());
+        this.on('worldUnload', () => this.resetCombat());
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || this.isParentManaged || event.infoOnly) return;
+        const { type, reason, details } = event;
+        const stop =
+            event.scope === 'global'
+                ? isDirectExit(event) || type === 'TP' || type === 'Rotation' || (type === 'Repeated Death' && details.count >= 3)
+                : type === 'GUI Open' && details.timedOut;
+        if (stop) this.stopForFailsafe(reason, type);
     }
 
     onTick() {
@@ -281,7 +307,10 @@ class Combat extends ModuleBase {
             return;
         }
         if (player.onGround()) this.lastGroundedAt = Date.now();
-        if (!Client.isInChat() && Client.isInGui()) {
+        const paused = !Client.isInChat() && Client.isInGui();
+        this.checkUnexpectedGui(!this.isParentManaged && paused);
+        if (!this.enabled) return;
+        if (paused) {
             this.pauseMovement();
             return;
         }
@@ -439,7 +468,7 @@ class Combat extends ModuleBase {
     }
 
     setTarget(target) {
-        if (this.sameTarget(this.target, target)) return;
+        if (sameEntityInstance(this.target, target)) return;
 
         this.cancelPath();
         this.terrain.hold();
@@ -512,7 +541,7 @@ class Combat extends ModuleBase {
         // Keep the same rotation and jitter while the visible part of the hitbox changes.
         this.meleeAim.reach = hit ? this.getMeleeReach(true) : this.getMeleeReach();
         this.meleeAim.point = hit?.aim;
-        if (this.trackedTarget === this.target && Rotations.isTrackingEntity(this.target)) return;
+        if (sameEntityInstance(this.trackedTarget, this.target) && Rotations.isTrackingEntity(this.target)) return;
         const rotationSpeed = this.externalTargetOptions.rotation?.rotationSpeed ?? (this.overrideRotationSpeed ? this.combatRotationSpeed : null);
         const options = rotationSpeed ? { rotationSpeed } : { speedMultiplier: 0.9 };
         options.entityJitter = this.targetLockJitter;
@@ -640,28 +669,30 @@ class Combat extends ModuleBase {
         this.pathStartedAt = Date.now();
         this.pathTargetPosition = { ...position };
 
-        const candidates = this.targets.filter((target) => this.isTargetUsable(target));
+        const candidateIds = new Set();
         const goals = [];
-        candidates.forEach((target) => {
+        for (const target of this.targets) {
+            if (!this.isTargetUsable(target)) continue;
             const targetPosition = this.getTargetPosition(target);
-            if (targetPosition) goals.push(...this.buildPathGoals(targetPosition));
-        });
-        let target = this.target;
+            if (!targetPosition) continue;
+            candidateIds.add(this.getTargetUuid(target));
+            goals.push(...this.buildPathGoals(targetPosition));
+        }
         const token = ++this.pathToken;
         const followPath =
             blocked || this.externalTargetOptions.preferMelee || this.externalTargetOptions.useInteractionRange || this.crossesAvoidPoint(position);
         Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
-        Pathfinder.findPath(goals, (success) => this.onPathComplete(token, target, success), {
+        Pathfinder.findPath(goals, (success) => this.onPathComplete(token, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             resolveEntityTarget: (result) => {
-                const selected = this.getPathResultTarget(result, candidates);
-                if (!this.sameTarget(this.target, selected) && this.keepTargetDuringJump()) return null;
+                if (token !== this.pathToken) return null;
+                const selected = this.getPathResultTarget(result, candidateIds);
+                if (!selected || (!sameEntityInstance(this.target, selected) && this.keepTargetDuringJump())) return null;
                 const selectedPosition = this.getTargetPosition(selected);
                 if (!selectedPosition) return null;
 
-                target = selected;
                 this.pathTargetPosition = { ...selectedPosition };
-                if (!this.sameTarget(this.target, selected)) {
+                if (!sameEntityInstance(this.target, selected)) {
                     this.target = selected;
                     this.trackedTarget = null;
                     this.pursuitProgress = null;
@@ -682,26 +713,30 @@ class Combat extends ModuleBase {
         });
     }
 
-    getPathResultTarget(result, candidates) {
+    getPathResultTarget(result, candidateIds) {
         const path = result?.path;
         const end = path && path.length ? path[path.length - 1] : null;
-        if (!end) return this.target;
+        if (!end) return this.isTargetUsable(this.target) ? this.target : null;
 
-        const best = candidates.reduce((closest, candidate) => {
+        // The asynchronous path can finish after a candidate has been reloaded.
+        const best = this.targets.reduce((closest, candidate) => {
+            if (!candidateIds.has(this.getTargetUuid(candidate)) || !this.isTargetUsable(candidate)) return closest;
             const position = this.getTargetPosition(candidate);
             if (!position) return closest;
             const distance = this.getDistanceBetween(end, position).distance;
             return !closest || distance < closest.distance ? { target: candidate, distance } : closest;
         }, null);
-        return best ? best.target : this.target;
+        return best ? best.target : null;
     }
 
-    onPathComplete(token, target, success) {
-        if (token !== this.pathToken || this.state !== STATES.PATHING || !this.sameTarget(this.target, target)) return;
+    onPathComplete(token, success) {
+        if (token !== this.pathToken || this.state !== STATES.PATHING) return;
 
         this.pathTargetPosition = null;
+        const target = this.target;
+        if (!this.isTargetUsable(target)) return this.setTarget(null);
         const { onPathFailure } = this.externalTargetOptions;
-        if ((success || this.keepTargetDuringJump() || onPathFailure) && this.isTargetUsable(target)) {
+        if (success || this.keepTargetDuringJump() || onPathFailure) {
             this.setState(STATES.FIGHTING);
             this.trackTarget();
             if (!success && onPathFailure) onPathFailure(target);
@@ -709,7 +744,7 @@ class Combat extends ModuleBase {
         }
 
         // The pathfinder clears movement after the callback. Try a local exit on the next tick before blacklisting.
-        if (this.externalTargetOptions.findMobExit && this.isTargetUsable(target)) {
+        if (this.externalTargetOptions.findMobExit) {
             this.setState(STATES.BLOCKED);
             return;
         }
@@ -843,10 +878,10 @@ class Combat extends ModuleBase {
         const aimed = onlyTarget ? null : Player.lookingAt();
         const eyes = Player.getPlayer().getEyePosition();
         const reach = this.getMeleeReach(true);
-        const inReach = (target) => {
+        const inReach = (target, fromCrosshair = false) => {
             const position = this.getTargetPosition(target);
             if (!position) return null;
-            const recovering = this.externalTargetOptions.recover && target !== aimed && this.sameTarget(target, this.target);
+            const recovering = this.externalTargetOptions.recover && !fromCrosshair && this.sameTarget(target, this.target);
             if (recovering && !Rotations.isTurningToEntity(this.target)) return null;
             const hit = this.terrain.hit(target, reach, eyes, () => this.isAimedAt(target, reach));
             if (!hit) return null;
@@ -856,7 +891,7 @@ class Combat extends ModuleBase {
         };
         if (onlyTarget) return inReach(onlyTarget);
         if (aimed instanceof Entity && this.isTargetUsable(aimed)) {
-            const hit = inReach(aimed);
+            const hit = inReach(aimed, true);
             if (hit) return hit;
         }
         const current = inReach(this.target);
@@ -905,7 +940,7 @@ class Combat extends ModuleBase {
             const position = this.getTargetPosition(target);
             if (!position || !this.isPositionSafe(position.x, position.y, position.z)) return false;
 
-            return targets.some((candidate) => this.sameTarget(candidate, target));
+            return targets.some((candidate) => sameEntityInstance(candidate, target));
         } catch (e) {
             return false;
         }
@@ -983,13 +1018,14 @@ class Combat extends ModuleBase {
             : null;
         if (names && !names.length) return [];
 
+        const isExcluded = createMobExclusionCheck(whitelist);
         const entities = names ? config.entities || World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
         const nametagMobs = names
             ? entities.filter((entity) => (!config.entityClass || entity.toMC() instanceof config.entityClass) && this.isCombatTargetCandidate(entity, true))
             : [];
         const mobs = entities.filter((entity) => {
             try {
-                if (whitelist && whitelist.has(entity.getUUID())) return false;
+                if (isExcluded && isExcluded(entity.getUUID())) return false;
                 if (!this.isCombatTargetCandidate(entity, config.allowInvisible)) return false;
                 if (config.entityClass && !(entity.toMC() instanceof config.entityClass)) return false;
                 if (this.isTargetNameBlacklisted(entity)) return false;
@@ -1010,7 +1046,7 @@ class Combat extends ModuleBase {
         const priority = new Map();
         for (const entity of entities) {
             try {
-                const alias = config.mobAlias?.(entity.toMC());
+                const alias = typeof config.mobAlias === 'function' ? config.mobAlias(entity.toMC()) : null;
                 const name = alias ?? this.getCleanEntityName(entity);
                 if (!names.some((candidate) => name.includes(candidate)) || this.isTargetNameBlacklisted(entity, alias)) continue;
                 if (config.labelCheck && !config.labelCheck(name)) continue;
@@ -1052,13 +1088,7 @@ class Combat extends ModuleBase {
                 return false;
             }
 
-            return (
-                !mcEntity.isSpectator() &&
-                !mcEntity.isRemoved?.() &&
-                !mcEntity.isDeadOrDying?.() &&
-                (allowInvisible || !entity.isInvisible?.()) &&
-                !entity.isDead?.()
-            );
+            return !mcEntity.isSpectator() && isLoadedEntity(mcEntity) && (allowInvisible || !entity.isInvisible?.()) && !entity.isDead?.();
         } catch (e) {
             return false;
         }
@@ -1113,7 +1143,12 @@ class Combat extends ModuleBase {
     }
 
     getTargets() {
-        const targets = this.externalTargets !== null ? this.externalTargets : this.targetNames.length ? this.findMob({ names: this.targetNames }) : [];
+        const targets =
+            this.externalTargets !== null
+                ? this.externalTargets.filter(isLoadedEntity)
+                : this.targetNames.length
+                  ? this.findMob({ names: this.targetNames })
+                  : [];
         if (this.externalTargets === null) this.enabledPresets.forEach((name) => targets.push(...this.findMob(COMBAT_PRESETS[name])));
         return [...new Map(targets.map((target) => [this.getTargetUuid(target), target])).values()].filter((target) => !this.isTargetNameBlacklisted(target));
     }
@@ -1135,7 +1170,7 @@ class Combat extends ModuleBase {
 
     fightExternalTargets(targets, options) {
         this.setExternalTargets(targets, options);
-        this.toggle(true, true);
+        this.toggle(true, options?.owner ?? true);
         const candidates = this.getTargets();
         return candidates.some((target) => this.isTargetUsable(target, candidates));
     }
@@ -1196,7 +1231,7 @@ class Combat extends ModuleBase {
     renderTargets() {
         this.targets.forEach((target) => {
             const blacklisted = this.blacklistedTargets.has(this.getTargetUuid(target));
-            if (!blacklisted && !this.isTargetUsable(target)) return;
+            if (blacklisted ? !isLoadedEntity(target) : !this.isTargetUsable(target)) return;
 
             const entity = target.toMC ? target.toMC() : target;
             const selected = this.sameTarget(target, this.target);
@@ -1241,7 +1276,10 @@ class Combat extends ModuleBase {
 
     onDisable() {
         if (!this.isParentManaged) this.message('&cDisabled');
+        this.resetCombat();
+    }
 
+    resetCombat() {
         this.cancelPath();
         this.terrain.hold();
         Rotations.stop();

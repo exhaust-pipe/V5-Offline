@@ -26,7 +26,7 @@ class LushLilacEtherwarpNuker extends ModuleBase {
         this.pathToken = 0;
         this.rewarping = false;
         this.rewarpToken = 0;
-        this.waitingForGalateaWorld = false;
+        this.waitingForHubWorld = false;
         this.lastGalateaWarpAt = 0;
         this.blacklistedTargets = new Map();
         this.targets = [];
@@ -119,11 +119,16 @@ class LushLilacEtherwarpNuker extends ModuleBase {
         this.lastScanAt = now;
         const token = ++this.scanToken;
         executeAsync(() => {
+            if (token !== this.scanToken) return;
+            let targets;
             try {
-                const targets = World.getBlocksInBox(-535, 150, 110, -760, 80, -90, [TARGET_TYPE]).map(({ x, y, z }) => ({ x, y, z }));
-                if (this.enabled && token === this.scanToken) this.targets = targets;
+                targets = World.getBlocksInBox(-535, 150, 110, -760, 80, -90, [TARGET_TYPE]).map(({ x, y, z }) => ({ x, y, z }));
             } finally {
-                if (token === this.scanToken) this.scanActive = false;
+                Client.scheduleTask(() => {
+                    if (token !== this.scanToken) return;
+                    if (targets) this.targets = targets;
+                    this.scanActive = false;
+                });
             }
         });
     }
@@ -149,10 +154,7 @@ class LushLilacEtherwarpNuker extends ModuleBase {
         if (!this.rewarping) this.rewarp();
     }
 
-    rewarp() {
-        this.rewarping = true;
-        this.waitingForGalateaWorld = false;
-        this.status = 'Rewarping';
+    resetSearch() {
         this.pathToken++;
         this.scanToken++;
         this.targets = [];
@@ -160,18 +162,26 @@ class LushLilacEtherwarpNuker extends ModuleBase {
         this.lastScanAt = 0;
         if (this.pathing && FastEtherwarp.isPathing()) FastEtherwarp.cancel(true);
         this.pathing = false;
+    }
+
+    rewarp() {
+        this.rewarping = true;
+        this.waitingForHubWorld = false;
+        this.status = 'Rewarping';
+        this.resetSearch();
 
         const token = ++this.rewarpToken;
         const runHubWarp = () => {
             if (!this.enabled || token !== this.rewarpToken) return;
 
             const remainingMs = this.lastGalateaWarpAt + GALATEA_HUB_DELAY_MS - Date.now();
-            if (remainingMs > 0) return ScheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
+            if (remainingMs > 0) return this.scheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
 
+            this.waitingForHubWorld = true;
             ChatLib.command('warp hub');
             ScheduleTask(100, () => {
                 if (!this.enabled || token !== this.rewarpToken) return;
-                this.waitingForGalateaWorld = true;
+                this.waitingForHubWorld = false;
                 this.lastGalateaWarpAt = Date.now();
                 ChatLib.command('warp galatea');
             });
@@ -180,24 +190,43 @@ class LushLilacEtherwarpNuker extends ModuleBase {
     }
 
     onWorldUnload() {
-        if (!this.waitingForGalateaWorld) return;
-        this.waitingForGalateaWorld = false;
+        this.resetSearch();
+        this.blacklistedTargets.clear();
+        if (this.waitingForHubWorld) {
+            this.waitingForHubWorld = false;
+            return;
+        }
+        this.rewarpToken++;
         this.rewarping = false;
         this.status = 'Scanning';
     }
 
+    isExpectedTeleport(details) {
+        return this.rewarping || (this.pathing && FastEtherwarp.isExpectedTeleport(details));
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if (type === 'Repeated Death' && details.count >= 3) return this.stopForFailsafe(event.reason, type);
+        if (this.rewarping) return;
+        if ((type === 'TP' || type === 'Velocity') && intensity >= 50) return this.stopForFailsafe(event.reason, type);
+        if (type === 'Rotation' && this.pathing && intensity >= 50) return this.stopForFailsafe(event.reason, type);
+        if (type === 'Slot Change' && details.toSlot !== this.harvestSlot + 1 && details.toSlot !== FastEtherwarp.getEtherwarpSlot() + 1) {
+            this.stopForFailsafe(event.reason, type);
+        }
+    }
+
+    onEnable() {
+        this.harvestSlot = Player.getHeldItemIndex();
+    }
+
     onDisable() {
-        this.pathToken++;
         this.rewarpToken++;
-        this.scanToken++;
-        if (this.pathing && FastEtherwarp.isPathing()) FastEtherwarp.cancel(true);
-        this.pathing = false;
+        this.resetSearch();
         this.rewarping = false;
-        this.waitingForGalateaWorld = false;
+        this.waitingForHubWorld = false;
         this.blacklistedTargets.clear();
-        this.targets = [];
-        this.scanActive = false;
-        this.lastScanAt = 0;
         this.status = 'Disabled';
     }
 }

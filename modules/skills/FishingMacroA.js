@@ -1,7 +1,9 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { ArmorStandEntity } from '../../utils/Constants';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickSlot, setItemSlot } from '../../utils/player/Inventory';
+import { getAreaOrDimension } from '../../utils/TabListUtils';
+import { clickSlot, setItemSlot, toolId } from '../../utils/player/Inventory';
 
 class FishingMacro extends ModuleBase {
     constructor() {
@@ -36,11 +38,11 @@ class FishingMacro extends ModuleBase {
         this.deployableSlot = 2;
         this.useDeployable = false;
 
-        this.on('tick', () => {
-            this.tick();
-        });
+        this.on('tick', (tick) => this.tick(tick));
+        this.on('worldUnload', () => this.onWorldUnload());
 
         this.on('chat', (event) => {
+            if (this.waitingForWorld) return;
             const msg = event.message.getString();
             if (msg.includes('Thunder') || msg.includes('thunder')) {
                 this.thunderSpawn = true;
@@ -67,14 +69,18 @@ class FishingMacro extends ModuleBase {
             {
                 title: 'Status',
                 data: {
-                    Step: () => this.step,
+                    Step: () => (this.waitingForWorld ? 'Paused' : this.step),
                     Delay: () => this.tickDelay,
                 },
             },
         ]);
     }
 
-    tick() {
+    tick(tick = 0) {
+        if (this.waitingForWorld) {
+            if (tick % 10 === 0) this.tryResume();
+            return;
+        }
         if (this.tickDelay > 0) {
             this.tickDelay--;
             return;
@@ -82,7 +88,7 @@ class FishingMacro extends ModuleBase {
         this.tickDelay = Math.round(this.cooldown + this.randomCooldown * Math.random());
         switch (this.step) {
             case -2:
-                setItemSlot(this.rodSlot);
+                setItemSlot(this.rodSlot, this);
                 this.step++;
                 break;
             case -1:
@@ -97,7 +103,7 @@ class FishingMacro extends ModuleBase {
                 this.step++;
                 break;
             case 1: // swap to hype
-                setItemSlot(this.hypeSlot);
+                setItemSlot(this.hypeSlot, this);
                 this.hypeClicksRemaining = this.hypeClickAmount;
                 this.step++;
                 break;
@@ -119,7 +125,7 @@ class FishingMacro extends ModuleBase {
                 }
                 break;
             case 3:
-                setItemSlot(this.deployableSlot);
+                setItemSlot(this.deployableSlot, this);
                 this.step++;
                 break;
             case 4:
@@ -128,7 +134,7 @@ class FishingMacro extends ModuleBase {
                 this.step++;
                 break;
             case 5:
-                setItemSlot(this.rodSlot);
+                setItemSlot(this.rodSlot, this);
                 this.step++;
                 break;
             case 6:
@@ -155,15 +161,44 @@ class FishingMacro extends ModuleBase {
         }
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (isDirectExit(event) || isMovementCorrection(event) || event.type === 'Repeated Death') this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         this.message('&aEnabled');
+        this.fishingArea = getAreaOrDimension();
+        this.rodId = toolId(Player.getInventory()?.getStackInSlot(this.rodSlot));
+        this.waitingForWorld = false;
+        this.resetCycle();
+    }
+
+    resetCycle() {
         this.step = -2;
         this.tickDelay = 0;
+        this.hypeClicksRemaining = 0;
         this.thunderSpawn = false;
         this.eelSpawn = false;
     }
 
+    onWorldUnload() {
+        if (this.waitingForWorld) return;
+        this.waitingForWorld = true;
+        this.resetCycle();
+        this.message('&ePaused. Return to the same area with your rod in its slot, or toggle to restart.');
+    }
+
+    tryResume() {
+        if (!this.enabled || !this.waitingForWorld || !this.fishingArea || getAreaOrDimension(true) !== this.fishingArea) return;
+        const rod = Player.getInventory()?.getStackInSlot(this.rodSlot);
+        if (rod?.getType()?.getRegistryName() !== 'minecraft:fishing_rod' || (this.rodId && toolId(rod) !== this.rodId)) return;
+        this.waitingForWorld = false;
+        this.message('&aResumed fishing.');
+    }
+
     onDisable() {
+        this.waitingForWorld = false;
         this.message('&cDisabled');
     }
 }

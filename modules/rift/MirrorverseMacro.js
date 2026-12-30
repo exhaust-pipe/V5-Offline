@@ -142,6 +142,15 @@ class MirrorverseMacro extends ModuleBase {
         }
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        if (event.type !== 'TP' || event.intensity < 50 || this.exiting || !this.inRoom()) return;
+        this.resetDance();
+        this.floorY = null;
+        this.lastScanAt = 0;
+        this.reportFailsafeAction(event.type, event.reason, 'Reset dance', 'warning');
+    }
+
     onEnable() {
         if (!this.inRoom()) {
             this.message('&cStart inside the Mirrorverse dance room.');

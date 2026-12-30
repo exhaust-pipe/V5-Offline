@@ -1,3 +1,4 @@
+import { guardWorldCallback } from './ScheduleTask';
 import { chat } from './Chat';
 import { Blocks } from './Constants';
 import { ClientboundBlockUpdatePacket } from './Packets';
@@ -33,7 +34,7 @@ register('packetReceived', (packet) => {
     if (!block || !block.pos.equals(packet.getPos())) return;
     const state = packet.getBlockState();
     if (!state.isAir() && !Blocks.BEDROCK.equals(state.getBlock())) return;
-    Client.scheduleTask(() => recordBreak(block));
+    Client.scheduleTask(guardWorldCallback(() => recordBreak(block)));
 }).setFilteredClass(ClientboundBlockUpdatePacket);
 
 function recordBreak(block) {

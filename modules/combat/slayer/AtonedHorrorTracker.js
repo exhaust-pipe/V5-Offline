@@ -45,11 +45,11 @@ export class AtonedHorrorTracker {
         this.stillTicks = 0;
     }
 
-    blockUpdate(pos, state) {
+    blockUpdate(pos, state, schedule) {
         // Section packets reuse a mutable position on the network thread. Each fight owns its tracker.
         const point = { x: pos.getX(), y: pos.getY(), z: pos.getZ() };
         if (this.regions.length && !this.regions.some((region) => inScan(point, region))) return;
-        Client.scheduleTask(() => this.observe(point, String(new BlockType(state.getBlock()).getRegistryName()), Date.now(), true));
+        schedule(() => this.observe(point, String(new BlockType(state.getBlock()).getRegistryName()), Date.now(), true));
     }
 
     observe(point, name, now, packet) {

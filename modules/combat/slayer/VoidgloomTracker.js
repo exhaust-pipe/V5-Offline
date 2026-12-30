@@ -145,11 +145,11 @@ export class VoidgloomTracker {
         return !this.foreign.some((other) => flat(point, other) < ownDistance + 1);
     }
 
-    blockUpdate(pos, state) {
+    blockUpdate(pos, state, schedule) {
         if (!isBeacon(state)) return;
         // Section updates reuse a mutable position on the network thread.
         const point = { x: pos.getX(), y: pos.getY(), z: pos.getZ(), placedAt: Date.now() };
-        Client.scheduleTask(() => this.placements.set(key(point), point));
+        schedule(() => this.placements.set(key(point), point));
     }
 
     activeGlyph(now) {

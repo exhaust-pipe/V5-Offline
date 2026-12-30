@@ -1,5 +1,4 @@
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ScheduleTask } from '../../utils/ScheduleTask';
 
 class AutoConversation extends ModuleBase {
     constructor() {
@@ -10,7 +9,6 @@ class AutoConversation extends ModuleBase {
         });
 
         this.autoSelect = true;
-        this.actionToken = 0;
 
         this.on('chat', (event) => {
             if (!this.enabled) return;
@@ -47,9 +45,8 @@ class AutoConversation extends ModuleBase {
             if (commands.length === 0) return;
 
             if (commands.length === 1 || this.autoSelect) {
-                const token = this.actionToken;
-                ScheduleTask(1, () => {
-                    if (this.enabled && token === this.actionToken) ChatLib.command(commands[0].replace(/^\//, ''));
+                this.scheduleTask(() => {
+                    if (commands.length === 1 || this.autoSelect) ChatLib.command(commands[0].replace(/^\//, ''));
                 });
             }
         });
@@ -60,10 +57,6 @@ class AutoConversation extends ModuleBase {
             'Automatically select the first option if multiple are present',
             this.autoSelect
         );
-    }
-
-    onDisable() {
-        this.actionToken++;
     }
 }
 

@@ -2,6 +2,7 @@ import { Chat } from './Chat';
 import { Blocks, BP } from './Constants';
 import { Flowstate } from './Flowstate';
 import { Executor } from './ThreadExecutor';
+import { guardWorldCallback } from './ScheduleTask';
 import { Utils } from './Utils';
 import { v5Command } from './V5Commands';
 import Pathfinder from './pathfinder/PathFinder';
@@ -70,17 +71,22 @@ const TOOL_PRIORITY_LIST = [
     { match: 'Mithril Pickaxe', priority: 1, fuel: false },
 ];
 
+function guardMiningWorker(active = () => true) {
+    const generation = ChatTriggers.getScriptGeneration();
+    return guardWorldCallback(() => ChatTriggers.isScriptGenerationCurrent(generation) && active());
+}
+
 class MiningStatsCollector {
     constructor() {
         this.stats = Utils.getConfigFile('miningstats.json') || {};
-        this.isCollecting = false;
+        this.activeCollection = null;
         this.checkedThisSession = false;
         this.statsFile = 'miningstats.json';
-        this.collectedData = {};
     }
 
-    beginCollection() {
-        if (this.isCollecting) {
+    beginCollection(current) {
+        if (!current()) return false;
+        if (this.activeCollection && this.activeCollection()) {
             Chat.message('Already collecting stats. Wait a moment.');
             return false;
         }
@@ -91,31 +97,36 @@ class MiningStatsCollector {
             return false;
         }
 
-        this.isCollecting = true;
+        if (!current()) return false;
+        this.activeCollection = current;
         try {
-            Guis.setItemSlot(toolData.slot);
+            Guis.setItemSlot(toolData.slot, () => this.activeCollection === current && current());
             Thread.sleep(500);
+            if (!current()) return false;
 
             ChatLib.command('stats');
-            if (!this.waitForGui('Stats & Equipment')) return this.timeout();
-            if (!this.waitForItem('Mining Stats')) return this.timeout();
+            if (!this.waitForGui('Stats & Equipment', current)) return this.timeout(current);
+            if (!this.waitForItem('Mining Stats', current)) return this.timeout(current);
             Thread.sleep(100);
-            this.collectedData = {};
-            this.collectedData.drill = this.getToolName(toolData);
-            this.collectedData.speed = this.extractNumericFromSlot(15, /Mining\s+Speed[:\s]*([\d,]+)/i);
+            if (!current()) return false;
+            const data = {};
+            data.drill = this.getToolName(toolData);
+            data.speed = this.extractNumericFromSlot(15, /Mining\s+Speed[:\s]*([\d,]+)/i);
 
+            if (!current()) return false;
             ChatLib.command('hotm');
-            if (!this.waitForGui('Heart of the Mountain')) return this.timeout();
-            let hotmPage = this.waitForItem(['Tier 5', 'Tier 10']);
-            if (!hotmPage) return this.timeout();
+            if (!this.waitForGui('Heart of the Mountain', current)) return this.timeout(current);
+            let hotmPage = this.waitForItem(['Tier 5', 'Tier 10'], current);
+            if (!hotmPage || !current()) return this.timeout(current);
             if (hotmPage === 'Tier 10') {
                 Guis.clickSlot(53, false, 'RIGHT');
-                if (!this.waitForItem('Tier 5')) return this.timeout();
+                if (!this.waitForItem('Tier 5', current)) return this.timeout(current);
             }
             Thread.sleep(100);
+            if (!current()) return false;
 
-            this.collectedData.cotm = this.extractNumericFromSlot(4, /Level[:\s]*(\d+)/i);
-            this.collectedData.professional = this.extractNumericFromSlot(12, /\+(\d+(\.\d+)?)/);
+            data.cotm = this.extractNumericFromSlot(4, /Level[:\s]*(\d+)/i);
+            data.professional = this.extractNumericFromSlot(12, /\+(\d+(\.\d+)?)/);
 
             let container = Player.getContainer();
             let activeMarker = 'minecraft:emerald_block';
@@ -123,8 +134,9 @@ class MiningStatsCollector {
             if (this.checkSlotForBlock(container, 29, activeMarker)) ability = 'SpeedBoost';
             else if (this.checkSlotForBlock(container, 33, activeMarker)) ability = 'Pickobulus';
 
+            if (!current()) return false;
             Guis.clickSlot(8, false, 'RIGHT');
-            if (!this.waitForItem('Tier 10')) return this.timeout();
+            if (!this.waitForItem('Tier 10', current)) return this.timeout(current);
             if (ability === 'None') {
                 container = Player.getContainer();
                 if (this.checkSlotForBlock(container, 1, activeMarker)) ability = 'GemstoneInfusion';
@@ -132,41 +144,43 @@ class MiningStatsCollector {
                 else if (this.checkSlotForBlock(container, 37, activeMarker)) ability = 'AnomalousDesire';
                 else if (this.checkSlotForBlock(container, 43, activeMarker)) ability = 'ManiacMiner';
             }
-            this.collectedData.ability = ability;
+            data.ability = ability;
 
-            this.collectedData.strongarm = this.extractNumericFromSlot(21, /\+(\d+(\.\d+)?)/);
-            this.collectedData.coldres = this.extractNumericFromSlot(23, /\+(\d+(\.\d+)?)/);
+            data.strongarm = this.extractNumericFromSlot(21, /\+(\d+(\.\d+)?)/);
+            data.coldres = this.extractNumericFromSlot(23, /\+(\d+(\.\d+)?)/);
 
             let explorerLevel = this.extractNumericFromSlot(42, /\+(\d+(\.\d+)?)/);
-            this.collectedData.maxge = Number.parseInt(explorerLevel) >= 96;
+            data.maxge = Number.parseInt(explorerLevel) >= 96;
 
+            if (!current()) return false;
             Guis.closeInv();
-            this.finishCollection();
+            this.finishCollection(data, current);
             return true;
         } catch (e) {
+            if (!current()) return false;
             Chat.message('Error collecting stats: ' + e);
             console.error('V5 Caught error' + e + e.stack);
             return false;
         } finally {
-            this.isCollecting = false;
+            if (this.activeCollection === current) this.activeCollection = null;
         }
     }
 
-    waitForGui(name, timeoutMs = 4000) {
+    waitForGui(name, current, timeoutMs = 4000) {
         let waited = 0;
-        while (waited < timeoutMs) {
-            let current = Guis.guiName();
-            if (current && current.includes(name)) return true;
+        while (waited < timeoutMs && current()) {
+            const gui = Guis.guiName();
+            if (gui && gui.includes(name)) return true;
             Thread.sleep(50);
             waited += 50;
         }
         return false;
     }
 
-    waitForItem(itemName, timeoutMs = 4000) {
+    waitForItem(itemName, current, timeoutMs = 4000) {
         let itemNames = Array.isArray(itemName) ? itemName : [itemName];
         let waited = 0;
-        while (waited < timeoutMs) {
+        while (waited < timeoutMs && current()) {
             let inventory = Player.getContainer();
             let found = itemNames.find((name) => Guis.findFirst(inventory, name) != -1);
             if (found) return found;
@@ -176,13 +190,14 @@ class MiningStatsCollector {
         return false;
     }
 
-    timeout() {
+    timeout(current) {
+        if (!current()) return false;
         Chat.message('Failed to get mining stats.');
-        Guis.closeInv();
+        if (['Stats & Equipment', 'Heart of the Mountain'].includes(Guis.guiName())) Guis.closeInv();
         return false;
     }
 
-    finishCollection() {
+    finishCollection(data, current) {
         let heldItem = Player.getHeldItem();
         if (heldItem) {
             let fullLore = heldItem.getLore().join(' ');
@@ -192,14 +207,15 @@ class MiningStatsCollector {
                 let levels = { I: 1, II: 2, III: 3, IV: 4, V: 5 };
                 let levelText = lapMatch[1].toUpperCase();
                 let bonus = (levels[levelText] || 0) * 20;
-                this.collectedData.lapidary = bonus;
+                data.lapidary = bonus;
             }
         }
 
-        this.saveAndDisplay();
+        if (current()) this.saveAndDisplay(data);
     }
 
-    refreshIfNeeded() {
+    refreshIfNeeded(current) {
+        if (!current()) return false;
         let toolData = ToolFinder.findBest();
         if (!toolData) return;
 
@@ -207,27 +223,27 @@ class MiningStatsCollector {
         let storedDrillName = this.stats?.drill || null;
 
         if (storedDrillName !== currentDrillName) {
-            return this.beginCollection();
+            return this.beginCollection(current);
         }
 
         if (!this.checkedThisSession) {
-            return this.beginCollection();
+            return this.beginCollection(current);
         }
 
         return false;
     }
 
-    saveAndDisplay() {
+    saveAndDisplay(data) {
         let finalStats = {
-            drill: this.collectedData.drill || this.getCurrentHeldToolName(),
-            speed: this.collectedData.speed || 0,
-            professional: this.collectedData.professional || 0,
-            lapidary: this.collectedData.lapidary || 0,
-            strongarm: this.collectedData.strongarm || 0,
-            ability: this.collectedData.ability || 'None',
-            coldres: this.collectedData.coldres || 0,
-            cotm: this.collectedData.cotm || 0,
-            maxge: this.collectedData.maxge || false,
+            drill: data.drill || this.getCurrentHeldToolName(),
+            speed: data.speed || 0,
+            professional: data.professional || 0,
+            lapidary: data.lapidary || 0,
+            strongarm: data.strongarm || 0,
+            ability: data.ability || 'None',
+            coldres: data.coldres || 0,
+            cotm: data.cotm || 0,
+            maxge: data.maxge || false,
         };
 
         Utils.writeConfigFile(this.statsFile, finalStats);
@@ -292,7 +308,10 @@ class MiningStatsCollector {
 
 const miningStatsCollector = new MiningStatsCollector();
 
-v5Command('mining stats', () => Executor.execute(() => miningStatsCollector.beginCollection()));
+v5Command('mining stats', () => {
+    const current = guardMiningWorker();
+    Executor.execute(() => miningStatsCollector.beginCollection(current));
+});
 
 class ToolFinder {
     static findBest() {
@@ -453,6 +472,7 @@ const REFUEL_UI_FINAL_TIMEOUT_MS = 10000;
 class RefuelService {
     constructor() {
         this.guiStability = new GuiStability();
+        this.npcRotationToken = 0;
         this.STATES = {
             IDLE: 0,
             FIND_ABIPHONE: 1,
@@ -494,6 +514,9 @@ class RefuelService {
                 this.abort('Refueling error: ' + error);
             }
         }).unregister();
+        register('worldUnload', () => {
+            if (this.state !== this.STATES.IDLE) this.finalCallback(false);
+        });
     }
 
     reset() {
@@ -503,10 +526,10 @@ class RefuelService {
         this.timeoutTicks = null;
         this.callback = null;
         this.cancel = null;
+        this.currentRequest = null;
         this.contactSlot = -1;
-        this.npcRotationToken = 0;
         this.npcRotationPending = false;
-        this.isPathing = false;
+        this.mechanicPath = null;
         this.abiphoneSlot = -1;
         this.abiphoneOpenAttempts = 0;
         this.abiphoneOpenRetryReadyAt = 0;
@@ -541,7 +564,7 @@ class RefuelService {
             return;
         }
 
-        this.callback = callback;
+        this.callback = callback && guardWorldCallback(callback);
         this.allowNpc = allowNpc;
         this.toolSlot = toolSlot;
         this.setState(this.STATES.FIND_ABIPHONE);
@@ -549,6 +572,7 @@ class RefuelService {
             if (this.cancel === cancel) this.abort('Refueling canceled.');
         };
         this.cancel = cancel;
+        this.currentRequest = guardWorldCallback(() => this.cancel === cancel);
         return cancel;
     }
 
@@ -561,6 +585,7 @@ class RefuelService {
 
     tick() {
         if (this.state === this.STATES.IDLE) return;
+        if (!this.currentRequest()) return this.finalCallback(false);
         if (!Player.getPlayer()) return;
         const guiReady = this.guiStability.update();
         if (this.waitTicks > 0) {
@@ -598,7 +623,7 @@ class RefuelService {
 
                 if (hotbarSlot !== -1) {
                     this.abiphoneSlot = hotbarSlot;
-                    Guis.setItemSlot(hotbarSlot);
+                    Guis.setItemSlot(hotbarSlot, this.currentRequest);
                     this.setState(this.STATES.OPEN_ABIPHONE, 5);
                     return;
                 }
@@ -690,7 +715,7 @@ class RefuelService {
 
             case this.STATES.CLOSE_PLAYER_INV_SWAP:
                 Guis.closeInv();
-                Guis.setItemSlot(this.targetHotbarSlot);
+                Guis.setItemSlot(this.targetHotbarSlot, this.currentRequest);
                 this.setState(this.STATES.OPEN_ABIPHONE, 10);
                 break;
 
@@ -706,7 +731,7 @@ class RefuelService {
                     return;
                 }
                 if (Player.getHeldItemIndex() !== this.abiphoneSlot) {
-                    Guis.setItemSlot(this.abiphoneSlot);
+                    Guis.setItemSlot(this.abiphoneSlot, this.currentRequest);
                     this.waitTicks = 3;
                     break;
                 }
@@ -850,15 +875,16 @@ class RefuelService {
 
                 if (distSq < 12.25) {
                     Pathfinder.resetPath();
-                    this.isPathing = false;
+                    this.mechanicPath = null;
                     this.setState(this.STATES.ROTATE_TO_MECHANIC);
                     return;
                 }
 
-                if (!this.isPathing) {
-                    this.isPathing = true;
+                if (!this.mechanicPath) {
+                    const path = (this.mechanicPath = {});
                     Pathfinder.findPath([DRILL_MECHANIC_LOCATION], (success) => {
-                        this.isPathing = false;
+                        if (this.mechanicPath !== path || this.state !== this.STATES.WALK_TO_MECHANIC || !this.currentRequest()) return;
+                        this.mechanicPath = null;
                         if (!success) {
                             this.fail('Failed to path to Drill Mechanic.');
                         }
@@ -883,11 +909,14 @@ class RefuelService {
                 const mechanicHead = [DRILL_MECHANIC_LOCATION[0] + 0.5, DRILL_MECHANIC_LOCATION[1] + 2.2, DRILL_MECHANIC_LOCATION[2] + 0.5];
 
                 if (!this.npcRotationPending && !Rotations.active) {
-                    this.npcRotationPending = true;
                     const token = ++this.npcRotationToken;
-                    Rotations.lookAtVector(mechanicHead);
+                    const onCancel = () => {
+                        if (this.npcRotationToken === token) this.npcRotationPending = false;
+                    };
+                    if (!Rotations.lookAtVector(mechanicHead, { onCancel })) break;
+                    this.npcRotationPending = true;
                     Rotations.onComplete(() => {
-                        if (!this.npcRotationPending || this.npcRotationToken !== token) return;
+                        if (!this.npcRotationPending || this.npcRotationToken !== token || !this.currentRequest()) return;
                         this.npcRotationPending = false;
                         if (this.state !== this.STATES.ROTATE_TO_MECHANIC || !this.guiStability.update() || Client.isInGui()) return;
                         Client.rightClick();
@@ -976,7 +1005,7 @@ class RefuelService {
 
     finalCallback(success) {
         const cb = this.callback;
-        if (this.isPathing) Pathfinder.resetPath();
+        if (this.mechanicPath) Pathfinder.resetPath();
         if (this.npcRotationPending) Rotations.stop();
         this.reset();
         if (cb) cb(success);
@@ -999,75 +1028,75 @@ class ExplorerUpgrade {
     }
 
     upgrade(callback) {
-        let self = this;
+        if (this.activeUpgrade && this.activeUpgrade()) return Chat.message('Great Explorer upgrade already running!');
+        const current = guardMiningWorker(() => this.activeUpgrade === current);
+        this.activeUpgrade = current;
 
-        const t = new Thread(function () {
-            let stats = self.collector.getStoredStats();
+        const t = new Thread(() => {
+            if (!current()) return;
+            let chatWatcher;
+            try {
+                let stats = this.collector.getStoredStats();
 
-            if (stats?.maxge) {
-                Chat.message('Great Explorer already maxed!');
-                return callback(true);
-            }
+                if (stats?.maxge) {
+                    Chat.message('Great Explorer already maxed!');
+                    return callback(true);
+                }
 
-            if (stats?.maxge === undefined) {
-                Chat.message('Run /getminingstats first!');
-                return callback(false);
-            }
-
-            let failed = false;
-            let chatWatcher = register('chat', function (event) {
-                let msg = event.message.getString();
-
-                if (msg.includes('You must first unlock')) {
-                    failed = true;
-                    Thread.sleep(300);
-                    Chat.message("great explorer can't be unlocked!");
-                    Guis.closeInv();
-                    chatWatcher.unregister();
+                if (stats?.maxge === undefined) {
+                    Chat.message('Run /getminingstats first!');
                     return callback(false);
                 }
 
-                if (msg.includes("You don't have enough Gemstone Powder!")) {
-                    failed = true;
-                    Thread.sleep(300);
-                    Chat.message('insufficient powder!');
-                    Guis.closeInv();
-                    chatWatcher.unregister();
+                let failure;
+                chatWatcher = register('chat', function (event) {
+                    if (!current() || failure) return;
+                    let msg = event.message.getString();
+                    if (msg.includes('You must first unlock')) failure = "great explorer can't be unlocked!";
+                    if (msg.includes("You don't have enough Gemstone Powder!")) failure = 'insufficient powder!';
+                });
+
+                if (!current()) return;
+                ChatLib.command('hotm');
+                Thread.sleep(1000);
+                if (!current()) return;
+
+                if (Guis.guiName() !== 'Heart of the Mountain') {
+                    Chat.message('HOTM failed to open!');
                     return callback(false);
                 }
-            });
 
-            ChatLib.command('hotm');
-            Thread.sleep(1000);
+                if (!failure) Guis.clickSlot(8, false, 'RIGHT');
+                Thread.sleep(1000);
 
-            if (Guis.guiName() !== 'Heart of the Mountain') {
-                Chat.message('HOTM failed to open!');
-                chatWatcher.unregister();
-                return callback(false);
-            }
+                while (current() && !failure && Guis.guiName() === 'Heart of the Mountain') {
+                    Thread.sleep(500);
+                    if (!current() || failure || Guis.guiName() !== 'Heart of the Mountain') break;
 
-            Guis.clickSlot(8, false, 'RIGHT');
-            Thread.sleep(1000);
+                    let slot = Player.getContainer()?.getStackInSlot(42);
+                    if (!slot) continue;
 
-            while (!failed && Guis.guiName() === 'Heart of the Mountain') {
-                Thread.sleep(500);
+                    let nbtString = slot.getNBT().toString();
 
-                let slot = Player.getContainer()?.getStackInSlot(42);
-                if (!slot) continue;
-
-                let nbtString = slot.getNBT().toString();
-
-                if (nbtString.includes('item.minecraft.coal')) {
-                    Guis.clickSlot(42, false);
-                } else if (nbtString.includes('item.minecraft.emerald')) {
-                    Guis.clickSlot(42, true);
-                } else {
-                    break;
+                    if (nbtString.includes('item.minecraft.coal')) {
+                        Guis.clickSlot(42, false);
+                    } else if (nbtString.includes('item.minecraft.emerald')) {
+                        Guis.clickSlot(42, true);
+                    } else {
+                        break;
+                    }
                 }
-            }
 
-            chatWatcher.unregister();
-            if (!failed) callback(true);
+                if (!current()) return;
+                if (failure) {
+                    Chat.message(failure);
+                    if (Guis.guiName() === 'Heart of the Mountain') Guis.closeInv();
+                }
+                callback(!failure);
+            } finally {
+                if (chatWatcher) chatWatcher.unregister();
+                if (this.activeUpgrade === current) this.activeUpgrade = null;
+            }
         });
         t.setDaemon(true);
         t.start();
@@ -1227,13 +1256,13 @@ export const MiningUtils = {
     hasMaxGreatExplorer: function () {
         return miningStatsCollector.getStoredStats()?.maxge === true;
     },
-    refreshMiningStatsIfNeeded: function (callback = null) {
-        const generation = ChatTriggers.getScriptGeneration();
+    refreshMiningStatsIfNeeded: function (callback = null, active) {
+        const current = guardMiningWorker(active);
         Executor.execute(() => {
-            const refreshed = miningStatsCollector.refreshIfNeeded();
-            if (callback)
+            const refreshed = miningStatsCollector.refreshIfNeeded(current);
+            if (callback && current())
                 Client.scheduleTask(0, () => {
-                    if (ChatTriggers.isScriptGenerationCurrent(generation)) callback(refreshed);
+                    if (current()) callback(refreshed);
                 });
         });
     },

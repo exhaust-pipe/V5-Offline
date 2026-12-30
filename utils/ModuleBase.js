@@ -1,9 +1,13 @@
 import { notificationManager } from '../gui/NotificationManager';
 import { OverlayManager } from '../gui/OverlayUtils';
 import { Categories } from '../gui/categories/CategorySystem';
+import FailsafeUtils from '../failsafes/FailsafeUtils';
+import { checkGui, checkTool } from '../failsafes/RunChecks';
 import { Chat } from './Chat';
+import { cancelLimboRecovery } from './LimboRecovery';
 import { MacroState } from './MacroState';
-import { ScheduleTask } from './ScheduleTask';
+import { isNetworkStable } from './player/ServerInfo';
+import { guardWorldCallback, ScheduleTask } from './ScheduleTask';
 import { manager } from './SkyblockEvents';
 import { resetAreaCache } from './TabListUtils';
 import { Utils } from './Utils';
@@ -100,6 +104,7 @@ export class ModuleBase {
         this.description = opts.description || '';
         this.tooltip = opts.tooltip || null;
         this.enabled = false;
+        this.callbackSession = null;
         this.oid = null;
         this.hexCode = null;
         this.hideInModules = opts.hideInModules === true;
@@ -129,27 +134,7 @@ export class ModuleBase {
             });
         }
 
-        if (opts.isMacro && opts.recoverFromLimbo !== false) {
-            manager.subscribe('limbo', () => {
-                if (!this.enabled || this.isParentManaged) return;
-                this.toggle(false);
-                Chat.message('&cYou were spawned in limbo! Attempting to recover...');
-
-                const limboToLobbyDelay = 100 + Math.floor(Math.random() * 101);
-                const lobbyToSkyblockDelay = 1000 + Math.floor(Math.random() * 201);
-
-                ScheduleTask(limboToLobbyDelay, () => {
-                    ChatLib.command('leave');
-                    ScheduleTask(lobbyToSkyblockDelay, () => {
-                        ChatLib.command('play skyblock');
-                        ScheduleTask(200, () => {
-                            this.toggle(true);
-                            Chat.message('&aRecovered from limbo?');
-                        });
-                    });
-                });
-            });
-        }
+        this.recoverFromLimbo = opts.recoverFromLimbo !== false;
 
         ModuleBase.setupConditionChecker();
     }
@@ -207,7 +192,28 @@ export class ModuleBase {
         return register;
     }
 
-    // create + track a register in one line
+    resetCallbackSession(parent) {
+        if (this.callbackSession) this.callbackSession.active = false;
+        this.callbackSession = this.enabled ? { active: true, parent } : null;
+    }
+
+    guardCallback(callback) {
+        const session = this.callbackSession;
+        return guardWorldCallback((...args) => {
+            if (!this.enabled || session !== this.callbackSession) return;
+            // A child can remain enabled until its parent finishes cleanup or rebinds it.
+            for (let link = session; link; link = link.parent) {
+                if (!link.active) return;
+            }
+            return callback.apply(this, args);
+        });
+    }
+
+    scheduleTask(delay, callback) {
+        if (typeof delay === 'function') return ScheduleTask(this.guardCallback(delay));
+        ScheduleTask(delay, this.guardCallback(callback));
+    }
+
     on(registerName, callback) {
         const h = register(registerName, callback).unregister();
         return this.trackRegister(h);
@@ -230,26 +236,44 @@ export class ModuleBase {
     /**
      * Toggle the module on/off
      * @param {boolean} [value] - Optional: force specific state (true/false). If undefined, toggles current state.
-     * @param {boolean} [parentManaged=false] - If true, this enable was triggered by another module. Hides overlay and prevents double-state recording.
+     * @param {boolean|ModuleBase} [parentManaged=false] - Pass the parent macro to share local events with its current run. Legacy callers may pass true.
      * @param {string} [toggleContext='user'] - Source of the toggle event (user, scheduler).
      */
     toggle(value, parentManaged = false, toggleContext = 'user') {
         const newVal = typeof value === 'boolean' ? value : !this.enabled;
+        const parent = parentManaged?.failsafeRun;
+        const parentSession = parentManaged?.callbackSession;
+        parentManaged = !!parentManaged;
+        // A parent may disable its own children in onDisable. Preserve the cause of that explicit cleanup.
+        if (!newVal && this.failsafeRun?.parent?.stopType && toggleContext === 'user') {
+            this.failsafeRun.stopType = this.failsafeRun.parent.stopType;
+            toggleContext = 'failsafe';
+        }
+        if (this.isMacro && (newVal || toggleContext === 'failsafe')) cancelLimboRecovery(this);
         if (restart?.owner === this && (!newVal || parentManaged)) clearRestart();
 
         if (this.enabled === newVal) {
-            if (newVal) this.isParentManaged = parentManaged;
+            if (newVal) {
+                const changedOwner =
+                    this.isParentManaged !== parentManaged ||
+                    (parent && this.failsafeRun?.parent !== parent) ||
+                    (parentSession && this.callbackSession?.parent !== parentSession);
+                if (changedOwner) this.resetCallbackSession(parentSession);
+                this.isParentManaged = parentManaged;
+                if (this.isMacro && changedOwner) MacroState.startFailsafeRun(this, parent);
+            }
             return;
         }
 
         this.enabled = newVal;
+        this.resetCallbackSession(parentSession);
 
         if (newVal) {
             this.isParentManaged = parentManaged;
 
             if (this.isMacro) {
                 Client.setMacroEnabled(true);
-                MacroState.onModuleEnabled(this.name, toggleContext);
+                MacroState.onModuleEnabled(this.name, parent);
             }
 
             if (this.oid && !this.isParentManaged) {
@@ -268,6 +292,7 @@ export class ModuleBase {
             this._registers.forEach((h) => h.register());
             ModuleBase.syncConditionChecker();
         } else {
+            const disabledRun = this.failsafeRun;
             if (this.isMacro) {
                 MacroState.onModuleDisabled(this.name, toggleContext);
                 Client.setMacroEnabled(MacroState.isMacroRunning());
@@ -284,10 +309,12 @@ export class ModuleBase {
             this._registers.forEach((h) => h.unregister());
             ModuleBase.syncConditionChecker();
             try {
-                this.onDisable();
+                this.onDisable(toggleContext);
             } catch (e) {
                 console.error(`Error in ${this.name}.onDisable():`);
                 console.error('V5 Caught error' + e + e.stack);
+            } finally {
+                if (disabledRun) disabledRun.stopType = null;
             }
 
             this.isParentManaged = false;
@@ -374,6 +401,10 @@ export class ModuleBase {
      */
     requestToggleFromUser() {
         if (this.isMacro && !this.enabled) {
+            if (cancelLimboRecovery(this)) {
+                this.message('&eLimbo recovery cancelled.');
+                return false;
+            }
             const scheduler = MacroState.getModule('Scheduler');
             if (scheduler && typeof scheduler.cancelScheduledMacro === 'function') {
                 if (scheduler.cancelScheduledMacro(this.name)) return false;
@@ -615,6 +646,39 @@ export class ModuleBase {
     onDisable() {}
     onFailsafeIntensity(delta) {}
     onFailsafeTrigger(event) {}
+
+    isFailsafeEnabled(type) {
+        return this.enabled && !this.ignoreFailsafes && !!this.failsafeRun && FailsafeUtils.isEnabled(type);
+    }
+
+    isFailsafeNetworkStable() {
+        return isNetworkStable();
+    }
+
+    checkFailsafeTool(valid, reason) {
+        return checkTool(this.ignoreFailsafes ? null : this.failsafeRun, valid, reason);
+    }
+
+    checkUnexpectedGui(unexpected) {
+        return checkGui(this.ignoreFailsafes ? null : this.failsafeRun, unexpected);
+    }
+
+    emitFailsafe(type, reason, details = {}) {
+        if (this.failsafeRun) FailsafeUtils.reportFromRun(this.failsafeRun, type, reason, details);
+    }
+
+    reportFailsafeAction(type, reason, action, level = 'high') {
+        FailsafeUtils.reportAction(this.name, type, reason, action, level);
+    }
+
+    stopForFailsafe(reason, type = 'Failsafe') {
+        const run = this.failsafeRun;
+        if (!run || !MacroState.isCurrentRun(run)) return;
+        const total = FailsafeUtils.getIntensity();
+        run.stopType = type;
+        this.toggle(false, this.isParentManaged, 'failsafe');
+        FailsafeUtils.reportAction(this.name, type, reason, 'Stopped', 'critical', total);
+    }
 
     /**
      * @private

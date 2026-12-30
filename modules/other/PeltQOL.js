@@ -1,7 +1,7 @@
 import { Vec3d } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ScheduleTask } from '../../utils/ScheduleTask';
-import { area } from '../../utils/Utils';
+import { area, isLoadedEntity } from '../../utils/Utils';
 import { clickSlot, findFirstItem, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 
 const NAMES = new Set(['Cow', 'Pig', 'Sheep', 'Chicken', 'Rabbit', 'Horse', 'Mooshroom', 'Dinnerbone']);
@@ -66,7 +66,9 @@ class PeltQOL extends ModuleBase {
             ['Disabled', '/call', 'Abiphone'],
             true,
             (options) => {
-                this.callMode = options.find((o) => o.enabled)?.name || '/call';
+                const mode = options.find((o) => o.enabled)?.name || '/call';
+                if (mode !== this.callMode) this.cancelTrevorCall();
+                this.callMode = mode;
             },
             'How to call Trevor when a hunt completes.',
             '/call'
@@ -103,10 +105,14 @@ class PeltQOL extends ModuleBase {
     }
 
     reset() {
-        this.actionToken++;
+        this.cancelTrevorCall();
         this.animals = [];
         this.huntCompleted = false;
         this.rarityRgb = WHITE;
+    }
+
+    cancelTrevorCall() {
+        this.actionToken++;
         this.abiphoneState = ABIPHONE.IDLE;
         this.abiphoneWait = 0;
     }
@@ -135,6 +141,7 @@ class PeltQOL extends ModuleBase {
     }
 
     callTrevor(delay = 0, scheduleAbiphone = false) {
+        this.cancelTrevorCall();
         if (this.callMode === '/call') return this.run('call trevor', delay);
         if (this.callMode === 'Abiphone') {
             if (scheduleAbiphone) {
@@ -171,7 +178,11 @@ class PeltQOL extends ModuleBase {
                     }
                 }
                 if (this.abiphoneSlot !== -1) {
-                    setItemSlot(this.abiphoneSlot);
+                    const token = this.actionToken;
+                    setItemSlot(
+                        this.abiphoneSlot,
+                        this.guardCallback(() => token === this.actionToken && this.abiphoneState === ABIPHONE.RIGHT_CLICK)
+                    );
                     this.abiphoneWait = 5;
                     this.abiphoneState = ABIPHONE.RIGHT_CLICK;
                     return;
@@ -181,6 +192,7 @@ class PeltQOL extends ModuleBase {
                 break;
             }
             case ABIPHONE.RIGHT_CLICK: {
+                if (Player.getHeldItemIndex() !== this.abiphoneSlot || !Player.getHeldItem()?.getName()?.includes('Abiphone')) return this.cancelTrevorCall();
                 Client.rightClick();
                 this.abiphoneWait = 10;
                 this.abiphoneState = ABIPHONE.FIND_TREVOR;
@@ -199,6 +211,7 @@ class PeltQOL extends ModuleBase {
                 break;
             }
             case ABIPHONE.CLICK_TREVOR: {
+                if (!getGuiName()?.includes('Abiphone') || findFirstItem(Player.getContainer(), 'Trevor') !== this.trevorSlot) return this.cancelTrevorCall();
                 clickSlot(this.trevorSlot, false, 'LEFT');
                 this.abiphoneWait = 5;
                 this.abiphoneState = ABIPHONE.DONE;
@@ -220,6 +233,7 @@ class PeltQOL extends ModuleBase {
         if (color) this.rarityRgb = RGB[color[1].toLowerCase()] || WHITE;
 
         const start = this.findStart(message);
+        if (start || lower.includes('[npc] trevor: you can find your')) this.cancelTrevorCall();
         if (start) {
             this.huntCompleted = false;
             if (this.autoAcceptQuest) this.run(start);
@@ -262,6 +276,7 @@ class PeltQOL extends ModuleBase {
         const groups = new Map();
         const tracers = [];
         this.animals.forEach((e) => {
+            if (!isLoadedEntity(e)) return;
             const w = e.getWidth();
             const h = e.getHeight();
             const x = e.getX();
@@ -273,7 +288,7 @@ class PeltQOL extends ModuleBase {
             tracers.push(new Vec3d(x, y + h / 2, z));
         });
         groups.forEach(({ w, h, positions }) => Render3D.drawSizedBoxes(positions, w, h, w, fill, true, 1, false));
-        Render3D.drawTracers(tracers, line, 2, false);
+        if (tracers.length) Render3D.drawTracers(tracers, line, 2, false);
     }
 }
 

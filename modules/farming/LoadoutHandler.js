@@ -19,9 +19,7 @@ class LoadoutHandler extends ModuleBase {
         this.pestKillingSlot = 1;
         this.visitorSlot = 1;
         this.pestSpawnSwapCooldown = 140;
-        this.currentSlot = null;
-        this.targetSlot = null;
-        this.switching = false;
+        this.stop();
 
         this.addSlider('Farming Loadout Slot', 1, 12, this.farmingSlot, (value) => (this.farmingSlot = Math.round(value)));
         this.addSlider('Pest Spawning Loadout Slot', 1, 12, this.pestSpawningSlot, (value) => (this.pestSpawningSlot = Math.round(value)));
@@ -42,6 +40,12 @@ class LoadoutHandler extends ModuleBase {
         );
     }
 
+    stop() {
+        this.currentSlot = null;
+        this.targetSlot = null;
+        this.switching = null;
+    }
+
     select(slot) {
         if ([this.farmingSlot, this.pestSpawningSlot, this.pestKillingSlot, this.visitorSlot].every((loadoutSlot) => loadoutSlot === 1)) return true;
         if (this.switching) return false;
@@ -58,10 +62,13 @@ class LoadoutHandler extends ModuleBase {
         if (!clickSlot(LOADOUT_SLOTS[this.targetSlot - 1])) return;
         this.currentSlot = this.targetSlot;
         this.targetSlot = null;
-        this.switching = true;
+        const swap = (this.switching = {});
         ScheduleTask(5, () => {
+            if (this.switching !== swap) return;
             if (getGuiName()?.includes('(1/3) Loadouts')) closeInventory();
-            ScheduleTask(farmingDelays.ticks('postSwap'), () => (this.switching = false));
+            ScheduleTask(farmingDelays.ticks('postSwap'), () => {
+                if (this.switching === swap) this.switching = null;
+            });
         });
     }
 }

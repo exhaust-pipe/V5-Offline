@@ -2,6 +2,8 @@ import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { Vec3d } from '../../utils/Constants';
 import { isAtEtherwarpLanding } from '../../utils/Etherwarp';
 import { getDebuff } from '../../utils/MiningUtils';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
@@ -81,6 +83,15 @@ class TunnelsMiner extends ModuleBase {
         });
     }
 
+    isExpectedTeleport(details) {
+        return this.travelMode !== 'Walk' && this.pendingTargets.length > 0 && FastEtherwarp.isExpectedTeleport(details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || (event.scope === 'global' && this.failsafeRun?.parent)) return;
+        if (isMiningFailure(event) || (isMovementCorrection(event) && !this.waitingForCold)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         this.exhaustedPositions.clear();
         this.startPathfind();
@@ -117,6 +128,9 @@ class TunnelsMiner extends ModuleBase {
 
     onTick() {
         if (!Player.getPlayer()) return;
+        const paused = Client.isInGui();
+        this.checkUnexpectedGui(paused && !Client.isInChat() && MiningBot.failsafeRun?.parent !== this.failsafeRun);
+        if (paused || !this.enabled) return;
         if (!this.isParentManaged && this.handleCold()) return;
         if (!this.botManaged) return;
         if (MiningBot.enabled) {
@@ -166,17 +180,14 @@ class TunnelsMiner extends ModuleBase {
     }
 
     stopAll() {
+        this.pendingTargets = [];
         FastEtherwarp.cancel(true);
         Pathfinder.resetPath();
-        if (this.botManaged) {
-            MiningBot.toggle(false, true);
-            MiningBot.isParentManaged = false;
-        }
+        if (MiningBot.failsafeRun?.parent?.module === this) MiningBot.toggle(false, true);
         this.botManaged = false;
         this.botStartedWork = false;
         this.botIdleTicks = 0;
         this.activeMiningPosition = null;
-        this.pendingTargets = [];
     }
 
     startPathfind(requireMovement = false) {
@@ -214,15 +225,18 @@ class TunnelsMiner extends ModuleBase {
         this.message(`&bPathing to best target (${ends.length} options)...`);
 
         if (this.travelMode !== 'Walk') {
+            const targets = this.pendingTargets;
             let walking = false;
             const fallback = () => {
-                if (walking || !this.pendingTargets.length) return;
+                if (walking || this.pendingTargets !== targets) return;
                 walking = true;
                 this.startWalkPath(ends);
             };
             const started = FastEtherwarp.findPath(ends, {
                 silent: true,
-                onSuccess: (goal) => this.onPathSuccess(goal),
+                onSuccess: (goal) => {
+                    if (!walking && this.pendingTargets === targets) this.onPathSuccess(goal);
+                },
                 onFail: fallback,
             });
             if (!started) fallback();
@@ -233,9 +247,11 @@ class TunnelsMiner extends ModuleBase {
     }
 
     startWalkPath(ends) {
+        const targets = this.pendingTargets;
         Pathfinder.findPath(
             ends,
             (success) => {
+                if (this.pendingTargets !== targets) return;
                 if (!success) {
                     this.pendingTargets = [];
                     this.message('&cPathfinding failed.');
@@ -252,6 +268,7 @@ class TunnelsMiner extends ModuleBase {
     }
 
     onPathSuccess(goal = null) {
+        if (!this.enabled || !this.pendingTargets.length) return;
         const resolvedTarget = goal
             ? this.pendingTargets.find(
                   ({ candidate }) => candidate.x === goal.x && (candidate.y - 1 === goal.y || candidate.y === goal.y) && candidate.z === goal.z
@@ -269,7 +286,8 @@ class TunnelsMiner extends ModuleBase {
         }, null);
         this.activeMiningPosition = resolvedTarget?.candidate || closestCandidate;
         this.pendingTargets = [];
-        MiningBot.toggle(true, true);
+        MiningBot.toggle(true, this);
+        if (!this.enabled) return;
         this.forceTunnelMiningBotCosts();
         this.botManaged = true;
         this.botStartedWork = false;

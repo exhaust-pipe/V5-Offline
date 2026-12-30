@@ -64,6 +64,9 @@ class Finder {
         this.validatedPathResult = null;
         this.cachedWalkSplinePath = null;
         this.cachedWalkSplineResult = null;
+        register('worldUnload', () => {
+            if (this.isPathing() || this.currentCallback || this.currentEnd) this.resetPath();
+        });
 
         v5Command(
             'path goto',
@@ -199,9 +202,9 @@ class Finder {
 
         PathExecutor.execute();
 
-        this.tick = register('tick', () => {
-            // A backup can finish and unregister this handler during the same tick.
-            if (!this.tick || Movement.isBackingUp()) return;
+        const tick = (this.tick = register('tick', () => {
+            // A backup can finish and install a new handler during the same tick.
+            if (this.tick !== tick || Movement.isBackingUp()) return;
 
             if (Swift.isSearching()) {
                 if (this.searchStartedAt > 0 && Date.now() - this.searchStartedAt > this.SEARCH_TIMEOUT_MS) {
@@ -225,7 +228,6 @@ class Finder {
 
             if (result && this.entityTargetResolver && !this.resolveEntityTarget(result)) {
                 this.callCallback(false);
-                this.resetPath();
                 return;
             }
 
@@ -243,7 +245,6 @@ class Finder {
                     if (!this.silent) Chat.messagePathfinder('§cNo path found' + (reason ? ': ' + reason : ''));
 
                     this.callCallback(false);
-                    this.resetPath();
                 }
                 return;
             }
@@ -400,7 +401,7 @@ class Finder {
                     }
                 });
             }
-        });
+        }));
     }
 
     handleRecovery(action) {
@@ -438,7 +439,6 @@ class Finder {
                 Chat.messagePathfinder('§cMax recalculation attempts, failed!');
             }
             this.callCallback(false);
-            this.resetPath();
             return;
         }
 
@@ -696,17 +696,21 @@ class Finder {
     finishSuccess() {
         if (!this.silent) showNotification('Path Complete', 'Destination reached!', 'SUCCESS', 2000);
         this.callCallback(true);
-        this.resetPath();
     }
 
     callCallback(success) {
-        if (typeof this.currentCallback === 'function') {
+        const callback = this.currentCallback;
+        this.currentCallback = null;
+        const id = this.recalculateScheduleId;
+        if (typeof callback === 'function') {
             try {
-                this.currentCallback(success);
+                callback.call(this, success);
             } catch (e) {
                 console.error('Path callback error:', e);
             }
         }
+        // A completion handler can start a replacement path synchronously.
+        if (id === this.recalculateScheduleId) this.resetPath();
     }
 
     getPlayerStart() {
@@ -965,7 +969,6 @@ class Finder {
         Chat.messagePathfinder(`§cFailed to warp to ${warpName} after ${this.MAX_WARP_RETRIES} retries.`);
         showNotification('Pathfinding Failed', `Warp ${warpName} failed after ${this.MAX_WARP_RETRIES} retries.`, 'ERROR', 5000);
         this.callCallback(false);
-        this.resetPath();
     }
 
     isPlayerAtWarpPoint(point) {

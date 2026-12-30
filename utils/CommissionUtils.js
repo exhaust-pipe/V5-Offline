@@ -24,6 +24,7 @@ const CLAIM_METHODS = {
 
 export class CommissionClaimer {
     constructor({
+        owner,
         getLocations,
         ensureToolEquipped,
         isClaiming,
@@ -35,6 +36,7 @@ export class CommissionClaimer {
         onClaimFailed = null,
         getTravelMode = null,
     }) {
+        this.owner = owner;
         this.getLocations = getLocations;
         this.ensureToolEquipped = ensureToolEquipped;
         this.isClaiming = isClaiming;
@@ -121,7 +123,7 @@ export class CommissionClaimer {
                 const hotbarAbiphone = this.findInventoryItemInRange(inventory, 'Abiphone', 0, 9);
                 if (hotbarAbiphone !== -1) {
                     this.abiphoneSlot = hotbarAbiphone;
-                    setItemSlot(hotbarAbiphone);
+                    setItemSlot(hotbarAbiphone, this.owner);
                     this.setupState = 'OPEN_ABIPHONE';
                     this.setupWaitTicks = 5;
                     return;
@@ -182,7 +184,7 @@ export class CommissionClaimer {
 
             case 'CLOSE_PLAYER_INV_SWAP':
                 closeInventory();
-                setItemSlot(this.setupTargetHotbarSlot);
+                setItemSlot(this.setupTargetHotbarSlot, this.owner);
                 this.setupState = 'OPEN_ABIPHONE';
                 this.setupWaitTicks = 10;
                 return;
@@ -194,7 +196,7 @@ export class CommissionClaimer {
                     return;
                 }
                 if (Player.getHeldItemIndex() !== this.abiphoneSlot) {
-                    setItemSlot(this.abiphoneSlot);
+                    setItemSlot(this.abiphoneSlot, this.owner);
                     this.setupWaitTicks = 3;
                     return;
                 }
@@ -414,7 +416,7 @@ export class CommissionClaimer {
         }
 
         if (Player.getHeldItemIndex() !== slot) {
-            setItemSlot(slot);
+            setItemSlot(slot, this.owner);
             this.delay(3);
             return;
         }
@@ -476,7 +478,7 @@ export class CommissionClaimer {
                     return;
                 }
                 if (Player.getHeldItemIndex() !== this.abiphoneSlot) {
-                    setItemSlot(this.abiphoneSlot);
+                    setItemSlot(this.abiphoneSlot, this.owner);
                     this.delay(3);
                     return;
                 }
@@ -518,7 +520,7 @@ export class CommissionClaimer {
         }
 
         if (Player.getHeldItemIndex() !== this.abiphoneSlot) {
-            setItemSlot(this.abiphoneSlot);
+            setItemSlot(this.abiphoneSlot, this.owner);
             this.delay(3);
             return;
         }
@@ -568,7 +570,15 @@ export class CommissionClaimer {
         if (!Rotations.active) {
             this.npcRotationPending = true;
             const token = ++this.npcRotationToken;
-            Rotations.lookAtVector(target);
+            const started = Rotations.lookAtVector(target, {
+                onCancel: () => {
+                    if (this.npcRotationToken === token) this.npcRotationPending = false;
+                },
+            });
+            if (!started) {
+                this.npcRotationPending = false;
+                return;
+            }
             Rotations.onComplete(() => {
                 if (!this.npcRotationPending || this.npcRotationToken !== token) return;
                 this.npcRotationPending = false;
@@ -708,9 +718,12 @@ export class CommissionClaimer {
         if (this.isPathing()) return;
 
         this.onPathStart();
+        const request = (this.pathRequest = {});
+        const current = this.owner.guardCallback(() => this.pathRequest === request && this.isClaiming());
         const walk = () => {
             Pathfinder.findPath(locations, (success) => {
-                if (!this.isClaiming()) return;
+                if (!current()) return;
+                this.pathRequest = null;
                 if (!success) this.onPathFailed();
             });
         };
@@ -721,11 +734,11 @@ export class CommissionClaimer {
         }
 
         let walking = false;
-        const fallback = () => {
-            if (walking || !this.isClaiming()) return;
+        const fallback = (request.fallback = () => {
+            if (walking || !current()) return;
             walking = true;
             walk();
-        };
+        });
         const started = FastEtherwarp.findPath(locations, {
             silent: true,
             goalRadius: 2,
@@ -736,7 +749,7 @@ export class CommissionClaimer {
     }
 
     isPathing() {
-        return Pathfinder.isPathing() || FastEtherwarp.isPathing();
+        return Pathfinder.isPathing() || FastEtherwarp.isPathing() || FastEtherwarp.hasPendingResult(this.pathRequest?.fallback);
     }
 
     getClosestLocation(locations) {
@@ -782,6 +795,7 @@ export class CommissionClaimer {
     }
 
     reset() {
+        this.pathRequest = null;
         this.guiStability.reset();
         this.cancelNpcRotation();
         this.resetNpcInteraction();

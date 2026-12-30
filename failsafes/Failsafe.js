@@ -1,54 +1,65 @@
 import { registerSkyblockEvent } from '../utils/SkyblockEvents';
-import { isFailsafeMacroRunning } from '../utils/MacroState';
-import { finiteNumber } from '../utils/Math';
+import { MacroState, isFailsafeMacroRunning, subscribe } from '../utils/MacroState';
+import { finiteNumber } from '../utils/NumberUtils';
+
+const pending = new Set();
+const flush = register('tick', () => {
+    const now = Date.now();
+    for (const task of pending) {
+        if (task.owner.generation !== task.generation || !task.runs.some((run) => MacroState.isCurrentRun(run))) {
+            pending.delete(task);
+            continue;
+        }
+        if (now < task.at) continue;
+        pending.delete(task);
+        try {
+            task.callback(task.runs);
+        } catch (e) {
+            console.error(`Failsafe detection: ${e}\n${e.stack}`);
+        }
+    }
+    if (!pending.size) flush.unregister();
+}).unregister();
+
 export class Failsafe {
-    registered = false;
-    disabled = false;
     _disabledUntil = 0;
-    _disabledGeneration = 0;
+    generation = 0;
 
     constructor() {
-        this._registerListeners();
+        register('worldLoad', () => this._setDisabled(1000));
+        register('worldUnload', () => this.reset(true));
+        for (const event of ['serverchange', 'death', 'warp']) registerSkyblockEvent(event, () => this._setDisabled(1000));
+        subscribe(() => {
+            if (!this.isActive()) this.reset();
+        });
     }
 
     isActive() {
         return isFailsafeMacroRunning();
     }
-    onTrigger() {}
+
+    get disabled() {
+        return Date.now() < this._disabledUntil;
+    }
+
     reset() {
-        this.disabled = false;
-        this._disabledUntil = 0;
-        this._disabledGeneration++;
+        this.generation++;
     }
 
     _setDisabled(durationMs) {
-        const now = Date.now();
-        const end = now + durationMs;
-
-        if (end <= this._disabledUntil && this.disabled) return;
-
-        this._disabledUntil = end;
-        this.disabled = true;
-
-        const generation = ++this._disabledGeneration;
-        setTimeout(() => {
-            if (generation !== this._disabledGeneration) return;
-            if (Date.now() >= this._disabledUntil) {
-                this.disabled = false;
-            }
-        }, durationMs);
+        this.reset(true);
+        this._disabledUntil = Math.max(this._disabledUntil, Date.now() + durationMs);
     }
 
-    _registerListeners() {
-        if (this.registered) return;
-        this.registered = true;
-        register('worldLoad', () => {
-            this._setDisabled(1000);
+    schedule(settings, callback, runs = MacroState.getFailsafeRuns()) {
+        if (!runs.length) return;
+        const delay = settings ? Math.max(0, Math.floor(finiteNumber(settings.FailsafeReactionTime, 650) - 50)) : 0;
+        const task = { owner: this, generation: this.generation, at: Date.now() + delay, runs, callback };
+        // Packet listeners run on the connection thread. Only the client thread owns the queue and calls macros.
+        Client.scheduleTask(() => {
+            if (task.generation !== this.generation) return;
+            pending.add(task);
+            if (!flush.isRegistered()) flush.register();
         });
-        ['serverchange', 'death', 'warp'].forEach((event) => registerSkyblockEvent(event, () => this._setDisabled(1000)));
-    }
-
-    _getReactionDelay(settings) {
-        return Math.max(0, Math.floor(finiteNumber(settings?.FailsafeReactionTime, 650) - 50));
     }
 }

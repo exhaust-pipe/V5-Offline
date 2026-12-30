@@ -162,11 +162,12 @@ class GemstoneFlip extends BazaarMacro {
 
     onDisable() {
         this.cleanupNames = this.cleanupFinished ? null : this.cleanupNames || this.scopeNames();
-        if (this.collecting) buyOrderToSacks.cancel();
+        const ownsCollector = this.collecting && buyOrderToSacks.failsafeRun?.parent?.module === this;
+        if (ownsCollector) buyOrderToSacks.cancel();
         this.collecting = false;
         this.resetActions();
         if (this.ownsGui) {
-            closeInventory();
+            if (!ownsCollector) closeInventory();
             regrab();
             this.ownsGui = false;
         }
@@ -205,6 +206,7 @@ class GemstoneFlip extends BazaarMacro {
     }
 
     collectOrders(options, next) {
+        const run = this.failsafeRun;
         this.collecting = true;
         this.setAction(null, 'Collecting gemstone orders', 0, 0);
         const started = buyOrderToSacks.start(
@@ -217,10 +219,11 @@ class GemstoneFlip extends BazaarMacro {
                 clickDelayRange: this.clickDelayRange,
                 inputDelayRange: this.inputDelayRange,
                 ...options,
+                owner: this,
             },
             (result) => {
+                if (!this.enabled || this.failsafeRun !== run) return;
                 this.collecting = false;
-                if (!this.enabled) return;
                 if (!result.success) return this.fail(result.reason || 'Could not collect gemstone orders.');
                 this.updateOrders(result.orders);
                 for (const order of result.cancelledOrders || []) {

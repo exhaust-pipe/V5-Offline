@@ -4,7 +4,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { wrapTo180 } from '../../utils/Math';
 import { getModule } from '../../utils/MacroState';
 import { forceGrab, releaseForcedGrab } from '../../utils/Ungrab';
-import { mc } from '../../utils/Utils';
+import { isLoadedEntity, mc } from '../../utils/Utils';
 
 const Perspective = net.minecraft.client.CameraType;
 class Freecam extends ModuleBase {
@@ -175,8 +175,8 @@ class Freecam extends ModuleBase {
         this.possessedUUID = target.getUUID();
         this.velocity = new Vec3d(0, 0, 0);
         Client.setUngrabbed(true);
-        Client.setSpectatedEntity(target.toMC());
         this.syncPossessedCamera();
+        if (!this.possessedUUID) return;
         this.message(`&aSpectating &f${target.getName()} &7(Right-click to release)`);
     }
 
@@ -207,6 +207,7 @@ class Freecam extends ModuleBase {
             return;
         }
 
+        if (Client.getSpectatedEntity() !== entity) Client.setSpectatedEntity(entity);
         const partialTicks = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         this.cameraPos = entity.getEyePosition(partialTicks);
         mc.options.setCameraType(Perspective.FIRST_PERSON);
@@ -216,7 +217,8 @@ class Freecam extends ModuleBase {
 
     getPossessedPlayer() {
         if (!this.possessedUUID) return null;
-        return World.getWorld()?.getPlayerByUUID(this.possessedUUID) || null;
+        const entity = World.getWorld()?.getPlayerByUUID(this.possessedUUID);
+        return isLoadedEntity(entity) ? entity : null;
     }
 
     getPlayerUnderCrosshair() {

@@ -1,4 +1,4 @@
-import { Chat } from '../../utils/Chat';
+import { MacroState } from '../../utils/MacroState';
 import { IS_MC_26_3, System } from '../../utils/Constants';
 import { ServerboundUseItemPacket, ServerboundChatCommandPacket } from '../../utils/Packets';
 import PathConfig from '../../utils/pathfinder/PathConfig';
@@ -6,68 +6,38 @@ import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
 import { reportCorrection } from '../PlayerCorrection';
 
-let lastTeleportItemUseTime = -Infinity;
-let lastCommandTime = -Infinity;
-let pendingWarpIgnore = false;
-let pendingWarpIgnoreTimer = null;
-
-const WARP_IGNORE_RADIUS = 3;
-const WARP_IGNORE_RADIUS_SQ = WARP_IGNORE_RADIUS * WARP_IGNORE_RADIUS;
+const WARP_IGNORE_RADIUS_SQ = 9;
 const WARP_IGNORE_TIMEOUT_MS = 3000;
-const TELEPORT_TIERS = [
-    { threshold: 1, pressure: 5, severity: 'low', color: 65280 },
-    { threshold: 2, pressure: 10, severity: 'medium', color: 16776960 },
-    { threshold: 3, pressure: 20, severity: 'high', color: 16744448 },
-    { threshold: Infinity, pressure: 50, severity: 'very high', color: 16711680 },
-];
 
 class TeleportFailsafe extends Failsafe {
     constructor() {
         super();
+        this.reset();
         this.registerRightClickListener();
+    }
+
+    reset(temporary = false) {
+        super.reset();
+        if (temporary) return;
+        this.lastCommandTime = -Infinity;
+        this.lastTeleportItemUseTime = -Infinity;
     }
 
     registerRightClickListener() {
         register('packetSent', (packet, event) => {
             if (!this.isActive() || event.isCancelled()) return;
             const hand = IS_MC_26_3 ? packet.hand() : packet.getHand();
-            if (this._isTeleportItemHeld(hand)) lastTeleportItemUseTime = System.nanoTime() / 1_000_000;
+            if (this._isTeleportItemHeld(hand)) this.lastTeleportItemUseTime = System.nanoTime() / 1_000_000;
         }).setFilteredClass(ServerboundUseItemPacket);
 
-        register('packetSent', (packet) => {
-            if (!this.isActive()) return;
-            const command = packet.command().toLowerCase();
-            if (command.includes('warp')) {
-                lastCommandTime = System.nanoTime() / 1_000_000;
-                Chat.messageDebug(`warp command used, awaiting warp-point teleport ignore`, false);
-                pendingWarpIgnore = true;
-                if (pendingWarpIgnoreTimer) clearTimeout(pendingWarpIgnoreTimer);
-                pendingWarpIgnoreTimer = setTimeout(() => {
-                    pendingWarpIgnore = false;
-                    pendingWarpIgnoreTimer = null;
-                }, WARP_IGNORE_TIMEOUT_MS);
-            }
+        register('packetSent', (packet, event) => {
+            if (!this.isActive() || event.isCancelled()) return;
+            if (packet.command().toLowerCase().startsWith('warp')) this.lastCommandTime = System.nanoTime() / 1_000_000;
         }).setFilteredClass(ServerboundChatCommandPacket);
     }
 
-    shouldIgnoreWarpTeleport(x, y, z) {
-        if (!pendingWarpIgnore) return false;
-
-        const isWarpPointTeleport = PathConfig.WARP_POINTS_DATA.some((warpPoint) => {
-            const dx = x - warpPoint.x;
-            const dy = y - warpPoint.y;
-            const dz = z - warpPoint.z;
-            return dx * dx + dy * dy + dz * dz <= WARP_IGNORE_RADIUS_SQ;
-        });
-
-        if (!isWarpPointTeleport) return false;
-
-        pendingWarpIgnore = false;
-        if (pendingWarpIgnoreTimer) {
-            clearTimeout(pendingWarpIgnoreTimer);
-            pendingWarpIgnoreTimer = null;
-        }
-        return true;
+    isWarpPoint({ x, y, z }) {
+        return PathConfig.WARP_POINTS_DATA.some((point) => (x - point.x) ** 2 + (y - point.y) ** 2 + (z - point.z) ** 2 <= WARP_IGNORE_RADIUS_SQ);
     }
 
     _isTeleportItemHeld(hand) {
@@ -84,13 +54,17 @@ class TeleportFailsafe extends Failsafe {
     }
 
     _shouldDisableTeleport(correction) {
-        const commandAge = correction.receivedAt - lastCommandTime;
-        if (commandAge >= 0 && commandAge < 1000) {
-            this._setDisabled(750);
-            return true;
+        const commandAge = correction.receivedAt - this.lastCommandTime;
+        if (commandAge >= 0 && commandAge < WARP_IGNORE_TIMEOUT_MS) {
+            const arrived = this.isWarpPoint(correction.to);
+            if (arrived) this.lastCommandTime = -Infinity;
+            if (commandAge < 1000 || arrived) {
+                this._setDisabled(750);
+                return true;
+            }
         }
 
-        const itemUseAge = correction.receivedAt - lastTeleportItemUseTime;
+        const itemUseAge = correction.receivedAt - this.lastTeleportItemUseTime;
         const recentItemUse = itemUseAge >= 0 && itemUseAge < 1000;
         if (recentItemUse && ((correction.yawDiff < 30 && correction.pitchDiff < 30) || this._isAlongLookVector(correction))) {
             this._setDisabled(500);
@@ -102,57 +76,45 @@ class TeleportFailsafe extends Failsafe {
 
     handleCorrection(correction) {
         if (this.disabled) return;
-        const { to, settings } = correction;
-        if (this._shouldDisableTeleport(correction) || this.shouldIgnoreWarpTeleport(to.x, to.y, to.z)) return;
-        if (to.x === 0 && to.y === 0 && to.z === 0) return this.handleNullPacket(to.x, to.y, to.z);
+        if (this._shouldDisableTeleport(correction)) return;
+        const { from, to, distance, settings } = correction;
+        const { x: toX, y: toY, z: toZ } = to;
+        if (toX === 0 && toY === 0 && toZ === 0) {
+            this.schedule(null, (runs) =>
+                FailsafeUtils.reportTrigger({
+                    runs,
+                    type: 'TP',
+                    reason: 'Null teleport packet received. No action required.',
+                    infoOnly: true,
+                    details: { isNullPacket: true, toX, toY, toZ },
+                })
+            );
+            return;
+        }
 
-        const scheduledAt = Date.now();
-        setTimeout(() => {
-            if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil) return;
-            this.onTrigger(correction);
-        }, this._getReactionDelay(settings));
-    }
-
-    handleNullPacket(x, y, z) {
-        Chat.messageFailsafe('&c&lNULL PACKET DETECTED, DO NOT REACT!', false);
-        FailsafeUtils.reportTrigger({
-            type: 'TP',
-            reason: `Null teleport packet received at ${x}, ${y}, ${z}.`,
-            intensity: 0,
-            details: { isNullPacket: true, toX: x, toY: y, toZ: z },
+        const details = Object.freeze({ isNullPacket: false, fromX: from.x, fromY: from.y, fromZ: from.z, toX, toY, toZ, distance });
+        // Portal travel can finish before the delayed report. Check the route while it is still active.
+        const runs = MacroState.getFailsafeRuns();
+        const expected = new Set();
+        const recipients = runs.filter((run) => {
+            if (!expected.has(run.parent)) {
+                try {
+                    // Rhino loses the macro receiver on optional method calls.
+                    const isExpectedTeleport = run.module.isExpectedTeleport;
+                    if (typeof isExpectedTeleport !== 'function' || !isExpectedTeleport.call(run.module, details)) return true;
+                } catch (error) {
+                    console.error(`Error in ${run.module.name}.isExpectedTeleport: ${error}`);
+                    return true;
+                }
+            }
+            expected.add(run);
+            return false;
         });
-        FailsafeUtils.sendFailsafeEmbed('TP', 'very high - null packet', `You just recieved a null packet to ${x}, ${y}, ${z}!`, 16711680);
-    }
-
-    onTrigger(correction) {
-        const { from, to, distance: dist } = correction;
-        const { x: fX, y: fY, z: fZ } = from;
-        const { x: nX, y: nY, z: nZ } = to;
-        const { pressure, severity, color } = TELEPORT_TIERS.find((t) => dist < t.threshold);
-        const intensity = reportCorrection(correction, pressure, `Server teleported you ${dist.toFixed(1)} blocks.`, {
-            isNullPacket: false,
-            fromX: fX,
-            fromY: fY,
-            fromZ: fZ,
-            toX: nX,
-            toY: nY,
-            toZ: nZ,
-            distance: dist,
-        });
-        if (!intensity) return;
-
-        Chat.messageFailsafe(`&l&cTeleport Detected!`, false);
-        Chat.messageFailsafe(`&c&lFrom: &r&7${fX.toFixed(2)}&f, &7${fY.toFixed(2)}&f, &7${fZ.toFixed(2)}&f`, false);
-        Chat.messageFailsafe(`&c&lTo: &r&7${nX.toFixed(2)}&f, &7${nY.toFixed(2)}&f, &7${nZ.toFixed(2)}&f`, false);
-        Chat.messageFailsafe(`&c&lTotal Blocks: &r&7${dist.toFixed(1)} &f| &7Intensity +${intensity}`, true);
-
-        FailsafeUtils.sendFailsafeEmbed(
-            'TP',
-            severity,
-            `**From:** ${fX.toFixed(2)} | ${fY.toFixed(2)} | ${fZ.toFixed(2)}
-             **To:** ${nX.toFixed(2)} | ${nY.toFixed(2)} | ${nZ.toFixed(2)}
-             **Distance:** ${dist.toFixed(1)} blocks`,
-            color
+        const pressure = distance < 1 ? 5 : distance < 2 ? 10 : distance < 3 ? 20 : 50;
+        this.schedule(
+            settings,
+            (targets) => reportCorrection(correction, pressure, `Server teleported you ${distance.toFixed(1)} blocks.`, details, targets),
+            recipients
         );
     }
 }

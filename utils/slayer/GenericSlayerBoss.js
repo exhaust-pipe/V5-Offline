@@ -3,6 +3,7 @@ import Pathfinder from '../pathfinder/PathFinder';
 import { Aote } from '../pathfinder/PathWalker/PathAote';
 import { ensureHeldSlot } from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
+import { sameEntityInstance } from '../Utils';
 import { SlayerGear } from './SlayerGear';
 import { MeleeMovement } from './SlayerMovement';
 import { setSneak, SlayerTerrain } from './SlayerTerrain';
@@ -34,6 +35,7 @@ export class GenericSlayerBoss {
         this.terrain = new SlayerTerrain((point) => this.isMeleeStepSafe(point));
         if (config.extraMovement) this.meleeMovement = new MeleeMovement(config, (point) => this.isSpacingStepSafe(point));
         this.combatOptions = {
+            owner: config.owner,
             rotation: config.bossRotation,
             roam: false,
             allowWarpStarts: false,
@@ -202,7 +204,7 @@ export class GenericSlayerBoss {
     tick() {
         const previous = this.target;
         const targets = this.getTargets();
-        if (this.target !== previous) {
+        if (!sameEntityInstance(this.target, previous)) {
             this.terrain.reset();
             this.meleeMovement?.reset();
         }
@@ -217,7 +219,7 @@ export class GenericSlayerBoss {
         this.terrain.reset();
         this.gear.pending = null;
         this.meleeMovement?.reset();
-        CombatBot.toggle(false, true);
+        if (CombatBot.failsafeRun?.parent?.module === this.config.owner) CombatBot.toggle(false, true);
     }
 
     stop() {

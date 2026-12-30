@@ -25,20 +25,11 @@ class ZombieSlayer extends HubSlayerMacro {
         this.survival = option('T5 Survival', 'Dodge TNT and evacuate Thermonuclear. Turn off to use the previous T5 strategy.', true);
         this.diagnostics = option('T5 Diagnostics', 'Save local fight summaries and recent movement to V5Config/ZombieT5.jsonl.', false);
 
-        this.t5Events = [
-            register('packetReceived', (packet) => {
-                const tracker = this.bossModule?.tracker;
-                if (tracker) tracker.blockUpdate(packet.getPos(), packet.getBlockState());
-            })
-                .setFilteredClass(ClientboundBlockUpdatePacket)
-                .unregister(),
-            register('packetReceived', (packet) => {
-                const tracker = this.bossModule?.tracker;
-                if (tracker) packet.runUpdates((pos, state) => tracker.blockUpdate(pos, state));
-            })
-                .setFilteredClass(ClientboundSectionBlocksUpdatePacket)
-                .unregister(),
-        ];
+        this.t5Events = [ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket].map((type) =>
+            register('packetReceived', (packet) => this.handleBossBlocks(packet))
+                .setFilteredClass(type)
+                .unregister()
+        );
     }
 
     onEnable() {

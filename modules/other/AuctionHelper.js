@@ -19,7 +19,14 @@ class AuctionHelper extends ModuleBase {
             this.auto2Day = !!value;
             if (!this.auto2Day) this.selectingDuration = false;
         });
-        this.addToggle('Quick Create', (value) => (this.quickCreate = !!value));
+        this.addToggle('Quick Create', (value) => {
+            this.quickCreate = !!value;
+            if (!this.quickCreate) this.lastBinConfirmAt = 0;
+        });
+        register('worldUnload', () => {
+            this.selectingDuration = false;
+            this.lastBinConfirmAt = 0;
+        });
         this.when(
             () => this.auto2Day || this.quickCreate,
             'tick',

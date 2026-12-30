@@ -1,3 +1,4 @@
+import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { MacroState } from '../../utils/MacroState';
 import { Mouse } from '../../utils/Ungrab';
@@ -90,7 +91,7 @@ class AfkMacro extends ModuleBase {
         if (!parent || this.enabled) return false;
         this.parent = parent;
         this.allowManualStop = allowManualStop;
-        this.toggle(true, true, 'parent');
+        this.toggle(true, parent, 'parent');
         return this.enabled;
     }
 
@@ -189,6 +190,13 @@ class AfkMacro extends ModuleBase {
         this.scheduleAction();
         Mouse.ungrab();
         this.message('&aEnabled');
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        if (isMovementCorrection(event) || (event.type === 'Repeated Death' && event.details.count >= 3)) {
+            this.stopForFailsafe(event.reason, event.type);
+        }
     }
 
     onDisable() {

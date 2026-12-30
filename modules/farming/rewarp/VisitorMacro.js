@@ -3,8 +3,9 @@ import { chat } from '../../../utils/Chat';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { clickItem, clickSlot, closeInventory, findFirstItem } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
-import { ScheduleTask } from '../../../utils/ScheduleTask';
+import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
 import { readVisitors } from '../../../utils/TabListUtils';
+import { isLoadedEntity } from '../../../utils/Utils';
 import { farmingDelays } from '../FarmingDelays';
 import { rewarpSettings } from './RewarpSettings';
 
@@ -108,31 +109,40 @@ class VisitorMacro {
         const entity = this.findVisitor(target);
         if (!entity) return;
 
-        const dx = entity.getX() - Player.getX();
-        const dy = entity.getY() - Player.getY();
-        const dz = entity.getZ() - Player.getZ();
-        const distanceSq = dx * dx + dy * dy + dz * dz;
-        if (distanceSq > 15 ** 2) return;
-        if (distanceSq > INTERACT_DISTANCE ** 2) return this.pathTo(entity);
+        const distance = entity.distanceTo(Player.getX(), Player.getY(), Player.getZ());
+        if (distance > 15) return;
+        if (distance > INTERACT_DISTANCE) return this.pathTo(entity);
         if (Rotations.active) return;
 
         const aimPoint = Rotations.getAimPoint(entity);
-        if (!aimPoint) return this.retry(STATES.SEEKING);
+        if (!aimPoint || !Rotations.lookAtVector(aimPoint)) return this.retry(STATES.SEEKING);
 
         this.transition(STATES.OPENING, OPEN_TIMEOUT_MS);
-        Rotations.lookAtVector(aimPoint);
-        Rotations.onComplete(() => {
-            if (!this.running || this.state !== STATES.OPENING) return;
+        const clickVisitor = this.guardStep(() => {
+            if (Client.isInGui()) return false;
+            if (!isLoadedEntity(entity) || entity.distanceTo(Player.getX(), Player.getY(), Player.getZ()) > INTERACT_DISTANCE) {
+                this.retry(STATES.SEEKING);
+                return false;
+            }
             Client.leftClick();
-            if (!this.firstSeek) return;
+            return true;
+        });
+        Rotations.onComplete(() => {
+            if (!clickVisitor() || !this.firstSeek) return;
             this.firstSeek = false;
-            ScheduleTask(farmingDelays.ticks('visitorDoubleClick'), () => {
-                if (this.running) Client.leftClick();
-            });
+            ScheduleTask(farmingDelays.ticks('visitorDoubleClick'), clickVisitor);
+        });
+    }
+
+    guardStep(callback) {
+        const step = this.step;
+        return guardWorldCallback((...args) => {
+            if (this.running && this.step === step) return callback(...args);
         });
     }
 
     transition(state, delay = 0) {
+        this.step = {};
         this.state = state;
         this.nextActionAt = Date.now() + delay;
     }
@@ -145,20 +155,19 @@ class VisitorMacro {
         const expected = cleanText(target).toLowerCase();
         return World.getAllEntities().find((entity) => {
             const name = cleanText(entity.getName?.()).toLowerCase();
-            return name && (name.includes(expected) || expected.includes(name));
+            return name && (name.includes(expected) || expected.includes(name)) && isLoadedEntity(entity);
         });
     }
 
     pathTo(entity) {
         if (Pathfinder.isPathing()) return;
 
-        const visitorIndex = this.visitorIndex;
-        this.state = STATES.PATHING;
+        this.transition(STATES.PATHING);
         Pathfinder.resetPath();
-        Pathfinder.findPath([[Math.floor(entity.getX()), Math.floor(entity.getY()) - 1, Math.floor(entity.getZ())]], () => {
-            if (!this.running || this.state !== STATES.PATHING || this.visitorIndex !== visitorIndex) return;
-            this.retry(STATES.SEEKING);
-        });
+        Pathfinder.findPath(
+            [[Math.floor(entity.getX()), Math.floor(entity.getY()) - 1, Math.floor(entity.getZ())]],
+            this.guardStep(() => this.retry(STATES.SEEKING))
+        );
     }
 
     checkOffer() {
@@ -195,13 +204,16 @@ class VisitorMacro {
         const item = this.requiredItems.shift();
         if (!item) return this.transition(STATES.SEEKING);
 
-        this.state = STATES.BUYING;
-        const visitorIndex = this.visitorIndex;
-        bazaarUtil.buy(item.name, item.count, rewarpSettings.maxVisitorPrice, (success) => {
-            if (!this.running || this.state !== STATES.BUYING || this.visitorIndex !== visitorIndex) return;
-            if (!success) return this.handlePurchaseFailure();
-            this.buyNextItem();
-        });
+        this.transition(STATES.BUYING);
+        bazaarUtil.buy(
+            item.name,
+            item.count,
+            rewarpSettings.maxVisitorPrice,
+            this.guardStep((success) => {
+                if (!success) return this.handlePurchaseFailure();
+                this.buyNextItem();
+            })
+        );
     }
 
     handlePurchaseFailure() {

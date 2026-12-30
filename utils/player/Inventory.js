@@ -1,9 +1,16 @@
 import { chat } from '../Chat';
+import { DataComponents } from '../Constants';
 import { ServerboundContainerClosePacket } from '../Packets';
-import { ScheduleTask } from '../ScheduleTask';
+import { guardWorldCallback, ScheduleTask } from '../ScheduleTask';
 import { Rotations } from './Rotations';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
+
+export function toolId(item) {
+    if (!item) return null;
+    const data = item.toMC().get(DataComponents.CUSTOM_DATA);
+    return String(data?.copyTag()?.getStringOr('id', '') || item.getType().getRegistryName());
+}
 
 export function getAbilityCosts(item) {
     const lore = (item?.getLore() || [])
@@ -97,8 +104,12 @@ export function closeInventory() {
     }
 }
 
-export function setItemSlot(slot) {
-    if (slot >= 0 && slot <= 8 && Player.getHeldItemIndex() !== slot) ScheduleTask(() => Player.setHeldItemIndex(slot));
+export function setItemSlot(slot, owner = null) {
+    if (!(slot >= 0 && slot <= 8) || Player.getHeldItemIndex() === slot) return;
+    const select = () => {
+        if (Player.getPlayer() && (typeof owner !== 'function' || owner())) Player.setHeldItemIndex(slot);
+    };
+    ScheduleTask(owner && typeof owner !== 'function' ? owner.guardCallback(select) : guardWorldCallback(select));
 }
 
 // Combat needs a full tick between selecting a slot and using it, without leaving queued swaps after a phase change.

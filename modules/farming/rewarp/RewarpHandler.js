@@ -51,11 +51,19 @@ class RewarpHandler {
     }
 
     stop() {
+        this.phase = null;
+        this.task = null;
         autoSell.stop();
         visitorMacro.stop();
         philipMacro.stop();
         pestKiller.stop();
         if (this.returnStarted && Pathfinder.isPathing()) Pathfinder.resetPath();
+        this.returnStarted = false;
+        this.returnResult = null;
+    }
+
+    get expectsGui() {
+        return this.phase === PHASES.RUNNING && (this.task === visitorMacro || this.task === philipMacro || this.task === autoSell);
     }
 
     tick(player) {
@@ -112,10 +120,16 @@ class RewarpHandler {
         }
         if (this.returnStarted) return;
 
-        this.returnStarted = true;
+        const request = (this.returnStarted = {});
         const point = this.rewarpStartPoint;
         const savedPosition = [Math.floor(point.x), Math.floor(point.y), Math.floor(point.z)];
-        Pathfinder.findPath([savedPosition, [savedPosition[0], savedPosition[1] + 1, savedPosition[2]]], (success) => (this.returnResult = success), true);
+        Pathfinder.findPath(
+            [savedPosition, [savedPosition[0], savedPosition[1] + 1, savedPosition[2]]],
+            this.macro.guardCallback((success) => {
+                if (this.returnStarted === request && this.phase === PHASES.RETURNING) this.returnResult = success;
+            }),
+            true
+        );
     }
 
     rewarp(player) {

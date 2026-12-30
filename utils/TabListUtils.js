@@ -36,6 +36,25 @@ export function resetAreaCache() {
     areaLastChecked = 0;
 }
 
+let resumeReadyAt = 0;
+register('worldLoad', () => {
+    resetAreaCache();
+    resumeReadyAt = Date.now() + AREA_CACHE_MS;
+});
+
+export function getAreaOrDimension(resuming = false) {
+    const world = World.getWorld();
+    if (!world) return null;
+    if (resuming) {
+        const player = Player.getPlayer();
+        if (!player || !player.isAlive() || Date.now() < resumeReadyAt || Client.isInGui()) return null;
+    }
+    const area = getArea();
+    // Different islands can share a dimension while the server is still populating the tab list.
+    if (area === 'unknown' && !Server.isSingleplayer()) return null;
+    return `${Server.getIP()}|${area === 'unknown' ? world.dimension() : area}`;
+}
+
 export function hasCookie() {
     const now = Date.now();
     if (now - cookieLastChecked < COOKIE_CACHE_MS) return hasCookieBuff;

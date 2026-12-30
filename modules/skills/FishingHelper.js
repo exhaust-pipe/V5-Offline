@@ -1,13 +1,16 @@
-import { ArmorStandEntity, BP, MobEntity, PlayerEntity } from '../../utils/Constants';
+import { ArmorStandEntity, BP, IS_MC_26_3, MCHand, MobEntity, PlayerEntity } from '../../utils/Constants';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ClientboundSetEntityMotionPacket } from '../../utils/Packets';
+import { ClientboundSetEntityMotionPacket, ServerboundUseItemPacket } from '../../utils/Packets';
 import { Mouse } from '../../utils/Ungrab';
-import { randomFloat, randomInt } from '../../utils/Utils';
-import { clickSlot, getGuiName } from '../../utils/player/Inventory';
+import { isLoadedEntity, randomFloat, randomInt } from '../../utils/Utils';
+import { clickSlot, getGuiName, toolId } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 
 const MAX_HOOK_OFFSET_SQ = 1.2 ** 2;
 const GROUND_MISS_TICKS = 61;
+const HOOK_SPAWN_TIMEOUT_MS = 3000;
+const isRod = (item) => item?.getType()?.getRegistryName() === 'minecraft:fishing_rod';
 const rodDelay = () => randomInt(2, 5) * 50;
 const sampleDelay = ({ low, high }, unit = 1) => randomInt(low * unit, high * unit);
 
@@ -18,9 +21,7 @@ function isAliveByLabel(entity) {
 }
 
 function isLiveMob(world, target) {
-    if (!(target instanceof net.minecraft.world.entity.LivingEntity) || target.isRemoved() || target.isDeadOrDying()) return false;
-    const entity = world.getEntity(target.getId());
-    if (!entity || !entity.equals(target)) return false;
+    if (!(target instanceof net.minecraft.world.entity.LivingEntity) || !isLoadedEntity(target)) return false;
     if (target instanceof PlayerEntity && target.getUUID().version() !== 2) return false;
 
     const alive = isAliveByLabel(target);
@@ -44,8 +45,8 @@ function inLiquid(world, hook) {
 }
 
 class HookCheck {
-    constructor(id) {
-        this.id = id;
+    constructor(hook) {
+        this.hook = hook;
         this.path = [];
         this.offPathTicks = 0;
         this.corrections = 0;
@@ -147,20 +148,36 @@ class FishingHelper extends ModuleBase {
         this.slugfishWaitTime.visible = false;
 
         this.on('tick', () => this.tick());
+        this.on('packetSent', (packet, event) => {
+            if (!this.castRequestedUntil || Date.now() > this.castRequestedUntil || event.isCancelled()) return;
+            const hand = IS_MC_26_3 ? packet.hand() : packet.getHand();
+            if (hand !== MCHand.MAIN_HAND || Player.getPlayer()?.fishing || !isRod(Player.getHeldItem())) return;
+            this.castRequestedUntil = 0;
+            this.castSentAt = Date.now();
+        }).setFilteredClass(ServerboundUseItemPacket);
         this.on('packetReceived', (packet) => {
-            if (!this.rodCheck.enabled || packet.id() !== Player.getPlayer()?.fishing?.getId()) return;
+            if (!this.rodCheck.enabled) return;
+            const hook = Player.getPlayer()?.fishing;
+            if (!hook || packet.id() !== hook.getId()) return;
             const motion = packet.movement();
-            if (motion.lengthSqr()) this.getHookCheck(packet.id()).serverMotion = motion;
+            if (motion.lengthSqr()) this.getHookCheck(hook).serverMotion = motion;
         }).setFilteredClass(ClientboundSetEntityMotionPacket);
     }
 
     resetChecks() {
         this.check = null;
         this.groundMisses = 0;
+        this.resetCasts();
     }
 
-    getHookCheck(id) {
-        if (this.check?.id !== id) this.check = new HookCheck(id);
+    resetCasts() {
+        this.castRequestedUntil = 0;
+        this.castSentAt = 0;
+        this.missingHooks = 0;
+    }
+
+    getHookCheck(hook) {
+        if (this.check?.hook !== hook) this.check = new HookCheck(hook);
         return this.check;
     }
 
@@ -203,11 +220,11 @@ class FishingHelper extends ModuleBase {
     hasBite(world, hook) {
         for (const stand of world.getEntitiesOfClass(ArmorStandEntity, hook.getBoundingBox().inflate(2))) {
             if (hook.distanceToSqr(stand) >= 4 || !stand.getName().getString().includes('!!!')) continue;
-            if (stand.getId() === this.lastBiteId) return false;
-            this.lastBiteId = stand.getId();
+            if (stand === this.lastBite) return false;
+            this.lastBite = stand;
             return true;
         }
-        this.lastBiteId = null;
+        this.lastBite = null;
         return false;
     }
 
@@ -216,8 +233,7 @@ class FishingHelper extends ModuleBase {
         const bite = now >= biteStartAt && this.hasBite(world, hook);
         if (!bite && isLiveMob(world, target)) {
             // Give the death update at least one tick to arrive, even with zero reaction delay.
-            const previousTarget = this.mobHit?.target;
-            if (!previousTarget || previousTarget.getId() !== target.getId()) {
+            if (this.mobHit?.target !== target) {
                 this.mobHit = { target, at: now + Math.max(50, sampleDelay(this.reelDelay.value)) };
             }
             if (now >= this.mobHit.at) this.groundMisses = 0;
@@ -229,14 +245,14 @@ class FishingHelper extends ModuleBase {
             this.groundMisses = 0;
         } else {
             if (!this.rodCheck.enabled) return null;
-            const check = this.getHookCheck(hook.getId());
+            const check = this.getHookCheck(hook);
             if (inLiquid(world, hook)) {
                 check.groundTicks = 0;
                 check.offPathTicks = 0;
                 this.groundMisses = 0;
                 return null;
             }
-            if (check.offPath(hook, target)) return this.stop('Abnormal fishing hook trajectory');
+            if (check.offPath(hook, isLoadedEntity(target) ? target : null)) return this.stop('Abnormal fishing hook trajectory');
             check.groundTicks = hook.onGround() ? check.groundTicks + 1 : 0;
             if (check.groundTicks < GROUND_MISS_TICKS) return null;
             if (check.groundTicks === GROUND_MISS_TICKS && ++this.groundMisses > 3) return this.stop('Four casts landed on the ground');
@@ -253,10 +269,10 @@ class FishingHelper extends ModuleBase {
     }
 
     getRodActionAt(world, hook, now) {
-        const id = hook?.getId() ?? null;
-        if (this.hookId !== id) {
-            this.hookId = id;
+        if (this.hook !== hook) {
+            this.hook = hook;
             if (hook) {
+                if (this.check?.hook !== hook) this.check = null;
                 this.reelAt = null;
                 this.castAt = null;
                 this.bobberActiveAt = now;
@@ -286,8 +302,9 @@ class FishingHelper extends ModuleBase {
             swap.at = now + 250 + rodDelay();
             return;
         }
-        if (getGuiName()?.includes('Pets')) clickSlot(swap.slot);
-        else if (now - swap.at < 1500) return;
+        if (getGuiName()?.includes('Pets')) {
+            if (clickSlot(swap.slot)) this.petMenuUntil = now + 1500;
+        } else if (now - swap.at < 1500) return;
         this.petSwap = null;
     }
 
@@ -296,21 +313,49 @@ class FishingHelper extends ModuleBase {
         const world = World.getWorld();
         if (!player || !world) return;
         const now = Date.now();
-        const hook = player.fishing;
-        const actionAt = this.getRodActionAt(world, hook, now);
+        const fishing = player.fishing;
+        const hook = isLoadedEntity(fishing) ? fishing : null;
+        if (!hook) this.lastBite = null;
+        const inGui = Client.isInGui();
+        const petsOpen = inGui && (this.petSwap?.opened || now < this.petMenuUntil) && getGuiName()?.includes('Pets');
+        const unexpected = this.checkUnexpectedGui(inGui && !Client.isInChat() && !petsOpen);
         if (!this.enabled) return;
-        this.updateTurn(now);
-        if (this.petSwap || Client.isInGui()) {
-            // Keep the bite ID consumed so a missed bite cannot fire when the GUI closes.
+        const watchCast = !hook && (!inGui || petsOpen) && this.isFailsafeEnabled('Failed Rod Cast') && this.isFailsafeNetworkStable();
+        if (!watchCast) this.resetCasts();
+        if (this.petSwap || inGui) {
+            // Consume missed bites without evaluating hook trajectory while a menu is open.
+            if (hook) this.hasBite(world, hook);
+            this.check = null;
             this.reelAt = null;
             this.mobHit = null;
             this.rodIdleSince = null;
-            if (this.petSwap) this.updatePetSwap(now);
+            if (unexpected) this.stopTurn();
+            else if (this.petSwap) this.updatePetSwap(now);
             return;
         }
 
+        const held = Player.getHeldItem();
+        const rod = isRod(held);
+        const slot = Player.getHeldItemIndex();
+        if (rod && !this.rod) this.rod = { slot, id: toolId(held) };
+        const valid = slot !== this.rod?.slot || !this.isFailsafeEnabled('Item Change') || (rod && toolId(held) === this.rod.id);
+        if (this.checkFailsafeTool(valid, 'Fishing rod changed in its original slot') || !rod) {
+            this.resetCasts();
+            this.stopTurn();
+            return;
+        }
+        const actionAt = this.getRodActionAt(world, hook, now);
+        if (!this.enabled) return;
+        if (this.castSentAt && now - this.castSentAt >= HOOK_SPAWN_TIMEOUT_MS) {
+            this.castSentAt = 0;
+            if (++this.missingHooks === 4) {
+                this.emitFailsafe('Failed Rod Cast', 'Four casts produced no fishing bobber', { count: this.missingHooks, timeoutMs: HOOK_SPAWN_TIMEOUT_MS });
+                if (!this.enabled) return;
+            }
+        }
+        this.updateTurn(now);
         if (actionAt == null || now < actionAt) return;
-        if (Player.getHeldItem()?.getType()?.getRegistryName() !== 'minecraft:fishing_rod') return;
+        if (watchCast) this.castRequestedUntil = now + 1000;
         Client.rightClick();
         this.rodIdleSince = now;
         if (hook) return this.scheduleRecast(now);
@@ -320,26 +365,41 @@ class FishingHelper extends ModuleBase {
     }
 
     onFailsafeTrigger(event) {
-        if (!this.enabled || event.type === 'Player Grief' || event.type === 'Chat Mention') return;
-        this.stop(event.reason || event.type);
+        if (!this.enabled) return;
+        if (isDirectExit(event) || (event.scope === 'global' && event.type === 'Repeated Death')) {
+            return this.stop(event.reason || event.type, event.type);
+        }
+        if (event.infoOnly) return;
+        if (event.scope === 'local') {
+            if (event.type === 'Failed Rod Cast' || (event.type === 'GUI Open' && event.details.timedOut)) {
+                this.stop(event.reason, event.type);
+            }
+            return;
+        }
+        if (isMovementCorrection(event)) {
+            this.stop(event.reason || event.type, event.type);
+        }
     }
 
-    stop(reason) {
+    stop(reason, type = 'Rod macro check') {
         this.stopReason = reason;
-        this.toggle(false, this.isParentManaged, 'failsafe');
+        this.stopForFailsafe(reason, type);
     }
 
     onEnable() {
         this.startYaw = Player.getYaw();
         this.startPitch = Player.getPitch();
         this.syncAngleLock();
-        this.hookId = null;
+        this.hook = null;
         this.mobHit = null;
-        this.lastBiteId = null;
+        this.lastBite = null;
         this.reelAt = null;
         this.rodIdleSince = null;
         this.castAt = Date.now() + rodDelay();
+        const held = Player.getHeldItem();
+        this.rod = isRod(held) ? { slot: Player.getHeldItemIndex(), id: toolId(held) } : null;
         this.petSwap = null;
+        this.petMenuUntil = 0;
         this.resetChecks();
         this.message('&aEnabled');
         Client.setKey('shift', false);
@@ -348,6 +408,8 @@ class FishingHelper extends ModuleBase {
     onDisable() {
         this.syncAngleLock();
         this.resetChecks();
+        this.hook = null;
+        this.lastBite = null;
         this.mobHit = null;
         this.reelAt = null;
         this.rodIdleSince = null;

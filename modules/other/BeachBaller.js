@@ -1,11 +1,13 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { ArmorStandEntity, DataComponents, Vec3d } from '../../utils/Constants';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { calculateDistance, getDistanceToPlayer } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
+import { getLoadedEntity, isLoadedEntity } from '../../utils/Utils';
 
 const SMALL_BEACHBALL_BASE64 =
     'ewogICJ0aW1lc3RhbXAiIDogMTczNjQyNzQ4ODAwNCwKICAicHJvZmlsZUlkIiA6ICIzN2JhNjRkYzkxOTg0OGI4YjZhNDdiYTg0ZDgwNDM3MCIsCiAgInByb2ZpbGVOYW1lIiA6ICJTb3lLb3NhIiwKICAic2lnbmF0dXJlUmVxdWlyZWQiIDogdHJ1ZSwKICAidGV4dHVyZXMiIDogewogICAgIlNLSU4iIDogewogICAgICAidXJsIiA6ICJodHRwOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlLzJhZGY5ZDcxMzY3Y2Q2ZTUwNWZiNDhjYWFhNWFjZGNkZmYyYTA5ZjY2YzQ4OGRhZjA0ZDA0NWVlMGJmNTI4ZTEiLAogICAgICAibWV0YWRhdGEiIDogewogICAgICAgICJtb2RlbCIgOiAic2xpbSIKICAgICAgfQogICAgfQogIH0KfQ==';
@@ -36,6 +38,7 @@ class Beachballer extends ModuleBase {
             tooltip: 'Bounces beach balls and returns to start position at 40 bounces',
             theme: '#ffb347',
             isMacro: true,
+            autoDisableOnWorldUnload: true,
         });
         this.bindToggleKey();
 
@@ -46,6 +49,7 @@ class Beachballer extends ModuleBase {
         this.startPos = [0, 0, 0];
         this.state = States.WAITING;
         this.trackedBall = null;
+        this.missingBallUUID = null;
 
         this.trailHistory = [];
         this.predictedPath = [];
@@ -152,16 +156,33 @@ class Beachballer extends ModuleBase {
         return OverlayManager.getTrackedValue(this.oid, 'totalBallsBounced', 0);
     }
 
-    updateTrajectory() {
-        if (!this.trackedBall || this.trackedBall.isDead()) {
-            this.trailHistory = [];
-            this.predictedPath = [];
-            this.landingPoint = null;
-            this.lastVelocityY = 0;
-            this.ballDescending = false;
-            this.trajectoryToken++;
-            return;
+    resetTrajectory() {
+        this.trailHistory = [];
+        this.predictedPath = [];
+        this.landingPoint = null;
+        this.lastVelocityY = 0;
+        this.ballDescending = false;
+        this.trajectoryToken++;
+    }
+
+    refreshTrackedBall() {
+        if (this.trackedBall) {
+            if (isLoadedEntity(this.trackedBall)) return;
+            this.missingBallUUID = this.trackedBall.getUUID();
+            this.trackedBall = null;
+            this.resetTrajectory();
         }
+        if (!this.missingBallUUID) return;
+        const ball = getLoadedEntity(this.missingBallUUID);
+        if (ball?.toMC() instanceof ArmorStandEntity && this.isBeachBall(ball.getStackInSlot(5))) {
+            this.trackedBall = ball;
+            this.missingBallUUID = null;
+        }
+    }
+
+    updateTrajectory() {
+        this.refreshTrackedBall();
+        if (!this.trackedBall) return;
 
         const currentPos = {
             x: this.trackedBall.getX(),
@@ -176,10 +197,9 @@ class Beachballer extends ModuleBase {
         };
 
         if (this.lastVelocityY > 0 && velocity.y <= 0) {
-            const trackedBall = this.trackedBall;
             const token = ++this.trajectoryToken;
             ScheduleTask(5, () => {
-                if (this.enabled && token === this.trajectoryToken && this.trackedBall === trackedBall && !trackedBall.isDead()) this.ballDescending = true;
+                if (this.enabled && token === this.trajectoryToken && isLoadedEntity(this.trackedBall)) this.ballDescending = true;
             });
         }
         if (velocity.y > 0.1) {
@@ -301,51 +321,43 @@ class Beachballer extends ModuleBase {
     }
 
     handleBounceState() {
-        const hasTrackedBall = this.trackedBall && !this.trackedBall.isDead();
         const hasRecentBounceUpdate = Date.now() - this.bounceTimer < 1500;
 
-        if (hasTrackedBall && this.bounceCount > 0 && this.bounceCount <= 40) {
+        if (this.trackedBall && this.bounceCount > 0 && this.bounceCount <= 40) {
             this.hasActiveRun = true;
         }
 
         if (this.bounceCount >= 40) {
-            const validCompletion = hasTrackedBall && this.hasActiveRun && hasRecentBounceUpdate;
-
-            if (validCompletion) {
+            if (this.hasActiveRun && hasRecentBounceUpdate) {
                 OverlayManager.incrementTrackedValue(this.oid, 'totalBallsBounced');
-                this.setState(States.RETURN);
             }
-
+            this.setState(States.RETURN);
             this.bounceCount = 0;
-            this.hasActiveRun = false;
-            this.trackedBall = null;
             return;
         }
 
-        if (hasTrackedBall) {
-            this.tickCounter = 0;
+        if (!this.trackedBall) {
+            Client.stopMovement();
+            Client.setKey('shift', false);
+            if (++this.tickCounter > 10) this.setState(States.RETURN);
+            return;
+        }
+        this.tickCounter = 0;
 
-            const dx = this.trackedBall.getX() + (this.trackedBall.getX() - this.trackedBall.getLastX()) * 3;
-            const dz = this.trackedBall.getZ() + (this.trackedBall.getZ() - this.trackedBall.getLastZ()) * 3;
-            const ballY = this.trackedBall.getY();
+        const dx = this.trackedBall.getX() + (this.trackedBall.getX() - this.trackedBall.getLastX()) * 3;
+        const dz = this.trackedBall.getZ() + (this.trackedBall.getZ() - this.trackedBall.getLastZ()) * 3;
+        const ballY = this.trackedBall.getY();
 
-            const playerPos = [Player.getX(), Player.getY(), Player.getZ()];
-            const distance = calculateDistance(playerPos, [dx, ballY, dz]);
+        const playerPos = [Player.getX(), Player.getY(), Player.getZ()];
+        const distance = calculateDistance(playerPos, [dx, ballY, dz]);
 
-            Client.setKey('shift', this.holdShift);
+        Client.setKey('shift', this.holdShift);
 
-            if (distance.distanceFlat > 0.5) {
-                setKeysForStraightLineCoords(dx, ballY, dz);
-            }
-            if (distance.distanceFlat < 0.2) {
-                Client.stopMovement();
-            }
-        } else {
-            this.tickCounter++;
-            if (this.tickCounter > 10) {
-                this.setState(States.RETURN);
-                this.trackedBall = null;
-            }
+        if (distance.distanceFlat > 0.5) {
+            setKeysForStraightLineCoords(dx, ballY, dz);
+        }
+        if (distance.distanceFlat < 0.2) {
+            Client.stopMovement();
         }
     }
 
@@ -385,7 +397,7 @@ class Beachballer extends ModuleBase {
             return;
         }
 
-        setItemSlot(ballSlot);
+        setItemSlot(ballSlot, this);
 
         this.tickCounter++;
         if (this.tickCounter % 10 === 0) {
@@ -398,6 +410,7 @@ class Beachballer extends ModuleBase {
         const stands = World.getAllEntitiesOfType(ArmorStandEntity);
 
         for (let element of stands) {
+            if (element.isDead()) continue;
             const ex = element.getX();
             const ey = element.getY();
             const ez = element.getZ();
@@ -416,12 +429,13 @@ class Beachballer extends ModuleBase {
     }
 
     isBeachBall(item) {
+        if (!item) return false;
         try {
             const mcItem = item.toMC();
             const profileType = DataComponents.PROFILE;
 
             const profileComponent = mcItem.get(profileType);
-            const data = profileComponent.partialProfile().toString();
+            const data = profileComponent?.partialProfile()?.toString() || '';
 
             return data.includes(SMALL_BEACHBALL_BASE64) || data.includes(LARGE_BEACHBALL_BASE64);
         } catch (e) {
@@ -437,11 +451,15 @@ class Beachballer extends ModuleBase {
 
         if (newState === States.WAITING || newState === States.RETURN) {
             this.trackedBall = null;
-            this.trailHistory = [];
-            this.predictedPath = [];
-            this.landingPoint = null;
-            this.ballDescending = false;
+            this.missingBallUUID = null;
+            this.resetTrajectory();
         }
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        const displaced = isMovementCorrection(event) && event.type !== 'Velocity' && event.intensity >= 50;
+        if (isDirectExit(event) || displaced || (event.type === 'Repeated Death' && event.intensity >= 50)) this.stopForFailsafe(event.reason, event.type);
     }
 
     onEnable() {
@@ -454,25 +472,16 @@ class Beachballer extends ModuleBase {
         this.setState(States.PLACE);
         this.startPos = [player.getX(), player.getY(), player.getZ()];
         this.trackedBall = null;
-        this.trailHistory = [];
-        this.predictedPath = [];
-        this.landingPoint = null;
-        this.ballDescending = false;
-        this.lastVelocityY = 0;
+        this.missingBallUUID = null;
+        this.resetTrajectory();
         this.hasActiveRun = false;
         ungrab();
         this.message('&aEnabled');
     }
 
     onDisable() {
-        this.trajectoryToken++;
         Client.unpressKeys();
-        this.trackedBall = null;
-        this.state = States.WAITING;
-        this.trailHistory = [];
-        this.predictedPath = [];
-        this.landingPoint = null;
-        this.ballDescending = false;
+        this.setState(States.WAITING);
         regrab();
         this.message('&cDisabled');
     }

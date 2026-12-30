@@ -34,7 +34,12 @@ class CancelInteract extends ModuleBase {
         this.cancelTime = 0;
 
         this.on('playerInteract', (action, pos) => this.onPlayerInteract(action, pos));
+        this.on('worldUnload', () => (this.cancelTime = 0));
         this.on('packetSent', (packet, event) => this.onPacketSent(packet, event)).setFilteredClass(ServerboundUseItemOnPacket);
+    }
+
+    onDisable() {
+        this.cancelTime = 0;
     }
 
     onPlayerInteract(action, pos) {

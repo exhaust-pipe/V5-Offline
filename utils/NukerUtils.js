@@ -9,6 +9,7 @@ const SWING_DELAY = 10;
 export const nukeQueue = [];
 let lastNukeTime = Date.now();
 let tickCounter = 0;
+let swingGuard = null;
 let delay = 0;
 let nukeTick;
 let vanillaBreak = null;
@@ -56,15 +57,15 @@ export function sendBreakPackets(blockPos, facing) {
     Client.sendPacket(createSwingPacket());
 }
 
-export const queueNuke = (blockPos, ticks) => {
-    const count = nukeQueue.push([blockPos, ticks]);
+export const queueNuke = (blockPos, ticks, guard = null) => {
+    const count = nukeQueue.push([blockPos, ticks, guard]);
     syncNukeTick();
     return count;
 };
 
-export const queueVanillaNuke = (blockPos, reach = MAX_REACH_DISTANCE) => {
+export const queueVanillaNuke = (blockPos, reach = MAX_REACH_DISTANCE, guard = null) => {
     if (!World.isLoaded() || !Player.getPlayer() || Client.isInGui() || isVanillaNukeActive()) return nukeQueue.length;
-    const count = nukeQueue.push({ blockPos, reach, vanilla: true });
+    const count = nukeQueue.push({ blockPos, reach, vanilla: true, guard });
     syncNukeTick();
     return count;
 };
@@ -113,6 +114,7 @@ export function nuke(blockPos, ticks = 1) {
     if (!isBlockInRange(blockPos)) return;
     updateDelay(ticks);
     lastNukeTime = Date.now();
+    swingGuard = null;
     tickCounter = ticks;
     syncNukeTick();
     const generation = worldGeneration;
@@ -131,14 +133,17 @@ nukeTick = register('tick', () => {
     if (!World.isLoaded() || !Player.getPlayer()) {
         nukeQueue.length = 0;
         tickCounter = 0;
+        swingGuard = null;
         cancelVanillaNuke(false);
         return;
     }
-    if (Client.isInGui() || Client.getMinecraft().options.keyAttack?.isDown()) cancelVanillaNuke();
+    if (Client.isInGui() || Client.getMinecraft().options.keyAttack?.isDown() || (vanillaBreak?.guard && !vanillaBreak.guard.ready())) cancelVanillaNuke();
     if (vanillaBreak) {
         const state = World.getWorld().getBlockState(vanillaBreak.position);
         const progress = getVanillaBreakProgress(vanillaBreak.position);
         if (!isBlockInRange(vanillaBreak.blockPos, vanillaBreak.reach) || !state.equals(vanillaBreak.state) || progress <= 0) {
+            cancelVanillaNuke();
+        } else if (vanillaBreak.guard && !vanillaBreak.guard.attempt(1 / progress)) {
             cancelVanillaNuke();
         } else {
             vanillaBreak.progress += progress;
@@ -157,15 +162,23 @@ nukeTick = register('tick', () => {
             const position = createBlockPosition(blockPos);
             const facing = closestDirection(position);
             const breakProgress = action.vanilla ? getVanillaBreakProgress(position) : 0;
-            if (!action.vanilla || breakProgress > 0) {
+            const guard = action.vanilla ? action.guard : action[2];
+            if ((!action.vanilla || breakProgress > 0) && (!guard || (guard.ready() && guard.attempt(action.vanilla ? 1 / breakProgress : 0)))) {
                 sendBreakPackets(position, facing);
-                if (action.vanilla) vanillaBreak = { position, blockPos, reach, state: World.getWorld().getBlockState(position), progress: 0 };
-                else tickCounter = action[1];
+                if (action.vanilla) vanillaBreak = { position, blockPos, reach, state: World.getWorld().getBlockState(position), progress: 0, guard };
+                else {
+                    tickCounter = action[1];
+                    swingGuard = guard;
+                }
             }
         }
     } else if (tickCounter > 0) {
-        tickCounter--;
-        Client.sendPacket(createSwingPacket());
+        if (swingGuard && !swingGuard.ready()) tickCounter = 0;
+        else {
+            tickCounter--;
+            Client.sendPacket(createSwingPacket());
+        }
+        if (tickCounter <= 0) swingGuard = null;
     }
     syncNukeTick();
 }).unregister();
@@ -173,6 +186,7 @@ nukeTick = register('tick', () => {
 for (const event of ['worldUnload', 'gameUnload']) {
     register(event, () => {
         worldGeneration++;
+        swingGuard = null;
         nukeQueue.length = 0;
         tickCounter = 0;
         delay = 0;

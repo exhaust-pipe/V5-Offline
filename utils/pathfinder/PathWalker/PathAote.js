@@ -2,7 +2,7 @@ import { chatPathfinder } from '../../Chat';
 import { BP, SnowBlock } from '../../Constants';
 import { wrapTo180 } from '../../Math';
 import { getCurrentMana } from '../../Utils';
-import { findItemInHotbar, setItemSlot } from '../../player/Inventory';
+import { ensureHeldSlot, findItemInHotbar, setItemSlot } from '../../player/Inventory';
 import PathConfig from '../PathConfig';
 import { Jump } from './PathJumps';
 import { isRecovering } from './PathMovement';
@@ -147,7 +147,8 @@ class PathAote {
         }
 
         if (Player.getHeldItemIndex() !== slot) {
-            setItemSlot(slot);
+            const selection = (this.pendingSelection = {});
+            setItemSlot(slot, () => this.pendingSelection === selection);
             this.debug('waiting for slot swap');
             return false;
         }
@@ -445,10 +446,9 @@ class PathAote {
     }
 
     restoreOriginalSlot() {
-        if (this.originalSlot >= 0 && this.originalSlot <= 8) {
-            if (Player.getHeldItemIndex() !== this.originalSlot) {
-                setItemSlot(this.originalSlot);
-            }
+        this.pendingSelection = null;
+        if (this.originalSlot >= 0 && this.originalSlot <= 8 && Player.getPlayer()) {
+            ensureHeldSlot(this.originalSlot);
             if (PathConfig.PATHFINDING_DEBUG) {
                 chatPathfinder(`§7AOTE: restored original slot (${this.originalSlot + 1})`);
             }
@@ -460,6 +460,7 @@ class PathAote {
     }
 
     stop(restoreSlot = true) {
+        this.pendingSelection = null;
         if (restoreSlot) this.restoreOriginalSlot();
 
         this.cooldownTicks = 0;

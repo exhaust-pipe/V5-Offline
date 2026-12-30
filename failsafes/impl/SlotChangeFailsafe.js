@@ -1,4 +1,3 @@
-import { chatFailsafe } from '../../utils/Chat';
 import { ClientboundSetHeldSlotPacket } from '../../utils/Packets';
 import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
@@ -6,38 +5,23 @@ import FailsafeUtils from '../FailsafeUtils';
 class SlotChangeFailsafe extends Failsafe {
     constructor() {
         super();
-        this.settings = FailsafeUtils.getFailsafeSettings('Slot Change');
-        this.registerSlotChangeListeners();
-    }
-
-    registerSlotChangeListeners() {
-        register('packetReceived', (packet) => {
-            if (!this.isActive() || this.disabled) return;
-
-            this.settings = FailsafeUtils.getFailsafeSettings('Slot Change');
-            if (!this.settings.isEnabled) return;
-
-            const currentSlot = Player.getHeldItemIndex() + 1;
-            const newSlot = packet.slot() + 1;
-
-            if (currentSlot === newSlot) return;
-            const scheduledAt = Date.now();
-            setTimeout(() => {
-                if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil) return;
-                this.onTrigger(currentSlot, newSlot);
-            }, this._getReactionDelay(this.settings));
+        register('packetReceived', (packet, event) => {
+            if (!this.isActive() || this.disabled || event.isCancelled()) return;
+            const settings = FailsafeUtils.getFailsafeSettings('Slot Change');
+            if (!settings.isEnabled) return;
+            const fromSlot = Player.getHeldItemIndex() + 1;
+            const toSlot = packet.slot() + 1;
+            if (fromSlot === toSlot) return;
+            this.schedule(settings, (runs) =>
+                FailsafeUtils.reportTrigger({
+                    runs,
+                    type: 'Slot Change',
+                    reason: `Slot changed from ${fromSlot} to ${toSlot}!`,
+                    intensity: 50,
+                    details: { fromSlot, toSlot },
+                })
+            );
         }).setFilteredClass(ClientboundSetHeldSlotPacket);
-    }
-
-    onTrigger(fromSlot, toSlot) {
-        chatFailsafe(`&c&lHeld slot has changed from ${fromSlot} to slot ${toSlot}!`);
-        FailsafeUtils.reportTrigger({
-            type: 'Slot Change',
-            reason: `Slot changed from ${fromSlot} to ${toSlot}!`,
-            intensity: 50,
-            details: { fromSlot, toSlot },
-        });
-        FailsafeUtils.sendFailsafeEmbed('Slot Change', 'high', `Slot changed from ${fromSlot} to ${toSlot}!`, 16744448);
     }
 }
 

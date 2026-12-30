@@ -47,6 +47,13 @@ export const getEtherwarpBlockShape = (target) => {
     return shape && !shape.isEmpty() ? shape : null;
 };
 
+// Packet callbacks can run off the client thread. Match the two possible landing heights without reading world state.
+export const matchesEtherwarpLanding = (target, { toX, toY, toZ }) => {
+    if (!target || Math.hypot(toX - Math.floor(target.x) - 0.5, toZ - Math.floor(target.z) - 0.5) > 0.6) return false;
+    const height = toY - Math.floor(target.y);
+    return Math.abs(height - 1) <= 0.35 || Math.abs(height - 2) <= 0.35;
+};
+
 export const isAtEtherwarpLanding = (target) => {
     if (!target || !Player.getPlayer()) return false;
     const x = Math.floor(Number(target.x));

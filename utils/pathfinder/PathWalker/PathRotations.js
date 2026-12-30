@@ -2,6 +2,7 @@ import { BP, Vec3d } from '../../Constants';
 import { raytraceBlocks } from '../../dependencies/BloomCore/RaytraceBlocks';
 import { Vector3 } from '../../dependencies/BloomCore/Vector3';
 import { MathUtils } from '../../Math';
+import { sameEntityInstance } from '../../Utils';
 import { PathExecutor } from '../PathExecutor';
 import { Spline } from '../PathSpline';
 import { predictXZ } from './PathPrediction';
@@ -715,7 +716,7 @@ class PathRotations {
 
     pathRotations(splineData, entityTarget = null, entityTrackDistance = this.ENTITY_TRACK_DISTANCE, pitchJitter = null) {
         this.pitchJitter = pitchJitter;
-        if (this.entityTarget !== entityTarget) {
+        if (!sameEntityInstance(this.entityTarget, entityTarget)) {
             this.entityBlend = 0;
             this.lastEntityLookPoint = null;
         }

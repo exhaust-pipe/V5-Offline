@@ -1,3 +1,4 @@
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { fastDistance } from '../../utils/Math';
 import { clickItem, clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
@@ -15,7 +16,6 @@ class ExcavatorMacro extends ModuleBase {
             theme: '#c4682b',
             autoDisableOnWorldUnload: false,
             isMacro: true,
-            ignoreFailsafes: true,
         });
 
         this.bindToggleKey();
@@ -65,8 +65,9 @@ class ExcavatorMacro extends ModuleBase {
             },
         ]);
 
+        this.on('worldUnload', () => this.resetExcavator(this.STATES.OPENING));
         this.on('tick', () => {
-            if (this.serverRestartHandled) return;
+            if (this.serverRestartHandled || !World.isLoaded() || !Player.getPlayer()) return;
             this.updateBlacklistedSlots();
 
             if (this.handleAutoTravel()) {
@@ -147,6 +148,14 @@ class ExcavatorMacro extends ModuleBase {
         });
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        const atExcavator = this.state === this.STATES.SETUP || this.inExcavator;
+        if (isDirectExit(event) || event.type === 'Repeated Death' || (atExcavator && isMovementCorrection(event))) {
+            this.stopForFailsafe(event.reason, event.type);
+        }
+    }
+
     onServerRestart() {
         if (area() !== 'Dwarven Mines') return false;
         this.resetExcavator(this.STATES.OPENING);
@@ -180,10 +189,12 @@ class ExcavatorMacro extends ModuleBase {
 
             if (!Pathfinder.isPathing()) {
                 Pathfinder.resetPath();
-                Pathfinder.findPath([[19, 120, 227]], () => {
-                    if (!this.enabled) return;
-                    this.state = this.STATES.OPENING;
-                });
+                Pathfinder.findPath(
+                    [[19, 120, 227]],
+                    this.guardCallback(() => {
+                        this.state = this.STATES.OPENING;
+                    })
+                );
             }
             return true;
         }
@@ -232,7 +243,7 @@ class ExcavatorMacro extends ModuleBase {
         this.state = state;
         this.inExcavator = false;
         this.blacklistedSlots.clear();
-        this.warpCooldownTicks = 0;
+        this.tickCount = this.TICKDELAY;
         Pathfinder.resetPath();
         Rotations.stop();
     }

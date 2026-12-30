@@ -14,17 +14,15 @@ class LeftClickEtherwarp extends ModuleBase {
 
         this.on('tick', () => this.onTick());
         this.on('clicked', (x, y, button, isPressed) => this.onClick(button, isPressed));
+        this.on('worldUnload', () => this.cancelClick());
     }
 
     onTick() {
-        if (Client.isInGui()) return;
-        if (Date.now() - this.clickStart > this.waitDuration) {
-            if (this.hasAspectHeld()) {
-                Client.rightClick();
-                Client.setKey('shift', false);
-                this.clickStart = Infinity;
-            }
-        }
+        if (this.clickStart === Infinity) return;
+        if (Client.isInGui() || !this.hasAspectHeld()) return this.cancelClick();
+        if (Date.now() - this.clickStart <= this.waitDuration) return;
+        Client.rightClick();
+        this.cancelClick();
     }
 
     onClick(button, isPressed) {
@@ -44,6 +42,11 @@ class LeftClickEtherwarp extends ModuleBase {
     }
 
     onDisable() {
+        this.cancelClick();
+    }
+
+    cancelClick() {
+        if (this.clickStart === Infinity) return;
         this.clickStart = Infinity;
         Client.setKey('shift', false);
     }

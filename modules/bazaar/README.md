@@ -1,6 +1,10 @@
 # Bazaar macros
 
-这两个 macro 位于 Bazaar 分类，需要 Cookie Buff 的远程 Bazaar 权限和相应的 sacks。Gemstone Flip 领取 Flawless 宝石还需要物品栏空间。点击和输入分别使用随机延时，默认均为 250–450 ms。界面超时或领取空间不足时停止，不会自动重试下单。
+Bazaar to NPC、Buy Order to Sacks 和 Gemstone Flip 收到全局物品变更、快捷栏切换、死亡或需要处理的位置、朝向、速度修正时，都会停止交易。即使首次死亡计 0 分，交易界面也可能已经失效，因此也会停止。聊天提及和附近玩家提醒不会中断交易。
+
+停止后会取消待执行的点击、输入和重试，旧行情请求返回后不会恢复操作。已提交的订单可能仍在成交，请先核对订单和背包，再决定是否手动清理。Gemstone Flip 停止时会一并取消自己启动的领取任务。
+
+下文介绍的 Buy Order to Sacks 和 Gemstone Flip 位于 Bazaar 分类，需要 Cookie Buff 的远程 Bazaar 权限和相应的 sacks。Gemstone Flip 领取 Flawless 宝石还需要物品栏空间。点击和输入分别使用随机延时，默认均为 250–450 ms。界面超时或领取空间不足时停止，不会自动重试下单。
 
 获取 Hypixel Bazaar / 物品数据失败、返回数据无效或请求超过 25 秒时，采用与 Bazaar to NPC 相同的等待规则：每次随机等待 30–60 秒，最多重试 3 次，聊天和状态栏显示等待时间及次数。成功后继续取数前的流程，下次取数重新计算重试次数；连续 3 次重试仍失败才停止。等待期间保留订单、领取和清理状态，关闭 macro 会取消待执行的重试，过期请求的返回结果也不会恢复操作。
 
@@ -19,6 +23,7 @@ import { buyOrderToSacks } from './BuyOrderToSacks';
 
 const started = buyOrderToSacks.start(
     {
+        owner: this,
         whitelist: ['FLAWED_AMETHYST_GEM', 'Fine Ruby Gemstone'],
         blacklist: [],
         filledOnly: true,

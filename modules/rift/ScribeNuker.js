@@ -27,6 +27,18 @@ class ScribeNuker extends ModuleBase {
         });
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if (
+            (type === 'Repeated Death' && details.count >= 3) ||
+            (type === 'TP' && intensity >= 50) ||
+            (type === 'Rotation' && intensity > 0 && this.blocks.length)
+        ) {
+            this.stopForFailsafe(event.reason, type);
+        }
+    }
+
     onEnable() {
         this.retryAt.clear();
         this.blocks = [];

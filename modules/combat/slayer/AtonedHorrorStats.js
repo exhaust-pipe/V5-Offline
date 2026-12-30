@@ -89,6 +89,7 @@ export class AtonedHorrorStats {
 
     finish(outcome) {
         const fight = this.fight;
+        if (fight?.failedAt && outcome === 'interrupted') return this.write('failure', fight.failedAt);
         if (!fight || (fight.failedAt && outcome !== 'death')) return;
         // Failure chat can precede both death chat and the first dead tick.
         if (outcome === 'failure') {

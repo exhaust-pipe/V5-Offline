@@ -1,6 +1,8 @@
 import { BP, BlockHitResult, Direction, MCHand, Vec3d } from '../../utils/Constants';
 import { offsetPitch } from '../../utils/Math';
 import { hasMaxGreatExplorer } from '../../utils/MiningUtils';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { cancelVanillaNuke, isVanillaNukeActive, nukeQueue, queueNuke, queueVanillaNuke } from '../../utils/NukerUtils';
 import { getLevelParticleData, ClientboundLevelParticlesPacket, ServerboundUseItemOnPacket } from '../../utils/Packets';
@@ -10,6 +12,8 @@ import { executeAsync } from '../../utils/ThreadExecutor';
 import { getPickaxeAbilityStatus, stripTabFormatting } from '../../utils/TabListUtils';
 import { v5Command } from '../../utils/V5Commands';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
+import { ensureHeldSlot, getGuiName, toolId } from '../../utils/player/Inventory';
+import { MiningProgress } from './MiningProgress';
 
 class NukerClass extends ModuleBase {
     constructor() {
@@ -24,6 +28,8 @@ class NukerClass extends ModuleBase {
         });
         this.bindToggleKey();
 
+        this.miningProgress = new MiningProgress(this);
+        this.requiredTool = null;
         this.target = null;
         this.chestPos = null;
         this.lastMineTick = 0;
@@ -102,6 +108,23 @@ class NukerClass extends ModuleBase {
         this.on('tick', () => {
             this.tickCounter++;
             this.chestClickedThisTick = false;
+            if (!Player.getPlayer()) return;
+            const inGui = Client.isInGui();
+            const chestOpen = inGui && this.autoChest && (this.solvingChest || this.chestPos) && /chest/i.test(getGuiName());
+            this.checkUnexpectedGui(inGui && !Client.isInChat() && !chestOpen);
+            if (!this.enabled) return;
+            if (inGui || this.solvingChest) this.miningProgress.reset();
+            const waitingForTool = !inGui && this.invalidTool();
+            if (!this.enabled) return;
+            this.waitingForTool = waitingForTool;
+            if (inGui || waitingForTool) {
+                if (this.solvingChest) {
+                    Client.stopMovement();
+                    Rotations.stop();
+                }
+                cancelVanillaNuke();
+                return;
+            }
             if (this.solvingChest) {
                 const chest = this.solvingChest;
                 if (this.chestFilter && !this.chestFilter(chest)) {
@@ -122,8 +145,7 @@ class NukerClass extends ModuleBase {
                     )
                         Client.stopMovement();
                     else setKeysForStraightLineCoords(chest.x + 0.5, Player.getY(), chest.z + 0.5, false);
-                    if (Client.isInGui()) Rotations.stop();
-                    else Rotations.lookAtVector(chest.particle);
+                    Rotations.lookAtVector(chest.particle);
                     return;
                 }
             }
@@ -142,7 +164,6 @@ class NukerClass extends ModuleBase {
                 return;
             }
 
-            if (Client.isInGui() && !Client.isInChat()) return;
             if (Client.getKeyBindFromDescription('key.attack')?.isKeyDown() || Client.getMinecraft().options.keyAttack?.isDown()) return;
             if (!this.onGround()) return;
             if (this.breakMode === 'Vanilla' && isVanillaNukeActive()) {
@@ -166,29 +187,7 @@ class NukerClass extends ModuleBase {
                 }
             }
 
-            executeAsync(() => {
-                if (!this.enabled || this.solvingChest) return;
-                const target = this.scanForBlock();
-
-                if (target && this.enabled && !this.solvingChest) {
-                    const posArr = [target.getX(), target.getY(), target.getZ()];
-                    if (this.breakMode === 'Vanilla') queueVanillaNuke(posArr, this.customReach);
-                    else queueNuke(posArr, delay);
-                    this.target = target;
-                    this.minedBlocks.set(this.posToString(target), this.tickCounter);
-
-                    if (['Random', 'Lowest', 'Highest'].includes(this.targetMode)) {
-                        for (let dx = -1; dx <= 1; dx++) {
-                            for (let dy = -1; dy <= 1; dy++) {
-                                for (let dz = -1; dz <= 1; dz++) {
-                                    const spreadPos = new BP(target.getX() + dx, target.getY() + dy, target.getZ() + dz);
-                                    this.minedBlocks.set(this.posToString(spreadPos), this.tickCounter);
-                                }
-                            }
-                        }
-                    }
-                }
-            });
+            this.scanAndQueue(delay);
         });
 
         registerSkyblockEvent('abilityready', () => {
@@ -231,7 +230,7 @@ class NukerClass extends ModuleBase {
                     lastParticle: Date.now(),
                 };
                 this.chestClickCooldowns.set(key, Date.now());
-                nukeQueue.length = 0;
+                this.scanSession = {};
                 cancelVanillaNuke();
                 Client.stopMovement();
                 Rotations.lookAtVector(aim);
@@ -317,6 +316,47 @@ class NukerClass extends ModuleBase {
         this.chestClickedThisTick = true;
     }
 
+    scanAndQueue(delay) {
+        const session = this.scanSession;
+        const ready = this.guardCallback(() => this.scanSession === session && !this.solvingChest && !Client.isInGui());
+        executeAsync(() => {
+            if (!ready()) return;
+            const target = this.scanForBlock();
+
+            if (!target || !ready()) return;
+            Client.scheduleTask(() => {
+                if (!ready()) return;
+                const x = target.getX();
+                const y = target.getY();
+                const z = target.getZ();
+                if (this.minedBlocks.has(`${x},${y},${z}`)) return;
+                const posArr = [x, y, z];
+                const guard = {
+                    ready: () => ready() && !Client.isKeyDown('leftclick') && this.onGround() && !this.invalidTool(),
+                    attempt: (expected = 0) => this.miningProgress.attempt(...posArr, expected, delay),
+                };
+                if (this.breakMode === 'Vanilla') queueVanillaNuke(posArr, this.customReach, guard);
+                else queueNuke(posArr, delay, guard);
+                this.target = target;
+                this.markMinedBlocks(x, y, z);
+            });
+        });
+    }
+
+    markMinedBlocks(x, y, z) {
+        const tick = this.tickCounter;
+        if (this.targetMode !== 'Random' && this.targetMode !== 'Lowest' && this.targetMode !== 'Highest') {
+            this.minedBlocks.set(`${x},${y},${z}`, tick);
+            return;
+        }
+        for (let bx = x - 1; bx <= x + 1; bx++) {
+            for (let by = y - 1; by <= y + 1; by++) {
+                const prefix = `${bx},${by},`;
+                for (let bz = z - 1; bz <= z + 1; bz++) this.minedBlocks.set(prefix + bz, tick);
+            }
+        }
+    }
+
     scanForBlock() {
         const pCords = this.cords();
         if (!pCords) return null;
@@ -391,6 +431,16 @@ class NukerClass extends ModuleBase {
         return this.REQUIRED_ITEMS.some((name) => heldName.includes(name));
     }
 
+    invalidTool() {
+        if (!this.isFailsafeEnabled('Item Change')) return this.checkFailsafeTool(true);
+        if (this.requiredTool && !ensureHeldSlot(this.requiredTool.slot)) return true;
+        const held = Player.getHeldItem();
+        const valid = this.requiredTool
+            ? toolId(held) === this.requiredTool.id && this.isHoldingMiningTool()
+            : Player.getHeldItemIndex() !== this.tool.slot || toolId(held) === this.tool.id;
+        return this.checkFailsafeTool(valid, 'Nuker tool changed in its original slot.');
+    }
+
     shouldUsePickaxeAbility() {
         if (!this.usePickaxeAbility) return false;
         if (!this.isHoldingMiningTool()) return false;
@@ -445,8 +495,9 @@ class NukerClass extends ModuleBase {
     }
 
     init() {
+        this.scanSession = {};
+        this.waitingForTool = false;
         this.finishChest();
-        nukeQueue.length = 0;
         cancelVanillaNuke();
         this.target = null;
         this.chestPos = null;
@@ -458,14 +509,23 @@ class NukerClass extends ModuleBase {
         this.abilityFromChat = false;
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || (event.scope === 'global' && this.failsafeRun?.parent)) return;
+        if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
+        this.miningProgress.reset();
+        this.tool = { slot: Player.getHeldItemIndex(), id: toolId(Player.getHeldItem()) };
         this.message('&aEnabled');
         this.init();
     }
 
     onDisable() {
+        this.scanSession = null;
+        this.waitingForTool = false;
+        this.miningProgress.reset();
         this.finishChest();
-        nukeQueue.length = 0;
         cancelVanillaNuke();
         this.message('&cDisabled');
     }

@@ -1,11 +1,13 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { getAngleDifference } from '../../utils/Math';
 import { Mousemat } from '../../utils/player/Mousemat';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
-import { getPestCooldown, getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
+import { getArea, getPestCooldown, getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { getConfigFile, getGardenPestStatus, randomInt, writeConfigFile } from '../../utils/Utils';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { ensureHeldSlot, findItemInHotbar, getGuiName, setItemSlot, toolId } from '../../utils/player/Inventory';
+import { observeBlockUpdates } from '../../failsafes/BlockUpdates';
 import { farmingSettings } from './FarmingSettings';
 import { farmingDelays } from './FarmingDelays';
 import { rewarpHandler } from './rewarp/RewarpHandler';
@@ -20,6 +22,9 @@ const GUI_RESUME_GRACE_TICKS = 5;
 const SPRAY_CHECK_COOLDOWN_MS = 5_000;
 const SPRAY_RESTORE_DELAY_TICKS = 3;
 const TAB_CHECK_GRACE_MS = 5_000;
+const HARVEST_TIMEOUT_TICKS = 160;
+const CROPS =
+    /^minecraft:(?:wheat|carrots|potatoes|beetroots|nether_wart|melon|pumpkin|cocoa|cactus|sugar_cane|red_mushroom|brown_mushroom|dandelion|poppy|sunflower)$/;
 const FARMING = 'Farming';
 const PEST = 'Pest';
 const RESTORING_PEST = 'Restoring Pest';
@@ -50,7 +55,22 @@ export class FarmingMacro extends ModuleBase {
             },
         ]);
 
-        this.on('tick', () => this.handleTick());
+        this.on('tick', () => {
+            this.harvesting = false;
+            this.handleTick();
+            if (!this.harvesting) this.harvest = null;
+        });
+        this.on('playerInteract', (action, block, event) => {
+            if (!this.harvest || action.getName() !== 'AttackBlock' || event.isCancelled() || !CROPS.test(block.getType().getRegistryName())) return;
+            const pending = this.harvest.pending;
+            pending.set(`${block.x},${block.y},${block.z}`, block.getState());
+            if (pending.size > 64) pending.delete(pending.keys().next().value);
+        });
+        observeBlockUpdates(
+            this,
+            () => this.harvest,
+            (pos, state) => this.confirmHarvest(pos, state)
+        );
         registerSkyblockEvent('sprayonatorunavailable', () => {
             if (this.enabled && farmingSettings.useSprayonator) this.sprayonatorUnavailable = true;
         });
@@ -75,10 +95,12 @@ export class FarmingMacro extends ModuleBase {
             }
         }
         this.farmingRotation = null;
+        this.mousematTarget = null;
         this.nextSprayCheckAt = 0;
         this.sprayonatorUnavailable = false;
         this.sprayonatorAction = null;
         this.mode = FARMING;
+        this.guiPaused = false;
         this.stallGraceTicks = 0;
         ungrab();
         this.startDelayTicks = 1;
@@ -86,11 +108,15 @@ export class FarmingMacro extends ModuleBase {
         if (!player) return;
 
         this.farmingSlot = Player.getHeldItemIndex();
+        const held = Player.getHeldItem();
+        this.farmingTool = /(?:_hoe|_axe|_sword|:shears)$/.test(held?.getType()?.getRegistryName()) ? toolId(held) : null;
         loadoutHandler.select(getPestCooldown() <= loadoutHandler.pestSpawnSwapCooldown ? loadoutHandler.pestSpawningSlot : loadoutHandler.farmingSlot);
         this.startFarming(player);
     }
 
     onDisable() {
+        this.harvest = null;
+        loadoutHandler.stop();
         rewarpHandler.stop();
         Mousemat.stop();
         Rotations.stop();
@@ -98,10 +124,11 @@ export class FarmingMacro extends ModuleBase {
         regrab();
         this.mode = FARMING;
         this.pestTarget = null;
+        this.pendingPestResume = null;
         this.pestRotation = null;
         this.pestFarmState = null;
         this.stallGraceTicks = 0;
-        if (this.sprayonatorAction) setItemSlot(this.sprayonatorOriginalSlot);
+        if (this.sprayonatorAction && Player.getPlayer()) ensureHeldSlot(this.sprayonatorOriginalSlot);
         this.sprayonatorAction = null;
         farmingSettings.restoreSlot();
     }
@@ -115,7 +142,16 @@ export class FarmingMacro extends ModuleBase {
         const player = Player.getPlayer();
         if (!player) return;
 
-        if (Client.isInGui() && this.mode !== REWARPING) {
+        const inGui = Client.isInGui() && !(this.mode === REWARPING && rewarpHandler.expectsGui);
+        const expected =
+            inGui &&
+            ((Mousemat.active && String(Client.currentGui?.getClassName?.()).includes('Sign')) ||
+                ((loadoutHandler.switching || loadoutHandler.targetSlot !== null) && getGuiName()?.includes('(1/3) Loadouts')));
+        this.checkUnexpectedGui(inGui && !expected && !Client.isInChat());
+        if (!this.enabled) return;
+        if (inGui && !this.guiPaused) Client.unpressKeys();
+        this.guiPaused = inGui;
+        if (inGui) {
             this.stationaryTicks = 0;
             this.stallGraceTicks = Math.max(this.stallGraceTicks, GUI_RESUME_GRACE_TICKS);
             return;
@@ -127,8 +163,14 @@ export class FarmingMacro extends ModuleBase {
                 return this.handleFarming(player);
             case PEST:
                 return this.handlePest(player);
-            case RESTORING_PEST:
+            case RESTORING_PEST: {
+                const resume = this.pendingPestResume;
+                if (resume && !Rotations.active) {
+                    if (farmingSettings.useMousemat) this.pendingPestResume = null;
+                    if (!this.rotateTo(this.pestRotation.yaw, this.pestRotation.pitch, resume)) resume();
+                }
                 return Client.unpressKeys();
+            }
             case REWARPING:
                 return rewarpHandler.tick(player);
         }
@@ -162,6 +204,9 @@ export class FarmingMacro extends ModuleBase {
 
         if (this.trySprayonator()) return;
 
+        const originalSlot = Player.getHeldItemIndex() === this.farmingSlot;
+        const valid = !originalSlot || !this.farmingTool || !this.isFailsafeEnabled('Item Change') || toolId(Player.getHeldItem()) === this.farmingTool;
+        if (this.checkFailsafeTool(valid, 'Farming tool changed in its original slot')) return Client.unpressKeys();
         if (Rotations.active) return this.hold();
 
         if (player.getAbilities().flying) return this.hold('shift');
@@ -169,10 +214,85 @@ export class FarmingMacro extends ModuleBase {
         if (this.stallGraceTicks > 0) {
             this.stallGraceTicks--;
             this.updatePosition(player);
-        } else {
-            this.updateFarmState(player);
+            return this.invokeFarmState();
         }
+        const moved = Math.hypot(player.getX() - this.previousTickX, player.getZ() - this.previousTickZ);
+        this.updateFarmState(player);
+        if (!this.enabled || Mousemat.active) return;
         this.invokeFarmState();
+        if (
+            !originalSlot ||
+            moved < 0.01 ||
+            moved > 1 ||
+            !player.onGround() ||
+            this.laneChanging ||
+            this.ignoreTicks > 0 ||
+            this.state === 'Switching lane' ||
+            this.state === 'Rotating' ||
+            !Client.isKeyDown('leftclick')
+        )
+            return;
+        if (!this.isFailsafeEnabled('Low BPS') || !/^(?:The )?Garden$/.test(getArea()) || !this.isFailsafeNetworkStable()) return;
+        this.harvesting = true;
+        if (this.harvest?.row !== this.state) this.harvest = { row: this.state, pending: new Map(), confirmed: 0, idleTicks: 0 };
+        if (this.harvest.confirmed >= 3 && ++this.harvest.idleTicks === HARVEST_TIMEOUT_TICKS) {
+            const { row, confirmed, idleTicks } = this.harvest;
+            this.emitFailsafe('Low BPS', 'No crop harvest confirmed for 8 seconds of continuous farming', { row, confirmed, idleTicks });
+        }
+    }
+
+    isExpectedTeleport(details) {
+        if (this.mode !== REWARPING) return false;
+        if (rewarpHandler.phase === 'Waiting for barn' || rewarpHandler.phase === 'Landing at barn' || rewarpHandler.task?.state === 'Waiting for plot')
+            return true;
+        const point = rewarpHandler.rewarpStartPoint;
+        return (
+            rewarpHandler.rewarpAttempts > 0 &&
+            this.isPoint(point) &&
+            Math.hypot(details.toX - point.x, details.toY - point.y, details.toZ - point.z) <= rewarpSettings.triggerRadius
+        );
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.infoOnly) return;
+        const { type, reason, details, intensity } = event;
+        if (event.scope === 'local') {
+            if (type === 'Low BPS' || (type === 'GUI Open' && details.timedOut)) this.stopForFailsafe(reason, type);
+            return;
+        }
+        if (event.scope !== 'global') return;
+        if (type === 'Item Change' || (type === 'Repeated Death' && details.count >= 3) || (type === 'TP' && intensity >= 50)) {
+            return this.stopForFailsafe(reason, type);
+        }
+        if (
+            this.mode !== FARMING ||
+            this.guiPaused ||
+            Mousemat.active ||
+            this.sprayonatorAction ||
+            loadoutHandler.switching ||
+            loadoutHandler.targetSlot !== null
+        )
+            return;
+        if (type === 'Slot Change' && details.toSlot !== this.farmingSlot + 1 && Player.getHeldItemIndex() !== this.farmingSlot)
+            return this.stopForFailsafe(reason, type);
+        if (type === 'Velocity' && intensity >= 50) return this.stopForFailsafe(reason, type);
+        if (type !== 'Rotation' || intensity <= 0) return;
+        // Mousemat can finish restoring the tool before the server rotation is reported.
+        const target = this.mousematTarget;
+        if (target && Math.abs(getAngleDifference(target.yaw, details.toYaw)) <= 0.01 && Math.abs(target.pitch - details.toPitch) <= 0.01) return;
+        this.stopForFailsafe(reason, type);
+    }
+
+    confirmHarvest(pos, state) {
+        const harvest = this.harvest;
+        if (!harvest) return;
+        const key = `${pos.getX()},${pos.getY()},${pos.getZ()}`;
+        const before = harvest.pending.get(key);
+        if (!before || before.equals(state)) return;
+        harvest.pending.delete(key);
+        if (!state.isAir() && !(before.getBlock().equals(state.getBlock()) && /\bage=0\b/.test(String(state)))) return;
+        harvest.confirmed++;
+        harvest.idleTicks = 0;
     }
 
     onFarmStart(player) {}
@@ -192,13 +312,13 @@ export class FarmingMacro extends ModuleBase {
         const action = {};
         this.sprayonatorAction = action;
         Client.unpressKeys();
-        setItemSlot(slot);
+        setItemSlot(slot, this);
         ScheduleTask(farmingDelays.ticks('sprayonatorAction'), () => {
             if (this.sprayonatorAction !== action) return;
-            Client.rightClick();
+            if (!Client.isInGui()) Client.rightClick();
             ScheduleTask(farmingDelays.ticks('sprayonatorAction'), () => {
                 if (this.sprayonatorAction !== action) return;
-                setItemSlot(this.sprayonatorOriginalSlot);
+                setItemSlot(this.sprayonatorOriginalSlot, this);
                 this.startDelayTicks = Math.max(this.startDelayTicks, SPRAY_RESTORE_DELAY_TICKS);
                 this.nextSprayCheckAt = Date.now() + SPRAY_CHECK_COOLDOWN_MS;
                 this.sprayonatorAction = null;
@@ -233,7 +353,7 @@ export class FarmingMacro extends ModuleBase {
     finishRewarp(player) {
         if (!loadoutHandler.select(loadoutHandler.farmingSlot)) return;
         if (Player.getHeldItemIndex() !== this.farmingSlot) {
-            setItemSlot(this.farmingSlot);
+            setItemSlot(this.farmingSlot, this);
             return;
         }
         this.mode = FARMING;
@@ -263,7 +383,8 @@ export class FarmingMacro extends ModuleBase {
             this.mode = PEST;
             farmingSettings.originalSlot = Player.getHeldItemIndex();
         }
-        if (!farmingSettings.selectVacuum()) return true;
+        const farmState = this.pestFarmState;
+        if (!farmingSettings.selectVacuum(() => this.enabled && this.mode === PEST && this.pestFarmState === farmState)) return true;
         Client.setKey('rightclick', true);
         Rotations.trackEntity(this.pestTarget);
         return true;
@@ -291,14 +412,16 @@ export class FarmingMacro extends ModuleBase {
 
         const resume = () => {
             const player = Player.getPlayer();
-            if (this.enabled && player) this.resumeFarming(player, farmState, rotation);
+            if (this.enabled && this.pestFarmState === farmState && player) this.resumeFarming(player, farmState, rotation);
         };
         ScheduleTask(farmingDelays.ticks('pestRestore'), () => {
+            if (!this.enabled || this.pestFarmState !== farmState) return;
             if (!farmingSettings.useMousemat) {
-                if (!this.rotateTo(rotation.yaw, rotation.pitch, resume)) resume();
+                this.pendingPestResume = resume;
                 return;
             }
             if (Mousemat.restore()) {
+                this.mousematTarget = Mousemat.rotation;
                 Mousemat.onComplete(resume);
             } else {
                 this.message(`&cNo Mousemat found in hotbar.`);
@@ -315,6 +438,7 @@ export class FarmingMacro extends ModuleBase {
         }
         Object.assign(this, farmState);
         this.pestTarget = null;
+        this.pendingPestResume = null;
         this.pestRotation = null;
         this.pestFarmState = null;
         this.stallGraceTicks = PEST_STALL_GRACE_TICKS;
@@ -336,7 +460,7 @@ export class FarmingMacro extends ModuleBase {
 
         if (!farmingSettings.useMousemat) {
             const started = Rotations.lookAtAngles(yaw, pitch);
-            if (started && callback) Rotations.onComplete(callback);
+            if (started && callback) Rotations.onComplete(this.guardCallback(callback));
             return started;
         }
 
@@ -347,7 +471,8 @@ export class FarmingMacro extends ModuleBase {
             this.toggle(false);
             return false;
         }
-        if (callback) Mousemat.onComplete(callback);
+        this.mousematTarget = { yaw, pitch };
+        if (callback) Mousemat.onComplete(this.guardCallback(callback));
         return true;
     }
 

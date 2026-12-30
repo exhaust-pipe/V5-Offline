@@ -59,6 +59,7 @@ class AutoExperiments extends ModuleBase {
         this.superpairsCurrentKey = null;
 
         this.on('tick', () => this.onTick());
+        this.on('worldUnload', () => this.reset());
         this.on('guiClosed', () => (this.pendingRenewalCount = null));
 
         this.addSlider(
@@ -533,7 +534,13 @@ class AutoExperiments extends ModuleBase {
         return item?.getLore()?.map((line) => ChatLib.removeFormatting(line)) ?? [];
     }
 
+    onDisable() {
+        this.reset();
+    }
+
     reset() {
+        this.reopeningStarted = false;
+        this.pendingRenewalCount = null;
         this.ultrasequencerOrder.clear();
         this.chronomatronOrder = [];
         this.ultraPatternCaptured = false;

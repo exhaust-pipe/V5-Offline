@@ -1,6 +1,7 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { Vec3d } from '../../utils/Constants';
 import { angleToPlayer, getDistanceToPlayerEyes } from '../../utils/Math';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Rotations } from '../../utils/player/Rotations';
@@ -73,6 +74,11 @@ class ForagingBot extends ModuleBase {
         this.addToggle('Debug', (value) => (this.debug = !!value), 'Render stuff');
 
         this.on('tick', this.tick.bind(this));
+        this.on('worldUnload', () => {
+            if (this.pathInProgress) Pathfinder.resetPath();
+            if (this.targetBlock) Rotations.stop();
+            this.resetState(this.STATES.PATHFINDING, this.pointIndex);
+        });
         this.on('postRenderWorld', this.renderConnectedBlocks.bind(this));
 
         this.createOverlay([
@@ -110,7 +116,7 @@ class ForagingBot extends ModuleBase {
     }
 
     tick() {
-        if (Client.isInChat() || Client.isInGui()) return;
+        if (!World.isLoaded() || Client.isInChat() || Client.isInGui()) return;
 
         switch (this.state) {
             case this.STATES.PATHFINDING:
@@ -135,7 +141,10 @@ class ForagingBot extends ModuleBase {
         }
 
         this.pathInProgress = true;
-        Pathfinder.findPath([end], this.onPathFinished.bind(this));
+        Pathfinder.findPath(
+            [end],
+            this.guardCallback((success) => this.onPathFinished(success))
+        );
     }
 
     onPathFinished(success) {
@@ -161,8 +170,12 @@ class ForagingBot extends ModuleBase {
         this.targetBlock = targetBlock;
 
         const aimPoint = targetBlock.hitPoint || [targetBlock.x + 0.5, targetBlock.y + 0.7, targetBlock.z + 0.5];
-        Rotations.lookAtVector(aimPoint, { speedMultiplier: 2 });
+        const onCancel = () => {
+            if (this.targetBlock === targetBlock) this.targetBlock = null;
+        };
+        if (!Rotations.lookAtVector(aimPoint, { speedMultiplier: 2, onCancel })) return onCancel();
         Rotations.onComplete(() => {
+            if (this.targetBlock !== targetBlock) return;
             Client.rightClick();
             this.lastClickedBlock = { x: targetBlock.x, y: targetBlock.y, z: targetBlock.z };
             this.connectedBlocks = this.connectedBlocks.filter(
@@ -172,7 +185,7 @@ class ForagingBot extends ModuleBase {
                     Math.abs(block.z - targetBlock.z) > IGNORE_RADIUS
             );
             ScheduleTask(17, () => {
-                this.targetBlock = null;
+                if (this.targetBlock === targetBlock) this.targetBlock = null;
             });
         });
     }
@@ -328,6 +341,12 @@ class ForagingBot extends ModuleBase {
         });
 
         return scoredBlocks[0] || null;
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        const interrupted = isMovementCorrection(event) && (this.state === this.STATES.THROWING || event.intensity >= 50);
+        if (isDirectExit(event) || interrupted || (event.type === 'Repeated Death' && event.details.count >= 3)) this.stopForFailsafe(event.reason, event.type);
     }
 
     onEnable() {

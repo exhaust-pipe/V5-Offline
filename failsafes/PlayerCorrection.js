@@ -145,7 +145,7 @@ export function readPlayerCorrection(packet) {
 }
 
 // The loader's Rhino binds destructured parameters after ordinary parameters, regardless of their declared order.
-export function reportCorrection(correction, baseIntensity, reason, details) {
+export function reportCorrection(correction, baseIntensity, reason, details, runs) {
     if (session !== correction.session) return 0;
     const { type, receivedAt, rollback, settings } = correction;
     const recovered = hasTickStreamRecoveredSince(receivedAt);
@@ -153,7 +153,7 @@ export function reportCorrection(correction, baseIntensity, reason, details) {
     // Rounding must not silence an uncertain correction, even for the 5-point tier.
     const intensity = rollbackConfidence >= 1 ? 0 : Math.max(1, Math.round(baseIntensity * (1 - rollbackConfidence) * 10) / 10);
     if (intensity > 0) {
-        FailsafeUtils.reportTrigger({ type, reason, intensity, details: { ...details, baseIntensity, rollbackConfidence } });
+        FailsafeUtils.reportTrigger({ runs, type, reason, intensity, details: { ...details, baseIntensity, rollbackConfidence } });
     }
     if (settings.debug) showCorrectionDebug(correction, recovered, rollbackConfidence, baseIntensity, intensity);
     return intensity;

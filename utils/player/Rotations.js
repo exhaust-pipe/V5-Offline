@@ -1,6 +1,6 @@
 import { ModuleBase } from '../ModuleBase';
 import { aimModulo360, angleDifference, applyToPlayer, calculateGCD, clampPitch, getCurrentRotation, syncFromPlayer } from './RotationGCD';
-import { clamp, convertToVector } from '../Utils';
+import { clamp, convertToVector, sameEntityInstance } from '../Utils';
 import { getMeleeAngles } from '../Raytrace';
 import { v5Command } from '../V5Commands';
 import { Rotations as PathRotations } from '../pathfinder/PathWalker/PathRotations';
@@ -80,6 +80,7 @@ class RotationController {
         v5Command('rotations stop', () => this.stop());
 
         this.renderRegister = register('renderWorld', () => this.update()).unregister();
+        register('worldUnload', () => this.stop());
     }
 
     get active() {
@@ -109,7 +110,7 @@ class RotationController {
     }
 
     isTrackingEntity(entity) {
-        return this.request?.type === 'entity' && this.request.value === entity;
+        return this.request?.type === 'entity' && sameEntityInstance(this.request.value, entity);
     }
 
     isTurningToEntity(entity) {
@@ -126,9 +127,20 @@ class RotationController {
     }
 
     stop() {
+        const request = this.request;
         this.clearRequest();
         this.callbacks = [];
         syncFromPlayer();
+        this.notifyCancelled(request);
+    }
+
+    notifyCancelled(request) {
+        if (!request || !request.onCancel) return;
+        try {
+            request.onCancel();
+        } catch (e) {
+            console.error(e);
+        }
     }
 
     getAimPoint(entity) {
@@ -331,6 +343,16 @@ class RotationController {
             syncFromPlayer();
         }
 
+        // Curve restarts are independent of who owns a pending click.
+        const previous = this.request;
+        const onCancel = options && options.onCancel;
+        const interrupted =
+            previous &&
+            (this.callbacks.length || previous.onCancel) &&
+            (!sameSource || !this.sameTarget(nextRequest) || (onCancel && onCancel !== previous.onCancel));
+        if (interrupted) this.callbacks = [];
+        if (onCancel) nextRequest.onCancel = onCancel;
+        else if (!interrupted && previous && previous.onCancel) nextRequest.onCancel = previous.onCancel;
         this.request = nextRequest;
         if (!this.renderRegister.isRegistered()) this.renderRegister.register();
         this.request.speedMultiplier = speedMultiplier;
@@ -342,6 +364,7 @@ class RotationController {
             this.resetTiming();
         }
 
+        if (interrupted) this.notifyCancelled(previous);
         return true;
     }
 
@@ -380,7 +403,13 @@ class RotationController {
 
     isSameSource(nextRequest) {
         if (!this.request || this.request.type !== nextRequest.type) return false;
-        if (nextRequest.type === 'entity') return this.request.value === nextRequest.value;
+        return nextRequest.type !== 'entity' || this.isTrackingEntity(nextRequest.value);
+    }
+
+    sameTarget(nextRequest) {
+        const value = this.request.value;
+        if (nextRequest.type === 'vector') return value.equals(nextRequest.value);
+        if (nextRequest.type === 'angles') return value.pitch === nextRequest.value.pitch && angleDifference(value.yaw, nextRequest.value.yaw) === 0;
         return true;
     }
 
@@ -445,11 +474,14 @@ class RotationController {
     }
 
     complete() {
-        const callbacks = this.callbacks.splice(0);
+        const callbacks = this.callbacks;
+        this.callbacks = [];
+        const pending = this.callbacks;
         this.clearRequest();
         syncFromPlayer();
 
         for (const action of callbacks) {
+            if (this.callbacks !== pending || this.request) break;
             try {
                 action.callback();
             } catch (e) {

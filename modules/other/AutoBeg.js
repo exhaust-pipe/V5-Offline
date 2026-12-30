@@ -1,3 +1,4 @@
+import { isDirectExit } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 
 class AutoBeg extends ModuleBase {
@@ -223,7 +224,7 @@ class AutoBeg extends ModuleBase {
         ]);
 
         this.on('tick', () => {
-            if (!World.isLoaded()) return;
+            if (!this.enabled || !World.isLoaded()) return;
 
             const currentTime = Date.now();
             const intervalMillis = this.intervalSeconds * 1000;
@@ -233,6 +234,11 @@ class AutoBeg extends ModuleBase {
                 this.lastMessageTime = currentTime;
             }
         });
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (isDirectExit(event) || (event.type === 'Chat Mention' && !event.infoOnly)) this.stopForFailsafe(event.reason, event.type);
     }
 
     onEnable() {

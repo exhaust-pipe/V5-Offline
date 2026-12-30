@@ -174,6 +174,7 @@ class MacroScheduler extends ModuleBase {
         if (this.manualHold) return;
         if (event.state === 'TRANSITION') {
             this.generation++;
+            this.disconnectRequested = false;
             this.readyAt = 0;
             if (this.state === STATE.RUNNING) {
                 this.remainingMs = Math.max(0, this.timerEnd - Date.now());
@@ -282,16 +283,24 @@ class MacroScheduler extends ModuleBase {
             return;
         }
         if (this.state === STATE.RUNNING) {
-            if (!this.getSchedulableMacros().length) {
+            const active = this.getSchedulableMacros();
+            if (!active.length) {
                 this.remainingMs = Math.max(0, this.timerEnd - now);
                 this.state = STATE.PAUSED;
                 this.saveState();
             } else if (now >= this.timerEnd && !this.disconnectRequested) {
                 this.disconnectRequested = true;
                 const generation = this.generation;
+                const worldEventId = GameState.current.id;
+                const runs = active.map((name) => MacroState.getModule(name)?.guardCallback(() => true));
                 scheduleForCurrentGeneration(() => {
-                    if (this.enabled && generation === this.generation && this.state === STATE.RUNNING)
-                        GameState.disconnect('Scheduler: taking a break', 'scheduler');
+                    if (!this.enabled || generation !== this.generation || this.state !== STATE.RUNNING) return;
+                    const stillRunning = runs.some((isCurrent) => isCurrent && isCurrent());
+                    if (!stillRunning || worldEventId !== GameState.current.id || !this.isWorldReady()) {
+                        this.disconnectRequested = false;
+                        return;
+                    }
+                    GameState.disconnectNow('Scheduler: taking a break', 'scheduler');
                 });
             }
             return;
@@ -318,8 +327,10 @@ class MacroScheduler extends ModuleBase {
                 this.returnStep = 2;
                 this.timerEnd = now + 15000;
                 const generation = this.generation;
+                const worldEventId = GameState.current.id;
                 scheduleForCurrentGeneration(() => {
-                    if (this.enabled && this.generation === generation && this.isWorldReady()) ChatLib.command('play skyblock');
+                    if (!this.enabled || this.generation !== generation || this.state !== STATE.RETURNING || worldEventId !== GameState.current.id) return;
+                    if (this.isWorldReady() && this.getRecoveryNames().length && !this.isSkyblock()) ChatLib.command('play skyblock');
                 });
                 return;
             }
@@ -331,9 +342,11 @@ class MacroScheduler extends ModuleBase {
         this.timerEnd = now + 30000;
         this.returnStep = 1;
         const generation = this.generation;
+        const worldEventId = GameState.current.id;
+        const server = this.server;
         scheduleForCurrentGeneration(() => {
-            if (this.enabled && this.generation === generation && this.state === STATE.RETURNING && !World.isLoaded())
-                GameState.connect(this.server, 'scheduler');
+            if (!this.enabled || this.generation !== generation || this.state !== STATE.RETURNING || worldEventId !== GameState.current.id) return;
+            if (server === this.server && !World.isLoaded() && this.getRecoveryNames().length) GameState.connectNow(server, 'scheduler');
         });
         this.saveState();
     }

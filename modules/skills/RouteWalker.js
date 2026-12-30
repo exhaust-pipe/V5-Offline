@@ -1,5 +1,6 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { Vec3d } from '../../utils/Constants';
+import { isAtEtherwarpLanding } from '../../utils/Etherwarp';
 import { calculateAbsoluteAngles, getDistanceToPlayer } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
@@ -191,7 +192,7 @@ class RouteWalkerer extends ModuleBase {
                     Client.setKey('leftclick', this.LEFTCLICK);
                     Client.setKey('sprint', true);
 
-                    if (this.LEFTCLICK) setItemSlot(this.LEFTCLICKSLOT - 1);
+                    if (this.LEFTCLICK) setItemSlot(this.LEFTCLICKSLOT - 1, this);
 
                     let angle = calculateAbsoluteAngles(new Vec3d(this.point.x + 0.5, this.point.y + 2, this.point.z + 0.5));
 
@@ -220,19 +221,20 @@ class RouteWalkerer extends ModuleBase {
                         return;
                     }
 
-                    setItemSlot(aotv);
-
-                    const targetBlockPos = new BlockPos(this.point.x, this.point.y, this.point.z);
+                    setItemSlot(aotv, this);
 
                     if (Math.abs(player.getDeltaMovement().x) + Math.abs(player.getDeltaMovement().z) > 0.1) return;
 
-                    const point = getVisiblePoint(targetBlockPos.getX(), targetBlockPos.getY(), targetBlockPos.getZ(), false);
-
-                    if (!this.etherwarpReady) {
+                    if (!this.etherwarpReady && !Rotations.active) {
+                        const targetBlockPos = new BlockPos(this.point.x, this.point.y, this.point.z);
+                        const point = getVisiblePoint(targetBlockPos.getX(), targetBlockPos.getY(), targetBlockPos.getZ(), false);
                         if (point) {
                             const expectedIndex = this.currentIndex;
                             const clickToken = ++this.etherwarpClickToken;
-                            Rotations.lookAtVector([point[0], point[1], point[2]], { speedMultiplier: 0.5 });
+                            const onCancel = () => {
+                                if (clickToken === this.etherwarpClickToken) this.invalidateEtherwarpClick();
+                            };
+                            if (!Rotations.lookAtVector([point[0], point[1], point[2]], { speedMultiplier: 0.5, onCancel })) return;
 
                             Rotations.onComplete(() => {
                                 ScheduleTask(7, () => {
@@ -391,6 +393,19 @@ class RouteWalkerer extends ModuleBase {
         }
 
         return closestPointData;
+    }
+
+    isExpectedTeleport(details) {
+        return this.action === this.ACTIONS.ETHERWARP && this.etherwarpReady && isAtEtherwarpLanding(this.point, details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if ((type === 'Repeated Death' && details.count >= 3) || (type === 'TP' && intensity >= 50)) return this.stopForFailsafe(event.reason, type);
+        if (this.action !== this.ACTIONS.WALK) return;
+        if (type === 'Slot Change' && this.LEFTCLICK && details.toSlot !== this.LEFTCLICKSLOT) return this.stopForFailsafe(event.reason, type);
+        if ((type === 'Rotation' || type === 'Velocity') && intensity >= 50) this.stopForFailsafe(event.reason, type);
     }
 
     onEnable() {

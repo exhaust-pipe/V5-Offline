@@ -1,5 +1,4 @@
 const STARTSWITH_CHECKS = {
-    ' ☠ You ': 'death',
     'Oh no! Your': 'pickonimbusbroke',
     'You uncovered a treasure': 'chestspawn',
     'You have successfully picked': 'chestsolve',
@@ -36,6 +35,7 @@ const WARP_COUNTDOWN = /^\s*You have \d+ seconds? to warp out!(?:\s+CLICK to war
 const getEventName = (event) => {
     const msg = event.message.getUnformattedText();
     const plain = msg.includes('§') ? ChatLib.removeFormatting(msg) : msg;
+    if (/^\s*☠ You /.test(plain)) return 'death';
     if (RESTART_NOTICE.test(plain) || WARP_COUNTDOWN.test(plain)) return 'serverrestart';
     const lower = msg.toLowerCase();
 

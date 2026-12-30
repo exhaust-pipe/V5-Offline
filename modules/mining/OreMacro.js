@@ -1,17 +1,20 @@
 import { File, V5ConfigFile, Vec3d } from '../../utils/Constants';
-import { getEtherwarpEyeCoords, isAtEtherwarpLanding } from '../../utils/Etherwarp';
+import { getEtherwarpEyeCoords, isAtEtherwarpLanding, matchesEtherwarpLanding } from '../../utils/Etherwarp';
 import { angleToPlayer, blockCenter, distanceToPlayerPoint } from '../../utils/Math';
 import { getDrills, refuel, getMiningSpeed, getMineTime } from '../../utils/MiningUtils';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getLookingAt, getPlayerEyePosition, testPointVisibility, getVisiblePoint, isLineClear, testPointNative } from '../../utils/Raytrace';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
-import { getPickaxeAbilityStatus } from '../../utils/TabListUtils';
+import { getAreaOrDimension, getPickaxeAbilityStatus } from '../../utils/TabListUtils';
 import { getConfigFile, writeConfigFile } from '../../utils/Utils';
 import { v5Command } from '../../utils/V5Commands';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { RoutePathWalker } from '../../utils/pathfinder/OreRoutePathWalker';
 import { MiningBot } from './MiningBot';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { MiningProgress } from './MiningProgress';
+import { findItemInHotbar, setItemSlot, toolId } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { OreRotations } from '../../utils/player/OreRotations';
 import { getTPS } from '../../utils/player/ServerInfo';
@@ -98,6 +101,7 @@ class OreMiner extends ModuleBase {
             isMacro: true,
         });
 
+        this.miningProgress = new MiningProgress(this);
         this.loadedPath = '';
         this.loadedWaypoints = null;
         this.routeActive = false;
@@ -291,7 +295,8 @@ class OreMiner extends ModuleBase {
         this.editorKey = new KeyBind(editorKeyName, editorKeyCode, 'v5_mining');
         this.editorKey.registerKeyPress(() => oreRouteEditor.open(this));
         register('gameUnload', () => this._saveKey(editorKeyName, this.editorKey.getKeyCode()));
-        this.on('tick', () => this.tick());
+        this.on('tick', (tick) => this.tick(tick));
+        this.on('worldUnload', () => this.onWorldUnload());
 
         registerSkyblockEvent('abilityready', () => {
             if (!this.routeActive) return;
@@ -329,7 +334,17 @@ class OreMiner extends ModuleBase {
         v5Command('mining ore edit', (...parts) => this.editRoute(parts), ['greedyString']);
     }
 
+    isExpectedTeleport(details) {
+        return this.state === 'TP_LAND' && matchesEtherwarpLanding(this.loadedWaypoints?.[this.waypointIndex]?.pos, details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || (isMovementCorrection(event) && this.routeActive)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
+        this.drill = { slot: this.drillSlot, id: toolId(Player.getInventory()?.getStackInSlot(this.drillSlot)) };
         if (!this.startRoute()) this.toggle(false);
     }
 
@@ -337,14 +352,32 @@ class OreMiner extends ModuleBase {
         this.stopRoute();
     }
 
+    onWorldUnload() {
+        if (!this.routeActive) return;
+        this.stopRoute();
+        this.waitingForWorld = true;
+        this.message('&ePaused. Return near a waypoint in the same area with your drill, or use /v5 mining ore start.');
+    }
+
+    tryResume() {
+        if (!this.enabled || !this.waitingForWorld || !this.routeArea || getAreaOrDimension(true) !== this.routeArea) return;
+        if (!this.loadedWaypoints || !this.loadedWaypoints.length || !this.drill.id) return;
+        if (toolId(Player.getInventory()?.getStackInSlot(this.drillSlot)) !== this.drill.id) return;
+        if (this.waypointDistanceSq(this.loadedWaypoints[this.findNearestWaypoint()]) <= MINE_REACH_SQ) this.startRoute();
+    }
+
     onDrillEmpty() {
+        this.checkUnexpectedGui(false);
+        this.miningProgress.reset();
         this.message('&eDrill empty! Refueling...');
         this.releaseControls();
         OreRotations.stop();
         this.enterState('REFUEL');
 
-        refuel((success) => {
-            if (!this.enabled || !this.routeActive || this.state !== 'REFUEL') return;
+        const current = this.routeCurrent;
+        this.cancelRefuel = refuel((success) => {
+            if (!current() || this.state !== 'REFUEL') return;
+            this.cancelRefuel = null;
             if (!success) {
                 this.message('&cRefueling failed! Disabling Ore Macro.');
                 this.toggle(false);
@@ -356,9 +389,8 @@ class OreMiner extends ModuleBase {
                 return;
             }
 
-            setItemSlot(this.drillSlot);
             this.message('&aRefueling successful!');
-            this.startRoute();
+            if (this.startRoute()) setItemSlot(this.drillSlot, this.routeCurrent);
         });
     }
 
@@ -647,7 +679,10 @@ class OreMiner extends ModuleBase {
         }
 
         this.stopRoute();
+        this.routeArea = getAreaOrDimension();
         this.routeActive = true;
+        const current = () => this.enabled && this.routeCurrent === current;
+        this.routeCurrent = current;
         this.editing = false;
         this.mineIndex = 0;
         this.teleportRetries = 0;
@@ -673,7 +708,14 @@ class OreMiner extends ModuleBase {
     }
 
     stopRoute() {
+        this.waitingForWorld = false;
         this.routeActive = false;
+        this.routeCurrent = null;
+        this.abilitySteps = [];
+        this.resetTickGlide();
+        this.cancelRefuel?.();
+        this.cancelRefuel = null;
+        this.miningProgress.reset();
         this.state = 'IDLE';
         this.releaseControls();
         OreRotations.stop();
@@ -691,7 +733,11 @@ class OreMiner extends ModuleBase {
         this.message(`&7Ore Miner: ${this.routeActive ? '&aRUNNING' : '&eREADY'} &7| ` + `&f${this.loadedWaypoints.length} &7waypoints | &f${this.loadedPath}`);
     }
 
-    tick() {
+    tick(tick = 0) {
+        if (this.waitingForWorld) {
+            if (tick % 10 === 0) this.tryResume();
+            return;
+        }
         if (!this.routeActive || !this.loadedWaypoints || !this.loadedWaypoints.length) return;
         try {
             this.tickState();
@@ -703,18 +749,28 @@ class OreMiner extends ModuleBase {
     }
 
     tickState() {
+        if (this.state === 'REFUEL' || !Player.getPlayer()) return;
+        const inGui = Client.isInGui();
+        this.checkUnexpectedGui(inGui && !Client.isInChat());
+        if (!this.enabled) return;
+        if (inGui) {
+            this.miningProgress.reset();
+            Client.stopMovement();
+            Client.setKey('leftclick', false);
+            OreRotations.stop();
+            return;
+        }
+        if (['MINE_NEXT', 'MINE_STRAFE', 'MINE_WAIT_ROTATION', 'MINE_HOLD'].includes(this.state) && this.drillChanged()) return;
         const waypoint = this.loadedWaypoints[this.waypointIndex];
 
         switch (this.state) {
-            case 'REFUEL':
-                return;
-
             case 'WAYPOINT':
                 if (waypoint.type === 'Warp') {
                     this.enterState('WARP');
                 } else if (waypoint.type === 'Walk') {
                     Client.setKey('shift', false);
                     this.updateWalkWaypointLookAhead();
+                    if (!this.enabled) return;
                     this.enterState('WALK');
                 } else if (this.isAtWaypoint(waypoint)) {
                     this.enterState('MINE_INIT');
@@ -724,7 +780,7 @@ class OreMiner extends ModuleBase {
                         this.message('&cNo Aspect of the Void/End found in your hotbar.');
                         return this.toggle(false);
                     }
-                    setItemSlot(this.aotvSlot);
+                    setItemSlot(this.aotvSlot, this.routeCurrent);
                     this.ensureShiftHeld();
                     this.teleportRetries = 0;
                     this.teleportAimCandidates = [];
@@ -748,7 +804,7 @@ class OreMiner extends ModuleBase {
 
             case 'TP_CLICK':
                 if (Player.getHeldItemIndex() !== this.aotvSlot) {
-                    setItemSlot(this.aotvSlot);
+                    setItemSlot(this.aotvSlot, this.routeCurrent);
                     this.waitTicks = 0;
                     return;
                 }
@@ -777,7 +833,7 @@ class OreMiner extends ModuleBase {
 
             case 'TP_RETRY_DELAY':
                 if (++this.waitTicks >= this.retryDelay) {
-                    setItemSlot(this.aotvSlot);
+                    setItemSlot(this.aotvSlot, this.routeCurrent);
                     this.teleportAimCandidates = [];
                     this.teleportAimIndex = 0;
                     this.enterState('TP_ROTATE');
@@ -806,7 +862,7 @@ class OreMiner extends ModuleBase {
                 if (waypoint.isDeployable && this.deployableWaypointsEnabled && !this.hasNearbyDeployable(waypoint.pos)) {
                     this.enterState('DEPLOYABLE');
                 } else {
-                    setItemSlot(this.drillSlot);
+                    setItemSlot(this.drillSlot, this.routeCurrent);
                     this.enterState('MINE_NEXT');
                 }
                 return;
@@ -1071,6 +1127,7 @@ class OreMiner extends ModuleBase {
             const aim = this.getWalkPreAim(target.block, target.vector);
             this.currentMineAim = aim;
             const canHoldMine = distance <= 5 && !target.block.oneTap && !target.block.rOneTap;
+            if (canHoldMine && this.drillChanged()) return false;
             if (target.sneakMine && canHoldMine) {
                 this.ensureShiftHeld();
                 Client.setKey('shift', true);
@@ -1079,7 +1136,7 @@ class OreMiner extends ModuleBase {
                     return OreRotations.trackVector(aim, this.oreMineSpeed);
                 }
             }
-            if (canHoldMine && Player.getHeldItemIndex() !== this.drillSlot) setItemSlot(this.drillSlot);
+            if (canHoldMine && Player.getHeldItemIndex() !== this.drillSlot) setItemSlot(this.drillSlot, this.routeCurrent);
             Client.setKey('leftclick', canHoldMine && this.isCrosshairOnBlock(target.block));
             return OreRotations.trackVector(aim, this.oreMineSpeed);
         }
@@ -1175,10 +1232,10 @@ class OreMiner extends ModuleBase {
     }
 
     tickDeployable() {
-        if (this.waitTicks === 0) setItemSlot(this.deployableSlot);
+        if (this.waitTicks === 0) setItemSlot(this.deployableSlot, this.routeCurrent);
         if (this.waitTicks === 2) Client.rightClick();
         if (++this.waitTicks >= 4) {
-            setItemSlot(this.drillSlot);
+            setItemSlot(this.drillSlot, this.routeCurrent);
             Client.setKey('leftclick', false);
             this.enterState('MINE_NEXT');
         }
@@ -1232,6 +1289,18 @@ class OreMiner extends ModuleBase {
         }
 
         this.prepareBlock(block, aim);
+    }
+
+    drillChanged() {
+        const inSlot = Player.getHeldItemIndex() === this.drillSlot;
+        const held = inSlot ? toolId(Player.getHeldItem()) : null;
+        if (inSlot && (this.drill.slot !== this.drillSlot || !this.drill.id)) this.drill = { slot: this.drillSlot, id: held };
+        const valid = !inSlot || (!!held && held === this.drill.id);
+        if (!this.checkFailsafeTool(valid, `Mining tool changed in slot ${this.drillSlot + 1}.`)) return false;
+        Client.setKey('leftclick', false);
+        Client.stopMovement();
+        OreRotations.stop();
+        return true;
     }
 
     tickMineStrafe(waypoint) {
@@ -1339,7 +1408,8 @@ class OreMiner extends ModuleBase {
         }
 
         const miningCurrentBlock = this.trackCurrentMineBlock(waypoint, this.waitTicks % 3 === 0);
-        Client.setKey('leftclick', miningCurrentBlock);
+        const attacking = Client.setKey('leftclick', miningCurrentBlock);
+        if (attacking && miningCurrentBlock && !this.miningProgress.attempt(block.x, block.y, block.z, this.glideTotalTicks)) return;
         if (this.tickGliding && miningCurrentBlock) {
             this.glideMineTicks++;
             const miningSpeed = getMiningSpeed();
@@ -1393,17 +1463,17 @@ class OreMiner extends ModuleBase {
         if (this.miningAbilityEnabled || this.abilityDrillSwapEnabled) {
             const rodSlot = findItemInHotbar('rod');
             if (rodSlot >= 0) {
-                add(() => setItemSlot(rodSlot), 2);
+                add(() => setItemSlot(rodSlot, this.routeCurrent), 2);
                 add(() => Client.rightClick(), 4);
             }
 
-            add(() => setItemSlot(this.abilityDrillSwapEnabled ? this.abilityDrillSlot : this.drillSlot), 2);
+            add(() => setItemSlot(this.abilityDrillSwapEnabled ? this.abilityDrillSlot : this.drillSlot, this.routeCurrent), 2);
             add(() => Client.rightClick(), 4);
         }
 
         add(() => {
             Client.setKey('leftclick', false);
-            setItemSlot(this.drillSlot);
+            setItemSlot(this.drillSlot, this.routeCurrent);
         }, 2);
 
         this.abilityTotalTicks = tick;

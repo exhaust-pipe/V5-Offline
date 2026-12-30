@@ -1,4 +1,5 @@
 import { ModuleBase } from './ModuleBase';
+import { isDirectExit, isMovementCorrection } from './MacroIntensity';
 import requestV2 from './Request';
 import { Promise } from './Promise';
 import { randomInt } from './Utils';
@@ -14,6 +15,21 @@ const MAX_MARKET_RETRIES = 3;
 let nextCommandAt = 0;
 let itemData = null;
 let itemsLoadedAt = 0;
+
+export function interruptsBazaar(event) {
+    // Even the first death invalidates the menu that a pending transaction expects.
+    return isDirectExit(event) || isMovementCorrection(event) || (event.scope === 'global' && event.type === 'Repeated Death');
+}
+
+export function onMarketResponse(macro, token, handler) {
+    // Promise handlers run on timer threads. Recheck the request on the client thread before touching a transaction.
+    const generation = ChatTriggers.getScriptGeneration();
+    return (response) =>
+        Client.scheduleTask(() => {
+            if (!ChatTriggers.isScriptGenerationCurrent(generation) || !macro.enabled || token !== macro.requestToken) return;
+            macro.runSafely(() => handler(response));
+        });
+}
 
 export class BazaarMacro extends ModuleBase {
     constructor(options) {
@@ -45,6 +61,10 @@ export class BazaarMacro extends ModuleBase {
         );
     }
 
+    onFailsafeTrigger(event) {
+        if (this.enabled && interruptsBazaar(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     resetActions() {
         this.requestToken = (this.requestToken || 0) + 1;
         this.marketRequest = null;
@@ -66,6 +86,7 @@ export class BazaarMacro extends ModuleBase {
     }
 
     tick() {
+        if (!this.enabled) return;
         if (this.deadline && Date.now() >= this.deadline) {
             if (this.marketRequest) return this.retryMarket('Timed out while loading Hypixel Bazaar data.');
             return this.fail(`Timed out while ${this.status.toLowerCase()}.`);
@@ -168,39 +189,33 @@ export class BazaarMacro extends ModuleBase {
         const token = ++this.requestToken;
         this.marketRequest = { callback, itemsOnly, retries };
         this.setAction(null, itemsOnly ? 'Loading item data' : 'Loading prices', 0, MARKET_TIMEOUT);
-        const failed = () => {
-            if (this.enabled && token === this.requestToken) this.retryMarket('Could not load Hypixel Bazaar or item data.');
+        const failed = () => this.retryMarket('Could not load Hypixel Bazaar or item data.');
+        const loaded = ([bazaar, resources]) => {
+            if (!resources?.success || !Array.isArray(resources.items) || !resources.items.length) return failed();
+            if (
+                !itemsOnly &&
+                (!bazaar?.success ||
+                    !bazaar.products ||
+                    typeof bazaar.products !== 'object' ||
+                    Array.isArray(bazaar.products) ||
+                    !Object.keys(bazaar.products).length)
+            )
+                return failed();
+            if (resources !== itemData) {
+                itemData = resources;
+                itemsLoadedAt = Date.now();
+            }
+            this.market = { bazaar, items: resources.items, loadedAt: Date.now() };
+            this.marketRequest = null;
+            this.deadline = 0;
+            callback.call(this);
         };
         try {
-            const items =
-                itemData && Date.now() - itemsLoadedAt < 3_600_000
-                    ? Promise.resolve(itemData)
-                    : requestV2({ url: ITEMS_URL, json: true }).then((data) => {
-                          if (!data?.success || !Array.isArray(data.items) || !data.items.length) throw new Error('Item data unavailable');
-                          if (this.enabled && token === this.requestToken) {
-                              itemData = data;
-                              itemsLoadedAt = Date.now();
-                          }
-                          return data;
-                      });
-            Promise.all([itemsOnly ? null : requestV2({ url: BAZAAR_URL, json: true }), items])
-                .then(([bazaar, resources]) => {
-                    if (!this.enabled || token !== this.requestToken) return;
-                    if (
-                        !itemsOnly &&
-                        (!bazaar?.success ||
-                            !bazaar.products ||
-                            typeof bazaar.products !== 'object' ||
-                            Array.isArray(bazaar.products) ||
-                            !Object.keys(bazaar.products).length)
-                    )
-                        throw new Error('Bazaar prices unavailable');
-                    this.market = { bazaar, items: resources.items, loadedAt: Date.now() };
-                    this.marketRequest = null;
-                    this.deadline = 0;
-                    this.runSafely(() => callback.call(this));
-                })
-                .catch(failed);
+            const items = itemData && Date.now() - itemsLoadedAt < 3_600_000 ? itemData : requestV2({ url: ITEMS_URL, json: true });
+            Promise.all([itemsOnly ? null : requestV2({ url: BAZAAR_URL, json: true }), items]).then(
+                onMarketResponse(this, token, loaded),
+                onMarketResponse(this, token, failed)
+            );
         } catch (error) {
             failed();
         }

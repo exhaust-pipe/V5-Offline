@@ -5,7 +5,6 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { clickSlot, closeInventory } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
-import { ScheduleTask } from '../../utils/ScheduleTask';
 import { writeConfigFile } from '../../utils/Utils';
 import { v5Command } from '../../utils/V5Commands';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
@@ -153,6 +152,17 @@ class WynnProfessionMacro extends ModuleBase {
         v5Command('wynn', (...args) => this.handleCommand(args), ['greedyString']);
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if ((type === 'Repeated Death' && details.count >= 3) || (type === 'TP' && intensity >= 50)) return this.stopForFailsafe(event.reason, type);
+        if (this.isRepairState()) return;
+        const gathering = this.state === STATES.ROTATING || this.state === STATES.WAITING_BREAK_SOUND;
+        if (type === 'Slot Change' || (type === 'Rotation' && gathering && intensity > 0) || (type === 'Velocity' && intensity >= 50)) {
+            this.stopForFailsafe(event.reason, type);
+        }
+    }
+
     onEnable() {
         this.route = this.loadRoute();
         if (!this.route.length) {
@@ -176,6 +186,13 @@ class WynnProfessionMacro extends ModuleBase {
     }
 
     onTick() {
+        if (this.state === STATES.ROTATING || this.state === STATES.REPAIR_ROTATING) {
+            if (Rotations.active || Client.isInGui()) return;
+            if (this.state === STATES.REPAIR_ROTATING) return this.rotateAndOpenBlacksmith();
+            const point = this.route[this.currentIndex];
+            if (!this.isValidPoint(point)) return this.toggle(false);
+            return this.rotateAndClick(point);
+        }
         if (this.isRepairState()) {
             this.handleRepairTick();
             return;
@@ -300,18 +317,22 @@ class WynnProfessionMacro extends ModuleBase {
         }
 
         this.state = STATES.PATHING;
+        const request = (this.pathRequest = {});
 
         if (Pathfinder.isPathing()) Pathfinder.resetPath();
-        Pathfinder.findPath(this.buildPathGoals(point), (success) => {
-            if (!this.enabled || this.state !== STATES.PATHING) return;
-            if (!success) {
-                this.message(`&cPathfinding failed at point #${this.currentIndex + 1}.`);
-                this.toggle(false);
-                return;
-            }
+        Pathfinder.findPath(
+            this.buildPathGoals(point),
+            this.guardCallback((success) => {
+                if (this.pathRequest !== request || this.state !== STATES.PATHING) return;
+                if (!success) {
+                    this.message(`&cPathfinding failed at point #${this.currentIndex + 1}.`);
+                    this.toggle(false);
+                    return;
+                }
 
-            this.rotateAndClick(point);
-        });
+                this.rotateAndClick(point);
+            })
+        );
     }
 
     rotateAndClick(point) {
@@ -320,16 +341,18 @@ class WynnProfessionMacro extends ModuleBase {
         this.state = STATES.ROTATING;
         Client.unpressKeys();
 
-        Rotations.lookAtVector(new Vec3d(point.x, point.y + 1.62, point.z), { speedMultiplier: 1.0 });
-        Rotations.onComplete(() => {
-            if (!this.enabled || this.state !== STATES.ROTATING) return;
+        if (!Rotations.lookAtVector(new Vec3d(point.x, point.y + 1.62, point.z), { speedMultiplier: 1.0 })) return;
+        Rotations.onComplete(
+            this.guardCallback(() => {
+                if (this.state !== STATES.ROTATING) return;
 
-            if (point.click === 'RIGHT') Client.rightClick();
-            else Client.leftClick();
+                if (point.click === 'RIGHT') Client.rightClick();
+                else Client.leftClick();
 
-            this.state = STATES.WAITING_BREAK_SOUND;
-            this.waitStartedAt = Date.now();
-        });
+                this.state = STATES.WAITING_BREAK_SOUND;
+                this.waitStartedAt = Date.now();
+            })
+        );
     }
 
     advancePoint() {
@@ -356,16 +379,19 @@ class WynnProfessionMacro extends ModuleBase {
         Client.unpressKeys();
         Rotations.stop();
 
-        Pathfinder.findPath(this.buildBlacksmithPathGoals(), (success) => {
-            if (!this.enabled || this.state !== STATES.REPAIR_PATHING) return;
-            if (!success) {
-                this.message('&cPathfinding to a blacksmith failed.');
-                this.toggle(false);
-                return;
-            }
+        Pathfinder.findPath(
+            this.buildBlacksmithPathGoals(),
+            this.guardCallback((success) => {
+                if (this.state !== STATES.REPAIR_PATHING) return;
+                if (!success) {
+                    this.message('&cPathfinding to a blacksmith failed.');
+                    this.toggle(false);
+                    return;
+                }
 
-            this.rotateAndOpenBlacksmith();
-        });
+                this.rotateAndOpenBlacksmith();
+            })
+        );
     }
 
     rotateAndOpenBlacksmith() {
@@ -376,19 +402,21 @@ class WynnProfessionMacro extends ModuleBase {
 
         const target = this.getClosestBlacksmith();
         const aimPoint = new Vec3d(target.x + 0.5, target.y + 2.62, target.z + 0.5);
-        Rotations.lookAtVector(aimPoint, { speedMultiplier: 1.0 });
+        if (!Rotations.lookAtVector(aimPoint, { speedMultiplier: 1.0 })) return;
 
-        Rotations.onComplete(() => {
-            if (!this.enabled || this.state !== STATES.REPAIR_ROTATING) return;
+        Rotations.onComplete(
+            this.guardCallback(() => {
+                if (this.state !== STATES.REPAIR_ROTATING) return;
 
-            Client.rightClick();
-            this.state = STATES.REPAIR_OPENING;
-            this.lastRepairActionAt = Date.now();
-        });
+                Client.rightClick();
+                this.state = STATES.REPAIR_OPENING;
+                this.lastRepairActionAt = Date.now();
+            })
+        );
     }
 
     handleRepairTick() {
-        if (this.state === STATES.REPAIR_PATHING || this.state === STATES.REPAIR_ROTATING) return;
+        if (this.state === STATES.REPAIR_PATHING) return;
 
         const now = Date.now();
         if (now - this.lastRepairActionAt < 250) return;
@@ -413,7 +441,7 @@ class WynnProfessionMacro extends ModuleBase {
 
             if (clickSlot(slot, false, 'LEFT')) {
                 this.lastRepairActionAt = now;
-                ScheduleTask(3, () => this.finishRepairDetour());
+                this.scheduleTask(3, () => this.finishRepairDetour());
             }
         }
     }

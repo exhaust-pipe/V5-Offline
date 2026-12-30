@@ -3,6 +3,7 @@ import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { chatDebug } from '../../utils/Chat';
 import { MCHand } from '../../utils/Constants';
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { finiteNumber, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ServerboundUseItemPacket } from '../../utils/Packets';
@@ -11,7 +12,7 @@ import { clickSlot, closeInventory, setItemSlot } from '../../utils/player/Inven
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
-import { area } from '../../utils/Utils';
+import { area, isLoadedEntity, sameEntityInstance } from '../../utils/Utils';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { getHubRats, getRatId, getRawHubRats } from '../visuals/RatESP';
 
@@ -339,14 +340,19 @@ class RatMacro extends ModuleBase {
         this.setState(STATES.ENGAGING, `preparing shot for ${this.formatRatRef()}`);
         Client.stopMovement();
         Rotations.stop();
-        setItemSlot(this.weaponSlot);
+        setItemSlot(this.weaponSlot, this);
         this.debug(`queued attack on rat &e${this.formatRatRef()}&f using slot &e${this.weaponSlot + 1}`);
 
         const attackToken = ++this.pendingAttackToken;
+        const targetId = this.currentTargetId;
         ScheduleTask(ATTACK_DELAY_TICKS, () => {
             if (!this.enabled || attackToken !== this.pendingAttackToken || !this.pendingAttackAtGoal) return;
+            if (this.currentTargetId !== targetId) {
+                this.pendingAttackAtGoal = false;
+                return;
+            }
 
-            const attackTarget = this.findRatById(this.currentTargetId);
+            const attackTarget = this.findRatById(targetId);
             if (!attackTarget) {
                 this.pendingAttackAtGoal = false;
                 this.debug(`attack target vanished for &e${this.formatRatRef()}&f before firing`);
@@ -362,16 +368,22 @@ class RatMacro extends ModuleBase {
                 return;
             }
 
-            Rotations.lookAtVector(aimPoint);
+            const onCancel = () => {
+                if (attackToken === this.pendingAttackToken) this.pendingAttackAtGoal = false;
+            };
+            if (!Rotations.lookAtVector(aimPoint, { onCancel })) return onCancel();
             Rotations.onComplete(() => {
                 if (!this.enabled || attackToken !== this.pendingAttackToken || !this.pendingAttackAtGoal) return;
+                this.pendingAttackAtGoal = false;
+                if (this.currentTargetId !== targetId) return;
+                const target = this.findRatById(targetId);
+                if (!isLoadedEntity(target) || !sameEntityInstance(attackTarget, target) || !this.canEngageTargetRat(target)) return;
 
                 const yaw = Player.getYaw();
                 const pitch = Player.getPitch();
                 this.debug(`firing at rat &e${this.formatRatRef()}&f with yaw &e${yaw.toFixed(2)}&f pitch &e${pitch.toFixed(2)}`);
                 Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
-                this.markRatAssumedDead(attackTarget);
-                this.pendingAttackAtGoal = false;
+                this.markRatAssumedDead(target);
                 this.finishCurrentTargetKilled();
             }, 'rat_macro_attack');
         });
@@ -1139,6 +1151,19 @@ class RatMacro extends ModuleBase {
         }
     }
 
+    isExpectedTeleport(details) {
+        if (this.swapStage !== SWAP_STAGES.NONE && this.swapStage !== SWAP_STAGES.WAIT_VIP_MENU) return true;
+        return this.currentPathMode !== PATH_MODES.NONE && FastEtherwarp.isExpectedTeleport(details);
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (isDirectExit(event) || (event.type === 'Repeated Death' && event.intensity >= 50)) return this.stopForFailsafe(event.reason, event.type);
+        if (!isMovementCorrection(event) || event.type === 'Velocity' || event.intensity < 50) return;
+        if (event.type === 'Rotation' && (this.currentPathMode !== PATH_MODES.NONE || this.swapStage !== SWAP_STAGES.NONE)) return;
+        this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         this.blacklistedRatIds.clear();
         this.blacklistedRatKeys.clear();
@@ -1150,11 +1175,8 @@ class RatMacro extends ModuleBase {
         this.currentTargetGoal = null;
         this.currentTargetPathAttempts = 0;
         this.currentPathMode = PATH_MODES.NONE;
-        this.currentPathRequestToken = 0;
         this.pendingAttackAtGoal = false;
-        this.pendingAttackToken = 0;
         this.nextTargetDelayActive = false;
-        this.nextTargetDelayToken = 0;
         this.swapStage = SWAP_STAGES.NONE;
         this.swapUntil = 0;
         this.lastSwapActionAt = 0;

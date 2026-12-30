@@ -7,8 +7,8 @@ import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
-import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
+import { isLoadedEntity } from '../../utils/Utils';
 
 // this module was completely ai coded
 // good luck anyone trying to maintain it in the future
@@ -147,6 +147,12 @@ class SunGecko extends ModuleBase {
         });
 
         this.on('chat', (event) => this.handleChatTracker(event));
+        this.on('worldUnload', () => this.stopActions());
+        this.on('worldLoad', () => {
+            const delay = Math.ceil((this.actionCooldownUntil - Date.now()) / 50);
+            if (delay > 0) this.scheduleState(States.DETERMIN, delay);
+            else this.setState(States.DETERMIN);
+        });
     }
 
     handleChatTracker(event) {
@@ -183,8 +189,8 @@ class SunGecko extends ModuleBase {
     scheduleState(nextState, delay = 1) {
         this.setState(States.WAITING);
         const token = this.stateScheduleToken;
-        ScheduleTask(delay, () => {
-            if (this.enabled && token === this.stateScheduleToken) this.setState(nextState);
+        this.scheduleTask(delay, () => {
+            if (token === this.stateScheduleToken) this.setState(nextState);
         });
     }
 
@@ -205,12 +211,16 @@ class SunGecko extends ModuleBase {
 
         this.pathRequestActive = true;
         this.setState(States.WAITING);
+        const token = this.stateScheduleToken;
         Pathfinder.resetPath();
-        Pathfinder.findPath(goals, () => {
-            this.pathRequestActive = false;
-            if (!this.enabled) return;
-            this.scheduleState(States.DETERMIN, 5);
-        });
+        Pathfinder.findPath(
+            goals,
+            this.guardCallback(() => {
+                if (!this.pathRequestActive || token !== this.stateScheduleToken) return;
+                this.pathRequestActive = false;
+                this.scheduleState(States.DETERMIN, 5);
+            })
+        );
     }
 
     clickMenuItem(itemName, nextDelay = 10, nextState = States.DETERMIN) {
@@ -241,7 +251,7 @@ class SunGecko extends ModuleBase {
             if (ChatLib.removeFormatting(String(entity.getName?.() || '')).trim() !== name) continue;
 
             const distance = fastDistance(entity.getX(), entity.getY(), entity.getZ(), x, y, z);
-            if (distance >= closestDistance) continue;
+            if (distance >= closestDistance || !isLoadedEntity(entity)) continue;
 
             closestDistance = distance;
             closestEntity = entity;
@@ -253,16 +263,17 @@ class SunGecko extends ModuleBase {
     rotateAndInteract(target, clickType, nextDelay = 10) {
         if (Rotations.active || Date.now() < this.actionCooldownUntil) return;
 
+        const world = World.getWorld();
+        if (!world) return;
         const entity = this.findNearbyEntity(target.name, target.x, target.y, target.z);
         const aimPoint = entity ? Rotations.getAimPoint(entity) : { x: target.x, y: target.y + 1.0, z: target.z };
-        if (!aimPoint) return;
+        if (!aimPoint || !Rotations.lookAtVector(aimPoint)) return;
 
         const token = ++this.rotationToken;
 
-        Rotations.lookAtVector(aimPoint);
         Rotations.onComplete(() => {
             if (!this.enabled || this.state !== States.DETERMIN) return;
-            if (this.rotationToken !== token) return;
+            if (this.rotationToken !== token || Client.isInGui() || World.getWorld() !== world || (entity && !isLoadedEntity(entity))) return;
 
             if (clickType === 'left') Client.leftClick();
             else Client.rightClick();
@@ -387,10 +398,7 @@ class SunGecko extends ModuleBase {
         );
 
         if (distanceFromBoss > 100) {
-            CombatBot.clearExternalTargets();
-            if (CombatBot.enabled) {
-                CombatBot.toggle(false, true);
-            }
+            if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
             this.setState(States.DETERMIN);
             return;
         }
@@ -407,9 +415,9 @@ class SunGecko extends ModuleBase {
         if (!CombatBot.enabled) {
             const holyIceSlot = findItemInHotbar('Holy Ice');
             if (holyIceSlot !== -1) {
-                setItemSlot(holyIceSlot);
+                setItemSlot(holyIceSlot, this);
             }
-            CombatBot.toggle(true, true);
+            CombatBot.toggle(true, this);
         }
     }
 
@@ -443,7 +451,7 @@ class SunGecko extends ModuleBase {
 
     onEnable() {
         this.pathRequestActive = false;
-        this.rotationToken = 0;
+        this.rotationToken++;
         this.actionCooldownUntil = 0;
         this.terracottaClickCooldownUntil = 0;
         this.setState(States.DETERMIN);
@@ -458,9 +466,31 @@ class SunGecko extends ModuleBase {
         Pathfinder.resetPath();
         Rotations.stop();
         this.terracottaClickCooldownUntil = 0;
-        CombatBot.clearExternalTargets();
-        if (CombatBot.enabled) CombatBot.toggle(false, true);
+        if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
         this.setState(States.WAITING);
+    }
+
+    isExpectedTeleport(details) {
+        const { fromX, fromY, fromZ, toX, toY, toZ } = details;
+        const near = (point) => fastDistance(fromX, fromY, fromZ, point.x, point.y, point.z) <= 8;
+        const arrivedAt = (name) => Points.some((point) => point.name === name && fastDistance(toX, toY, toZ, point.x, point.y, point.z) <= 8);
+        if (near(EYE_TELEPORTER) && arrivedAt('Mountain Top')) return true;
+        if (near(ORUO) && arrivedAt('Boss Combat')) return true;
+        if (this.state === States.COMBAT && arrivedAt('Boss Enter')) return true;
+        return arrivedAt('Rift Spawn') || arrivedAt('Hub Tower');
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if ((type === 'Repeated Death' && details.count >= 3) || (type === 'TP' && intensity >= 50)) return this.stopForFailsafe(event.reason, type);
+        if (this.state === States.COMBAT) {
+            if (type !== 'Slot Change') return;
+            const slot = findItemInHotbar('Holy Ice');
+            if (slot !== -1 && details.toSlot !== slot + 1 && Player.getHeldItemIndex() !== slot) this.stopForFailsafe(event.reason, type);
+            return;
+        }
+        if (this.pathRequestActive && (type === 'Rotation' || type === 'Velocity') && intensity >= 50) this.stopForFailsafe(event.reason, type);
     }
 
     onDisable() {

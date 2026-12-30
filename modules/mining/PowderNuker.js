@@ -1,5 +1,7 @@
 // vibecoded slop! but it works okay.
 import { BP, Direction } from '../../utils/Constants';
+import { isMovementCorrection } from '../../utils/MacroIntensity';
+import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
@@ -7,13 +9,9 @@ import { getArea } from '../../utils/TabListUtils';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { Nuker } from './Nuker';
 import { refuel, hasMaxGreatExplorer } from '../../utils/MiningUtils';
-import { setItemSlot } from '../../utils/player/Inventory';
-import {
-    ClientboundBlockUpdatePacket,
-    ClientboundSectionBlocksUpdatePacket,
-    ServerboundPlayerActionPacket,
-    ServerboundPlayerActionPacket$Action,
-} from '../../utils/Packets';
+import { ensureHeldSlot, toolId } from '../../utils/player/Inventory';
+import { observeBlockUpdates } from '../../failsafes/BlockUpdates';
+import { ServerboundPlayerActionPacket, ServerboundPlayerActionPacket$Action } from '../../utils/Packets';
 
 const AREAS = {
     Jungle: [202, 512, 202, 512],
@@ -61,33 +59,34 @@ class PowderNuker extends ModuleBase {
                 }
             }
         }).setFilteredClass(ServerboundPlayerActionPacket);
-        this.on('packetReceived', (packet) => this.recordBreak(packet.getPos(), packet.getBlockState())).setFilteredClass(ClientboundBlockUpdatePacket);
-        this.on('packetReceived', (packet) => packet.runUpdates((pos, state) => this.recordBreak(pos, state))).setFilteredClass(
-            ClientboundSectionBlocksUpdatePacket
+        observeBlockUpdates(
+            this,
+            () => (this.refueling ? null : this.pendingBreaks),
+            (pos, state) => this.recordBreak(pos, state)
         );
         registerSkyblockEvent('emptydrill', () => {
             if (!this.enabled || this.refueling) return;
-            const refueling = (this.refueling = { toolSlot: Player.getHeldItemIndex() });
+            const refueling = (this.refueling = { toolSlot: Nuker.requiredTool.slot });
             Client.stopMovement();
             Client.setKey('shift', false);
             Rotations.stop();
             Nuker.toggle(false, true);
             this.message('&eDrill empty! Refueling...');
-            refuel(
+            refueling.cancel = refuel(
                 (success) => {
                     if (!this.enabled || this.refueling !== refueling) return;
                     if (!success) return this.stop('&cRefueling failed!');
                     this.message('&aRefueling successful!');
                     this.refueling = false;
-                    setItemSlot(refueling.toolSlot);
+                    ensureHeldSlot(refueling.toolSlot);
                     this.breaks.clear();
-                    this.pendingBreaks.clear();
+                    this.pendingBreaks = new Map();
                     this.breakWindowStart = Date.now();
                     this.lastProgress = Date.now();
                     if (this.descent) this.descent.deadline = Date.now() + 10000;
-                    Nuker.toggle(true, true);
+                    Nuker.toggle(true, this);
                 },
-                { allowNpc: false }
+                { allowNpc: false, toolSlot: refueling.toolSlot }
             );
         });
     }
@@ -103,6 +102,11 @@ class PowderNuker extends ModuleBase {
         );
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled) return;
+        if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         if (getArea() !== 'Crystal Hollows') return this.stop('Start in the Crystal Hollows.');
         if (!this.inside(Player.getX(), Player.getZ(), 1)) return this.stop('Start inside the selected region, away from its border and the Nucleus.');
@@ -110,6 +114,8 @@ class PowderNuker extends ModuleBase {
         this.savedNuker = {
             enabled: Nuker.enabled,
             parentManaged: Nuker.isParentManaged,
+            requiredTool: Nuker.requiredTool,
+            tool: Nuker.tool,
             customBlockList: Nuker.customBlockList,
             nukeBelow: Nuker.nukeBelow,
             blockFilter: Nuker.blockFilter,
@@ -117,6 +123,7 @@ class PowderNuker extends ModuleBase {
             chestWalkDistance: Nuker.chestWalkDistance,
             targetMode: Nuker.targetMode,
         };
+        Nuker.requiredTool = { slot: Player.getHeldItemIndex(), id: toolId(Player.getHeldItem()) };
         Nuker.customBlockList = HARDSTONE.map((registryName) => ({ registryName, name: registryName }));
         Nuker.nukeBelow = true;
         Nuker.targetMode = 'Closest';
@@ -137,7 +144,8 @@ class PowderNuker extends ModuleBase {
                   y < Math.floor(Player.getY())
                 : y >= Math.floor(Player.getY()));
         Nuker.init();
-        Nuker.toggle(true, true);
+        Nuker.miningProgress.reset();
+        Nuker.toggle(true, this);
         this.makeRoute();
         this.path = [];
         this.search = null;
@@ -168,7 +176,10 @@ class PowderNuker extends ModuleBase {
         const key = Nuker.posToString(pos);
         const attempted = this.pendingBreaks.get(key);
         this.pendingBreaks.delete(key);
-        if (attempted !== undefined && Date.now() - attempted <= 10000) this.breaks.set(key, Date.now());
+        if (attempted !== undefined && Date.now() - attempted <= 10000) {
+            this.breaks.set(key, Date.now());
+            Nuker.miningProgress.reset();
+        }
     }
 
     startDescent() {
@@ -396,12 +407,19 @@ class PowderNuker extends ModuleBase {
             Client.stopMovement();
             return;
         }
+        if (Nuker.waitingForTool) {
+            Client.stopMovement();
+            Client.setKey('shift', false);
+            Rotations.stop();
+            return;
+        }
         if (!this.inside(Player.getX(), Player.getZ(), 0.35)) return this.stop('Reached the area safety boundary.');
         if (Client.isInGui() || Nuker.solvingChest) {
             if (Client.isInGui()) Client.stopMovement();
             if (!Nuker.solvingChest) Rotations.stop();
             this.lastProgress = Date.now();
             this.search = null;
+            if (this.pendingBreaks.size) this.pendingBreaks = new Map();
             this.breaks.clear();
             this.breakWindowStart = Date.now();
             if (this.descent) this.descent.deadline = Date.now() + 10000;
@@ -482,18 +500,21 @@ class PowderNuker extends ModuleBase {
         this.toggle(false);
     }
 
-    onDisable() {
+    onDisable(context) {
         Client.stopMovement();
         Client.setKey('shift', false);
         Rotations.stop();
         this.descent = null;
+        const refueling = this.refueling;
         this.refueling = false;
+        refueling?.cancel?.();
         if (this.savedNuker) {
             const { enabled, parentManaged, ...settings } = this.savedNuker;
             Nuker.finishChest();
-            if (!enabled) Nuker.toggle(false);
+            if (!enabled || context === 'failsafe') Nuker.toggle(false, true);
+            else if (Nuker.enabled) Nuker.toggle(true, parentManaged);
             Object.assign(Nuker, settings);
-            Nuker.isParentManaged = parentManaged;
+            Nuker.miningProgress.reset();
             Nuker.init();
             this.savedNuker = null;
         }

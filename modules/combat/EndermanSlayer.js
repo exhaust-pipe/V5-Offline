@@ -116,9 +116,8 @@ class EndermanSlayer extends SlayerMacro {
         this.portalArrivalUntil = 0;
     }
 
-    onFailsafeTrigger(event) {
-        if (event.type === 'TP' && isPortalTeleport(this.config, event.details, this.route || Date.now() < this.portalArrivalUntil)) return;
-        super.onFailsafeTrigger(event);
+    isExpectedTeleport(details) {
+        return isPortalTeleport(this.config, details, this.route || Date.now() < this.portalArrivalUntil);
     }
 
     travel() {

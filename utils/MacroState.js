@@ -9,6 +9,7 @@ class MacroStateClass {
         this.activeMacro = null;
         this.startTime = 0;
         this.enabledMacros = new Set();
+        this.failsafeRuns = [];
         this.macroStartTimes = new Map();
         this.sessionResumeWindowMs = 5 * 60 * 1000;
 
@@ -91,46 +92,61 @@ class MacroStateClass {
     }
 
     isFailsafeMacroRunning() {
-        for (const macroName of this.enabledMacros) {
-            const module = this.getModule(macroName);
-            if (!module?.isMacro) continue;
-            if (module.ignoreFailsafes === true) continue;
-            return true;
-        }
-        return false;
+        return this.failsafeRuns.some((run) => this.isCurrentRun(run));
     }
 
-    notifyFailsafeIntensity(delta) {
-        for (const name of this.getEnabledMacros()) {
-            const module = this.getModule(name);
-            if (!module?.enabled || module.ignoreFailsafes || typeof module.onFailsafeIntensity !== 'function') continue;
+    // Packet listeners may capture a snapshot while the client is switching macros.
+    startFailsafeRun(module, parent) {
+        const run = { module, parent };
+        module.failsafeRun = run;
+        this.failsafeRuns = [...this.failsafeRuns.filter((active) => active.module !== module), run];
+    }
+
+    getFailsafeRuns() {
+        return this.failsafeRuns.filter((run) => this.isCurrentRun(run));
+    }
+
+    isCurrentRun(run) {
+        const module = run.module;
+        return module.enabled && !module.ignoreFailsafes && module.failsafeRun === run && this.getModule(module.name) === module;
+    }
+
+    getLocalFailsafeRuns(source) {
+        const runs = [];
+        for (let run = source; run && this.isCurrentRun(run); run = run.parent) runs.unshift(run);
+        return runs;
+    }
+
+    notifyFailsafeIntensity(delta, runs) {
+        this.dispatchFailsafe('onFailsafeIntensity', delta, runs);
+    }
+
+    notifyFailsafeTrigger(event, runs) {
+        if (event.scope === 'local' && !runs?.length) return;
+        this.dispatchFailsafe('onFailsafeTrigger', event, runs);
+    }
+
+    dispatchFailsafe(callback, value, runs = this.getFailsafeRuns()) {
+        for (const run of runs) {
+            const module = run.module;
+            if (!this.isCurrentRun(run)) continue;
             try {
-                module.onFailsafeIntensity(delta);
+                const handler = module[callback];
+                if (typeof handler === 'function') handler.call(module, value);
             } catch (e) {
-                console.error(`Error in ${name}.onFailsafeIntensity: ${e}\n${e.stack}`);
+                console.error(`Error in ${module.name}.${callback}: ${e}\n${e.stack}`);
             }
         }
     }
 
-    notifyFailsafeTrigger(event) {
-        for (const name of this.getEnabledMacros()) {
-            const module = this.getModule(name);
-            if (!module?.enabled || module.ignoreFailsafes || typeof module.onFailsafeTrigger !== 'function') continue;
-            try {
-                module.onFailsafeTrigger(event);
-            } catch (e) {
-                console.error(`Error in ${name}.onFailsafeTrigger: ${e}\n${e.stack}`);
-            }
-        }
-    }
-
-    onModuleEnabled(moduleName) {
+    onModuleEnabled(moduleName, parent) {
         if (!moduleName) return;
         const module = this.getModule(moduleName);
         if (!module || !module.isMacro) return;
 
         const wasEmpty = this.enabledMacros.size === 0;
         const now = Date.now();
+        this.startFailsafeRun(module, parent);
         this.enabledMacros.add(moduleName);
         if (!this.macroStartTimes.has(moduleName)) {
             const lastMeta = this.getLastDisableMeta(moduleName);
@@ -152,6 +168,8 @@ class MacroStateClass {
         if (!moduleName || !this.enabledMacros.has(moduleName)) return;
 
         this.lastDisableMeta.set(moduleName, this.captureDisableMeta(moduleName, context));
+        this.getModule(moduleName).failsafeRun = null;
+        this.failsafeRuns = this.failsafeRuns.filter((run) => run.module.name !== moduleName);
         this.enabledMacros.delete(moduleName);
         this.macroStartTimes.delete(moduleName);
 
@@ -191,6 +209,7 @@ class MacroStateClass {
         const now = Date.now();
         return {
             context: context || 'user',
+            failsafeType: this.getModule(moduleName)?.failsafeRun?.stopType ?? null,
             gameState: GameState.current,
             isParentManaged: this.getModule(moduleName)?.isParentManaged === true,
             timestamp: now,
@@ -257,8 +276,8 @@ export const getLastDisableMeta = (name) => MacroState.getLastDisableMeta(name);
 export const getModuleStartTime = (name) => MacroState.getModuleStartTime(name);
 export const registerModule = (module) => MacroState.registerModule(module);
 export const isFailsafeMacroRunning = () => MacroState.isFailsafeMacroRunning();
-export const notifyFailsafeIntensity = (delta) => MacroState.notifyFailsafeIntensity(delta);
-export const notifyFailsafeTrigger = (event) => MacroState.notifyFailsafeTrigger(event);
+export const notifyFailsafeIntensity = (delta, runs) => MacroState.notifyFailsafeIntensity(delta, runs);
+export const notifyFailsafeTrigger = (event, runs) => MacroState.notifyFailsafeTrigger(event, runs);
 export const onModuleEnabled = (name) => MacroState.onModuleEnabled(name);
 export const onModuleDisabled = (name, context = 'user') => MacroState.onModuleDisabled(name, context);
 export const getModuleDuration = (name) => MacroState.getModuleDuration(name);

@@ -1,6 +1,6 @@
 import { ArmorStandEntity, MCHand, Vec3d } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { area } from '../../utils/Utils';
+import { area, getLoadedEntity } from '../../utils/Utils';
 import { ServerboundInteractPacket } from '../../utils/Packets';
 import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
 
@@ -14,9 +14,7 @@ class MinionCollector extends ModuleBase {
         });
 
         this.collectedMinions = new Set();
-        this.interactionQueue = [];
-        this.inMinion = false;
-        this.lastCollection = 0;
+        this.resetInteraction();
 
         this.when(
             () => this.enabled && area() === 'Private Island',
@@ -24,86 +22,74 @@ class MinionCollector extends ModuleBase {
             () => {
                 this._clickSlot();
 
-                if (this.inMinion) return;
-                this.scanAndQueue();
-
-                if (!Client.isInGui()) this.processQueue();
+                if (this.pendingMinion || Client.isInGui()) return;
+                if (!this.interactionQueue.length) this.scanAndQueue();
+                this.processQueue();
             },
             true
         );
 
         register('worldUnload', () => {
             this.collectedMinions.clear();
-            this.interactionQueue = [];
-            this.inMinion = false;
-            this.lastCollection = 0;
+            this.resetInteraction();
         });
     }
 
+    getMinionKey(entity) {
+        if (!entity || entity.isDead()) return null;
+        const x = Math.floor(entity.getX());
+        const y = Math.floor(entity.getY());
+        const z = Math.floor(entity.getZ());
+        if (Math.hypot(Player.getX() - x, Player.getY() - y, Player.getZ() - z) >= 3) return null;
+        const key = [x, y, z].join(',');
+        if (this.collectedMinions.has(key)) return null;
+        for (let i = 0; i <= 5; i++) {
+            if (entity.getStackInSlot(i)) return key;
+        }
+        return null;
+    }
+
     scanAndQueue() {
-        const player = Player.getPlayer();
-        if (!player) return;
-        const entities = World.getAllEntitiesOfType(ArmorStandEntity);
-        const playerPos = [player.getX(), player.getY(), player.getZ()];
-
-        for (let entity of entities) {
-            const x = Math.floor(entity.getX());
-            const y = Math.floor(entity.getY());
-            const z = Math.floor(entity.getZ());
-            const posKey = `${x},${y},${z}`;
-
-            if (this.collectedMinions.has(posKey)) continue;
-
-            let hasItem = false;
-            for (let i = 0; i <= 5; i++) {
-                if (entity.getStackInSlot(i)) {
-                    hasItem = true;
-                    break;
-                }
-            }
-            if (!hasItem) continue;
-
-            if (this.withinRange(playerPos, [x, y, z])) {
-                const id = entity.toMC().getId();
-                if (!this.interactionQueue.some((e) => e.toMC().getId() === id)) {
-                    this.interactionQueue.push(entity);
-                }
-            }
+        this.interactionQueue = [];
+        for (const entity of World.getAllEntitiesOfType(ArmorStandEntity)) {
+            if (this.getMinionKey(entity)) this.interactionQueue.push(entity.toMC().getUUID());
         }
     }
 
     processQueue() {
-        if (this.interactionQueue.length === 0 || Client.isInGui()) return;
+        if (this.pendingMinion || Client.isInGui()) return;
+        while (this.interactionQueue.length) {
+            const uuid = this.interactionQueue.shift();
+            const entity = getLoadedEntity(uuid);
+            if (!(entity?.toMC() instanceof ArmorStandEntity)) continue;
+            const key = this.getMinionKey(entity);
+            if (!key) continue;
 
-        const entity = this.interactionQueue.shift();
-        const posKey = `${Math.floor(entity.getX())},${Math.floor(entity.getY())},${Math.floor(entity.getZ())}`;
-
-        this.collectedMinions.add(posKey);
-        this.inMinion = true;
-        this.rightClickMinion(entity);
+            this.pendingMinion = { uuid, key, at: Date.now() };
+            this.rightClickMinion(entity);
+            return;
+        }
     }
 
     _clickSlot() {
-        if (!this.inMinion) return;
+        const pending = this.pendingMinion;
+        if (!pending) return;
 
-        const name = getGuiName();
-        if (!name || !name.includes('Minion')) return;
-
-        if (this.lastCollection === 0) {
-            clickSlot(48);
-            this.lastCollection = Date.now();
+        const inGui = getGuiName()?.includes('Minion');
+        if (this.lastCollection) {
+            if (Date.now() - this.lastCollection < 500) return;
+            if (inGui) closeInventory();
+            this.pendingMinion = null;
+            this.lastCollection = 0;
+            return;
+        }
+        if (!inGui) {
+            if (Date.now() - pending.at >= 3000 || !getLoadedEntity(pending.uuid)) this.pendingMinion = null;
             return;
         }
 
-        if (Date.now() - this.lastCollection >= 500) {
-            closeInventory();
-            this.inMinion = false;
-            this.lastCollection = 0;
-        }
-    }
-
-    withinRange(from, to) {
-        return Math.hypot(from[0] - to[0], from[1] - to[1], from[2] - to[2]) < 3;
+        if (clickSlot(48)) this.collectedMinions.add(pending.key);
+        this.lastCollection = Date.now();
     }
 
     rightClickMinion(entity) {
@@ -111,12 +97,15 @@ class MinionCollector extends ModuleBase {
         const vec = new Vec3d(0.0, 0.5, 0.0);
         const packet = new ServerboundInteractPacket(ent.getId(), MCHand.MAIN_HAND, vec, false);
         Client.sendPacket(packet);
-        this.lastCollection = 0;
     }
 
     onDisable() {
+        this.resetInteraction();
+    }
+
+    resetInteraction() {
         this.interactionQueue = [];
-        this.inMinion = false;
+        this.pendingMinion = null;
         this.lastCollection = 0;
     }
 }

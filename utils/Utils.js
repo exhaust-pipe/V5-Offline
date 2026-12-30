@@ -102,6 +102,27 @@ export const lerp = (start, end, progress) => start + (end - start) * progress;
 export const distance3D = (x1, y1, z1, x2, y2, z2) => Math.hypot(x2 - x1, y2 - y1, z2 - z1);
 export const distance2D = (x1, z1, x2, z2) => Math.hypot(x2 - x1, z2 - z1);
 
+// CT can rewrap a live entity on every scan. A respawn with the same UUID must still reset tracking.
+export function sameEntityInstance(first, second) {
+    if (first === second) return true;
+    if (!first || !second) return false;
+    const a = first.toMC ? first.toMC() : first;
+    const b = second.toMC ? second.toMC() : second;
+    return !!a && a === b;
+}
+
+// Entity.equals compares numeric IDs, which the client can reuse after an unload.
+export function isLoadedEntity(target) {
+    const entity = target?.toMC ? target.toMC() : target;
+    return !!entity && entity.isAlive() && World.getWorld()?.getEntity(entity.getId()) === entity;
+}
+
+export function getLoadedEntity(uuid) {
+    if (!uuid) return null;
+    const entity = World.getWorld()?.getEntity(uuid);
+    return entity?.isAlive() ? Entity.fromMC(entity) : null;
+}
+
 export function convertToVector(input) {
     if (!input) return null;
 

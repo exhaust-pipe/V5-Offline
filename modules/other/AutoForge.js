@@ -1,3 +1,4 @@
+import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { fastDistance } from '../../utils/Math';
 import { getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
@@ -182,6 +183,14 @@ class AutoForge extends ModuleBase {
         this.on('tick', () => this.action());
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global') return;
+        if (isDirectExit(event) || (event.type === 'Repeated Death' && event.intensity >= 50)) return this.stopForFailsafe(event.reason, event.type);
+        if (!isMovementCorrection(event)) return;
+        const aiming = this.rotationPending || this.action === this.openForge;
+        if (event.type === 'Rotation' ? aiming : event.intensity >= 50) this.stopForFailsafe(event.reason, event.type);
+    }
+
     onEnable() {
         const item = this.findConfiguredItem();
         if (!item) {
@@ -245,9 +254,10 @@ class AutoForge extends ModuleBase {
         if (this.pathingToForge || Pathfinder.isPathing()) return;
 
         this.pathingToForge = true;
+        const run = this.failsafeRun;
         Pathfinder.findPath(FORGE_NPCS, (success) => {
+            if (!this.enabled || run !== this.failsafeRun) return;
             this.pathingToForge = false;
-            if (!this.enabled) return;
             if (!success) {
                 this.message('&cCould not path to a Forge NPC.');
                 return this.toggle(false);
@@ -262,11 +272,11 @@ class AutoForge extends ModuleBase {
         if (Rotations.active || !this.canAct()) return;
 
         const token = ++this.rotationToken;
+        const onCancel = () => {
+            if (this.rotationToken === token) this.rotationPending = false;
+        };
+        if (!Rotations.lookAtVector([this.forgeNpc[0] + 0.5, this.forgeNpc[1] + 1.8, this.forgeNpc[2] + 0.5], { onCancel })) return;
         this.rotationPending = true;
-        if (!Rotations.lookAtVector([this.forgeNpc[0] + 0.5, this.forgeNpc[1] + 1.8, this.forgeNpc[2] + 0.5])) {
-            this.rotationPending = false;
-            return;
-        }
         Rotations.onComplete(() => {
             if (!this.enabled || !this.rotationPending || token !== this.rotationToken) return;
             this.rotationPending = false;

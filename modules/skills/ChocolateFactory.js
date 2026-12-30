@@ -2,6 +2,7 @@ import { ArmorStandEntity, DataComponents, Vec3d } from '../../utils/Constants';
 import { fastDistance } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { clickSlot, getGuiName } from '../../utils/player/Inventory';
+import { isLoadedEntity } from '../../utils/Utils';
 
 const COOKIE_SLOT = 13;
 const MAX_TRACKED_EGGS = 6;
@@ -179,7 +180,7 @@ class ChocolateFactory extends ModuleBase {
             if (!entity || entity.isDead()) continue;
 
             const eggType = this.getEggType(entity.getStackInSlot(5));
-            if (!eggType) continue;
+            if (!eggType || !isLoadedEntity(entity)) continue;
 
             const uuid = entity.getUUID()?.toString?.();
             if (!uuid) continue;
@@ -191,7 +192,7 @@ class ChocolateFactory extends ModuleBase {
                 eggType: eggType.key,
                 renderName: eggType.renderName,
                 color: eggType.color,
-                isFound: previous?.isFound || false,
+                isFound: !!previous?.isFound && previous.eggType === eggType.key,
             });
 
             if (nextEggs.size >= MAX_TRACKED_EGGS) break;
@@ -219,7 +220,7 @@ class ChocolateFactory extends ModuleBase {
     renderEggs() {
         const groups = new Map();
         this.detectedEggs.forEach((egg) => {
-            if (!egg || egg.isFound || !egg.entity || egg.entity.isDead()) return;
+            if (!egg || egg.isFound || !isLoadedEntity(egg.entity)) return;
 
             const x = egg.entity.getX();
             const y = egg.entity.getY();
@@ -261,7 +262,7 @@ class ChocolateFactory extends ModuleBase {
         let closestDistance = Infinity;
 
         this.detectedEggs.forEach((egg) => {
-            if (!egg || egg.isFound || !egg.entity) return;
+            if (!egg || egg.isFound || !isLoadedEntity(egg.entity)) return;
 
             const distance = fastDistance(player.getX(), player.getY(), player.getZ(), egg.entity.getX(), egg.entity.getY(), egg.entity.getZ());
             const priority = `${egg.eggType}`.toLowerCase() === targetType ? 0 : 1;

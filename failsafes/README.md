@@ -1,29 +1,89 @@
 # Failsafe macro callbacks
 
-Macros can override `ModuleBase.onFailsafeTrigger(event)` to receive the reason for a failsafe detection. `FailsafeUtils.reportTrigger(...)` first applies the existing intensity update, then sends the event through `MacroState.notifyFailsafeTrigger(event)`.
+Detectors report observations. A macro decides what to do in `onFailsafeTrigger(event)`. Both default callbacks on `ModuleBase` are empty. Enabling a detector therefore adds notifications without imposing a stop, a lobby change or a restart on a macro.
 
-**Notify Macro Intensity** controls the `onFailsafeIntensity(delta)` callback. Macros still receive trigger events when that setting is off. Both callbacks use the same final intensity. Adding `event.intensity` to a counter already updated by `onFailsafeIntensity` would count the increase twice.
+- **Global** events are sent to the protected runs captured by the detector. A positive intensity is counted once. With **Notify Macro Intensity** enabled, the delta also reaches `onFailsafeIntensity(delta)` before `onFailsafeTrigger(event)`. Count it in one callback only.
+- **Local** events describe a single run, such as an unexpected menu or an unconfirmed harvest. They use `onFailsafeTrigger(event)` with zero intensity and do not call `onFailsafeIntensity`. A local event with zero intensity can still require attention. Use `infoOnly` to identify diagnostics.
 
-Both callbacks only reach enabled macros that do not set `ignoreFailsafes`. A failing callback is logged without interrupting delivery to other macros. The event and its flat `details` object are frozen so one macro cannot change the data received by another.
+Both callbacks only reach enabled macros that do not set `ignoreFailsafes`. Delayed detections capture the active runs at detection time. Disabling, restarting or reassigning a macro invalidates its old delivery. Other runs can still receive the event. World changes, warps and death cancel pending detections. A failing callback is logged without interrupting delivery to other macros. The event and its flat `details` object are frozen so one macro cannot change the data received by another.
 
-| Field       | Meaning                                                                    |
-| ----------- | -------------------------------------------------------------------------- |
-| `type`      | Detector name from the table below; use this to select a handler.          |
-| `reason`    | Human-readable reason without chat formatting.                             |
-| `intensity` | Non-negative intensity added by this detection, not the accumulated total. |
-| `timestamp` | Time the detection is reported, in Unix milliseconds.                      |
-| `details`   | Detector-specific data captured for this detection.                        |
+| Field       | Meaning                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------- |
+| `type`      | Name of the detector.                                                                   |
+| `scope`     | Either `global` or `local`.                                                             |
+| `source`    | Name of the reporting macro for local events and global Item Change. Otherwise `null`.  |
+| `reason`    | Human-readable reason without chat formatting.                                          |
+| `intensity` | Non-negative intensity added by this detection.                                         |
+| `infoOnly`  | True for a null TP and for the first death. A macro can still respond to a first death. |
+| `timestamp` | Time the detection is reported, in Unix milliseconds.                                   |
+| `details`   | Detector-specific data captured for this detection.                                     |
 
-| `type`         | `details`                                                                                                            |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `Chat Mention` | `blockedWord`, `fullMessage`, `isHigh`                                                                               |
-| `Player Grief` | `kind` (`inside` or `nearby`), `playerId` (UUID), `playerName`, `distance` in blocks                                 |
-| `Rotation`     | `fromYaw`, `fromPitch`, `toYaw`, `toPitch`, `yawDiff`, `pitchDiff`, `totalRotation` in degrees                       |
-| `Slot Change`  | `fromSlot`, `toSlot` (1-based hotbar slots)                                                                          |
-| `TP`           | `isNullPacket`, `toX`, `toY`, `toZ`; ordinary teleports also include `fromX`, `fromY`, `fromZ`, `distance` in blocks |
-| `Velocity`     | `speed` (the magnitude used by the detector)                                                                         |
+| `type`           | `details`                                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `Chat Mention`   | `blockedWord`, `fullMessage`, `isHigh`                                                                               |
+| `Player Grief`   | `kind` (`inside` or `nearby`), `playerId` (UUID), `playerName`, `distance` in blocks                                 |
+| `Item Change`    | `count` for a persistent mismatch, or optional context such as `slot` for a confirmed missing tool                   |
+| `Repeated Death` | `count` including this death and `windowMs` (300000)                                                                 |
+| `Rotation`       | `fromYaw`, `fromPitch`, `toYaw`, `toPitch`, `yawDiff`, `pitchDiff`, `totalRotation` in degrees                       |
+| `Slot Change`    | `fromSlot`, `toSlot` (1-based hotbar slots)                                                                          |
+| `TP`             | `isNullPacket`, `toX`, `toY`, `toZ`. Ordinary teleports also include `fromX`, `fromY`, `fromZ`, `distance` in blocks |
+| `Velocity`       | `speed` (the magnitude used by the detector)                                                                         |
 
 Null teleport packets produce an informational `TP` event with `intensity: 0` and `details.isNullPacket: true`. They do not increase intensity or invoke `onFailsafeIntensity`.
+
+## Global events and scoring
+
+**Item Change** is on by default. Three consecutive ticks with the wrong tool or a confirmed missing tool at startup or after refueling can trigger it. It has zero intensity and `infoOnly: false`. **Slot Change** contributes 50 to the recent global total. Neither event increases a built-in macro's exit or lobby counter.
+
+**Repeated Death** is on by default. You can turn it off under **Settings → Failsafes → Enabled Failsafes**. Each death observed while protection is active produces one global event, regardless of how many macros are running. The rolling five-minute window is shared across runs and lobby changes. It excludes deaths at least five minutes old. The first death has intensity 0 and `infoOnly: true`. Subsequent deaths contribute 25, 50, 100, 200 and so on. The event is delivered even when its intensity is zero.
+
+| Macro      | Direct exit              | Exit score                             | Lobby score                                | Default exit / lobby thresholds |
+| ---------- | ------------------------ | -------------------------------------- | ------------------------------------------ | ------------------------------- |
+| Slayer     | Item Change, Slot Change | TP, Rotation, Velocity                 | Chat Mention, Player Grief, Repeated Death | 150 / 100                       |
+| Scatha     | Item Change, Slot Change | TP, Rotation, Velocity, Repeated Death | Chat Mention, Player Grief                 | 150 / 100                       |
+| Commission | Item Change, Slot Change | TP, Rotation, Velocity, Repeated Death | Chat Mention, Player Grief                 | 150 / 100                       |
+
+Each macro uses `onFailsafeTrigger` independently of **Notify Macro Intensity**. Both scores start at zero and lose 5 points every ten seconds by default. At the threshold the macro requests a stop or a lobby switch. Exits take priority. Slayer defers exits through the boss phase and keeps the first direct-exit reason. Scatha retains its death recovery and stops if the death reaches the exit threshold. Commission waits for refueling or respawn before switching and clears only the lobby score on returning to the mines. Its former switch threshold and decay settings carry over.
+
+Fishing Helper, Bazaar transactions and the Excavator stop even on the first reported death. These macros check the event type before filtering informational events. Independent Mining Bot and Nuker stop on positive movement corrections, item or slot changes and the third reported death in the window. Their parent macros handle global events when they manage these tasks. Farming distinguishes active harvesting from intentional rewarps, equipment changes and tool restoration. Expected route destinations are checked when a TP arrives, before delayed delivery.
+
+## Local observations and macro decisions
+
+Use **Settings → Failsafes → Enabled Failsafes** to select detectors. Local checks report facts through `this.emitFailsafe(type, reason, details)` or the run checks. Only the macro controls its inputs. Calls to `checkFailsafeTool(valid, reason)` and `checkUnexpectedGui(unexpected)` return the mismatch or screen condition so the caller can pause its own work immediately.
+
+| Type                | Default | Detection                                                                                                                                                                                      | Examples of macro responses                                                                                                                          |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GUI Open            | On      | Reports `screen`, `elapsedMs`, `timeoutMs` and `timedOut` once after 2 seconds and once at the configured timeout (default 30 seconds).                                                        | A macro identifies expected menus, pauses for unexpected screens and can stop when `timedOut` is true.                                               |
+| Blocks Not Breaking | On      | Shared mining checks report coordinates, `activeTicks` and `timeoutTicks`. The limit is three times the expected break time, clamped to 200–1200 active ticks. Scatha has its own block timer. | Mining Bot, Nuker, Ore and Glowing Mushroom stop. Scatha switches lobbies. Scatha keeps its legacy timeout behavior even when reporting is disabled. |
+| Low BPS             | On      | After three confirmed harvests in a row, 160 active harvesting ticks without confirmation report `row`, `confirmed` and `idleTicks`.                                                           | Garden farming stops. Turning, rewarping and interrupted harvesting reset the window.                                                                |
+| Failed Rod Cast     | On      | Four actual casts without a bobber within 3 seconds each report `count` and `timeoutMs`. A bobber without a bite counts as a successful cast.                                                  | Fishing Helper stops. Its existing **Rod macro check** handles trajectory and ground checks separately.                                              |
+
+The shared mining, crop and missing-bobber counters reset during unstable network conditions. A change to a tool's lore, durability or fuel alone does not change its ID.
+
+### Managed macros
+
+Start a managed task with `child.toggle(true, this)` to subscribe the current parent run to its local events. The legacy boolean argument still suppresses the child overlay. Dispatch goes from the outermost current parent to the source. It skips any run disabled or replaced by an earlier callback. Other macros and siblings do not receive that local event.
+
+A macro may call `this.stopForFailsafe(reason, type)` to disable itself and record a critical notification. Its own `onDisable(context)` handles cleanup of any tasks it owns. The helper does not traverse or toggle other macros. A parent can also let a child continue, or report its own decision with `this.reportFailsafeAction(type, reason, action, level)`. The disable record exposes `context` and `failsafeType` through `MacroState.getLastDisableMeta(name)`.
+
+```js
+onFailsafeTrigger(event) {
+    if (event.infoOnly || event.scope !== 'local') return;
+    if (event.type === 'GUI Open' && event.details.timedOut) {
+        this.stopForFailsafe(event.reason, event.type);
+    }
+}
+```
+
+Limbo recovery shares one pending command sequence across affected macros. Toggle a paused macro to remove it from recovery. Disconnecting, starting another top-level macro or a protection stop cancels pending recovery. A restart requires a loaded SkyBlock world and the original disable record.
+
+## Intensity, alerts and history
+
+- The recent total counts each detection once. Contributions fade linearly over **Intensity Window (s)** (default 60). The total clears after the last protected run ends. The recent total is independent of each macro's lobby and exit counters.
+- **Chat Keywords** and **Ignored Players** accept comma-separated lists. English words use word boundaries. Your own name is also checked in incoming chat. Ignored players are excluded from chat and proximity checks.
+- Informational events appear in local chat and history. Positive detections below 50 display a warning. A detection worth at least 50 points raises a high alert. A protection stop raises a critical alert. Repeated notifications of the same kind and macro are grouped for four seconds. A higher severity can still be displayed. High and critical alerts support sound, overlay and optional window focus.
+- **Preview sound** plays the selected WAV. **Preview alert** or `/v5failsafes preview` previews a high alert without changing macro state, score or history. The legacy `/trigger` shortcut works where the server has no command with that name. **Cancel Reaction** (default K) dismisses the overlay and sound. It never resumes a stopped macro.
+- `/v5failsafes [page]` displays the 50 most recent detections and actions in memory, five per page. History omits chat contents and player identifiers. Live callbacks still receive the original details.
 
 ## TP and Rotation intensity
 

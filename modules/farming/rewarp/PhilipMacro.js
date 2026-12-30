@@ -2,7 +2,8 @@ import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { chat } from '../../../utils/Chat';
 import { clickItem, closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
-import { ScheduleTask } from '../../../utils/ScheduleTask';
+import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
+import { isLoadedEntity } from '../../../utils/Utils';
 import { farmingDelays } from '../FarmingDelays';
 import { rewarpSettings } from './RewarpSettings';
 
@@ -40,8 +41,12 @@ class PhilipMacro {
                 this.stop();
                 return false;
             }
-            setItemSlot(slot);
-            return this.transition(STATES.USING_ABIPHONE, 250);
+            this.transition(STATES.USING_ABIPHONE, 250);
+            setItemSlot(
+                slot,
+                this.guardStep(() => true)
+            );
+            return;
         }
 
         ChatLib.command('call Philip');
@@ -83,7 +88,11 @@ class PhilipMacro {
         return World.getAllPlayers().find((player) => {
             try {
                 const mcPlayer = player.toMC();
-                return mcPlayer instanceof net.minecraft.client.player.AbstractClientPlayer && mcPlayer.getSkin().body().texturePath().toString() === SKIN_ID;
+                return (
+                    mcPlayer instanceof net.minecraft.client.player.AbstractClientPlayer &&
+                    mcPlayer.getSkin().body().texturePath().toString() === SKIN_ID &&
+                    isLoadedEntity(player)
+                );
             } catch (e) {
                 return false;
             }
@@ -95,25 +104,27 @@ class PhilipMacro {
         if (!philip) {
             // philip can be out of render distance based on barn skin
             if (Pathfinder.isPathing()) return;
-            this.transition(STATES.PATHING);
-            Pathfinder.findPath(SEARCH_GOALS, (success) => {
-                if (this.running && this.state === STATES.PATHING && !success) this.retry();
-            });
-            return;
+            return this.startPath(SEARCH_GOALS);
         }
 
         if (philip.distanceTo(Player.getX(), Player.getY(), Player.getZ()) > PATH_DISTANCE) {
             if (Pathfinder.isPathing()) return;
-            this.transition(STATES.PATHING);
-            Pathfinder.findPath([[Math.floor(philip.getX()), Math.floor(philip.getY()) - 1, Math.floor(philip.getZ())]], (success) => {
-                if (this.running && this.state === STATES.PATHING && !success) this.retry();
-            });
-            return;
+            return this.startPath([[Math.floor(philip.getX()), Math.floor(philip.getY()) - 1, Math.floor(philip.getZ())]]);
         }
 
         if (Pathfinder.isPathing()) Pathfinder.resetPath();
         Client.unpressKeys();
         this.transition(STATES.APPROACHING);
+    }
+
+    startPath(goals) {
+        this.transition(STATES.PATHING);
+        Pathfinder.findPath(
+            goals,
+            this.guardStep((success) => {
+                if (!success) this.retry();
+            })
+        );
     }
 
     approach() {
@@ -127,23 +138,37 @@ class PhilipMacro {
         }
 
         Client.stopMovement();
+        if (!Rotations.lookAtVector({ x: philip.getX(), y: philip.getY() + 1.62, z: philip.getZ() })) return this.retry();
         this.transition(STATES.OPENING, 2500);
-        Rotations.lookAtVector({ x: philip.getX(), y: philip.getY() + 1.62, z: philip.getZ() });
-        Rotations.onComplete(() => {
-            if (this.running && this.state === STATES.OPENING) Client.leftClick();
-        });
+        Rotations.onComplete(
+            this.guardStep(() => {
+                if (Client.isInGui()) return;
+                if (!isLoadedEntity(philip) || philip.distanceTo(Player.getX(), Player.getY(), Player.getZ()) > INTERACT_DISTANCE) return this.retry();
+                Client.leftClick();
+            })
+        );
     }
 
     finish() {
         this.transition(STATES.EMPTYING, Infinity);
-        ScheduleTask(1, () => {
-            if (!this.running || this.state !== STATES.EMPTYING) return;
-            closeInventory();
-            this.stop();
+        ScheduleTask(
+            1,
+            this.guardStep(() => {
+                closeInventory();
+                this.stop();
+            })
+        );
+    }
+
+    guardStep(callback) {
+        const step = this.step;
+        return guardWorldCallback((...args) => {
+            if (this.running && this.step === step) return callback(...args);
         });
     }
 
     transition(state, delay = 0) {
+        this.step = {};
         this.state = state;
         this.nextActionAt = Date.now() + delay;
     }
@@ -151,7 +176,10 @@ class PhilipMacro {
     retry() {
         Client.stopMovement();
         if (Client.isInGui()) closeInventory();
-        if (this.method === 'Pathfind') return this.transition(STATES.SEEKING, farmingDelays.random('visitorRetry'));
+        if (this.method === 'Pathfind') {
+            Rotations.stop();
+            return this.transition(STATES.SEEKING, farmingDelays.random('visitorRetry'));
+        }
         if (this.method === 'Abiphone') return this.transition(STATES.USING_ABIPHONE, farmingDelays.random('visitorRetry'));
         ChatLib.command('call Philip');
         this.transition(STATES.OPENING, 2500);

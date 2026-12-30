@@ -43,7 +43,7 @@ class BuyOrderToSacks extends BazaarMacro {
         if (this.enabled) return false;
         this.startOptions = options;
         this.callback = callback;
-        this.toggle(true, true);
+        this.toggle(true, options?.owner ?? true);
         return true;
     }
 
@@ -76,9 +76,13 @@ class BuyOrderToSacks extends BazaarMacro {
         this.openOrders();
     }
 
-    onDisable() {
+    onDisable(context) {
         const callback = this.callback;
-        const result = this.result || { success: false, reason: 'Cancelled', orders: this.orders };
+        const result = this.result || {
+            success: false,
+            reason: context === 'failsafe' ? 'Bazaar collection interrupted by a failsafe.' : 'Cancelled',
+            orders: this.orders,
+        };
         this.callback = null;
         this.startOptions = null;
         this.resetActions();
@@ -126,11 +130,10 @@ class BuyOrderToSacks extends BazaarMacro {
             this.pendingTransfer = null;
         }
         const buys = orders.filter((order) => order.side === 'buy' && this.matches(order));
+        const keepInInventory = (order) => typeof this.runOptions.keepInInventory === 'function' && this.runOptions.keepInInventory(order);
         this.target =
-            buys.find(
-                (order) =>
-                    (!this.runOptions.filledOnly || order.completed || this.shouldCancel(order)) && canCollectBuyOrder(order, this.runOptions.keepInInventory)
-            ) || buys.find((order) => this.shouldCancel(order) && !order.completed && order.claimStateKnown && !order.canClaim);
+            buys.find((order) => (!this.runOptions.filledOnly || order.completed || this.shouldCancel(order)) && canCollectBuyOrder(order, keepInInventory)) ||
+            buys.find((order) => this.shouldCancel(order) && !order.completed && order.claimStateKnown && !order.canClaim);
         if (!this.target) {
             if (this.completionSnapshot !== this.orderSnapshot) {
                 this.completionSnapshot = this.orderSnapshot;
@@ -144,7 +147,7 @@ class BuyOrderToSacks extends BazaarMacro {
         }
         this.completionSnapshot = null;
         if (!this.target.canClaim) return this.openCancellation(this.target);
-        if (this.runOptions.keepInInventory?.(this.target) === true) {
+        if (keepInInventory(this.target) === true) {
             const inventoryBefore = this.inventoryCount(this.target);
             if (!Number.isFinite(inventoryBefore)) return this.fail('Could not read the inventory before claiming.');
             this.pendingTransfer = { order: this.target, stage: 'claiming', inventoryBefore };

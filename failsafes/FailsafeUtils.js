@@ -4,6 +4,18 @@ import { finiteNumber } from '../utils/NumberUtils';
 export const LAG_GAP_RANGE = { title: 'Lag Gap Range (ms)', min: 100, max: 2000, defaultValue: { low: 250, high: 750 } };
 export const ROLLBACK_WINDOW = { title: 'Rollback Window (ms)', min: 50, max: 1000, defaultValue: 250 };
 export const FAILSAFE_DEBUG = 'Failsafe Debug';
+export const DEFAULT_CHAT_KEYWORDS = 'wdr,report,macro,cheat,exploit,hack,bot';
+const ORIGINAL_TYPES = ['TP', 'Rotation', 'Velocity', 'Slot Change', 'Chat Mention', 'Player Grief'];
+export const FAILSAFE_TYPES = [...ORIGINAL_TYPES, 'Item Change', 'GUI Open', 'Blocks Not Breaking', 'Low BPS', 'Failed Rod Cast', 'Repeated Death'];
+export const DEFAULT_ENABLED = [...FAILSAFE_TYPES];
+
+const list = (value) =>
+    String(value)
+        .toLowerCase()
+        .split(',')
+        .map((word) => word.trim())
+        .filter(Boolean);
+const seconds = (value, min, max, fallback) => 1000 * Math.max(min, Math.min(max, finiteNumber(value, fallback)));
 
 function readLagRange(value) {
     const { min, max, defaultValue } = LAG_GAP_RANGE;
@@ -16,21 +28,10 @@ function readLagRange(value) {
     };
 }
 
-const DEFAULT_FAILSAFE_SETTINGS = {
-    isEnabled: true,
-    debug: false,
-    FailsafeReactionTime: 600,
-    lagGapRange: LAG_GAP_RANGE.defaultValue,
-    rollbackWindowMs: ROLLBACK_WINDOW.defaultValue,
-    playerProximityDistance: 3,
-    pingOnCheck: 'None',
-    playSoundOnCheck: true,
-    notifyMacroIntensity: true,
-};
-
 class FailsafeUtils {
     constructor() {
-        this.failsafeIntensity = 0;
+        this.scores = [];
+        this.history = [];
 
         this._cache = {
             expiresAt: 0,
@@ -43,16 +44,14 @@ class FailsafeUtils {
 
     _getConfig() {
         const now = Date.now();
+        if (now < this._cache.expiresAt) return this._cache.config;
         const lastModified = V5ConfigFile.exists() ? V5ConfigFile.lastModified() : -1;
-        const cacheValid = now < this._cache.expiresAt && this._cache.lastModified === lastModified;
-        if (cacheValid) {
-            return this._cache.config;
-        }
+        this._cache.expiresAt = now + 250;
+        if (this._cache.normalized && this._cache.lastModified === lastModified) return this._cache.config;
 
         if (!this._utils) this._utils = require('../utils/Utils').Utils;
-        const config = this._utils.getConfigFile('config.json');
+        const config = this._utils.getConfigFileCached('config.json', 0);
 
-        this._cache.expiresAt = now + 250;
         this._cache.lastModified = lastModified;
         this._cache.config = config;
         this._cache.normalized = null;
@@ -67,93 +66,185 @@ class FailsafeUtils {
         const enabledList = failsafesConfig['Enabled Failsafes'];
         if (Array.isArray(enabledList)) {
             for (const entry of enabledList) {
-                if (!entry || !entry.name) continue;
-                enabledMap[entry.name] = !!entry.enabled;
+                if (typeof entry === 'string') enabledMap[entry] = true;
+                else if (entry && entry.name) enabledMap[entry.name] = !!entry.enabled;
             }
         }
 
+        for (const type of FAILSAFE_TYPES) {
+            if (enabledMap[type] !== undefined) continue;
+            const fallback = DEFAULT_ENABLED.includes(type);
+            enabledMap[type] = Array.isArray(enabledList) ? !ORIGINAL_TYPES.includes(type) && fallback : (failsafesConfig[`${type} Failsafe`] ?? fallback);
+        }
         const windowMs = Number.parseFloat(failsafesConfig[ROLLBACK_WINDOW.title]);
         const normalized = {
             enabledMap,
-            rawEnabledList: enabledList,
             debug: failsafesConfig[FAILSAFE_DEBUG] === true,
-            reactionInput: failsafesConfig['Failsafe Detection Delay (ms)'] ?? DEFAULT_FAILSAFE_SETTINGS.FailsafeReactionTime,
+            reactionInput: failsafesConfig['Failsafe Detection Delay (ms)'] ?? { low: 500, high: 2000 },
             lagGapRange: readLagRange(failsafesConfig[LAG_GAP_RANGE.title]),
             rollbackWindowMs: Math.max(ROLLBACK_WINDOW.min, Math.min(ROLLBACK_WINDOW.max, finiteNumber(windowMs, ROLLBACK_WINDOW.defaultValue))),
-            playerProximityDistance: failsafesConfig['Player Proximity Distance'] ?? DEFAULT_FAILSAFE_SETTINGS.playerProximityDistance,
-            playSoundOnCheck: failsafesConfig['Play sound on check'] ?? DEFAULT_FAILSAFE_SETTINGS.playSoundOnCheck,
-            notifyMacroIntensity: failsafesConfig['Notify Macro Intensity'] ?? DEFAULT_FAILSAFE_SETTINGS.notifyMacroIntensity,
-            pingOnCheck: 'None',
+            playerProximityDistance: failsafesConfig['Player Proximity Distance'] ?? 3,
+            playSoundOnCheck: failsafesConfig['Play sound on check'] ?? true,
+            notifyMacroIntensity: failsafesConfig['Notify Macro Intensity'] ?? true,
+            chatKeywords: list(failsafesConfig['Chat Keywords'] ?? DEFAULT_CHAT_KEYWORDS),
+            ignoredPlayers: new Set(list(failsafesConfig['Ignored Players'] ?? '')),
+            guiTimeoutMs: seconds(failsafesConfig['GUI Timeout (s)'], 5, 120, 30),
+            intensityWindowMs: seconds(failsafesConfig['Intensity Window (s)'], 10, 300, 60),
         };
 
         this._cache.normalized = normalized;
         return normalized;
     }
 
+    get settings() {
+        return this._normalizeFailsafeConfig(this._getConfig()?.Failsafes || {});
+    }
+
+    isEnabled(type) {
+        return this.settings.enabledMap[type] !== false;
+    }
+
     getFailsafeSettings(name) {
-        const config = this._getConfig();
-
-        if (!config || !config['Failsafes']) {
-            return DEFAULT_FAILSAFE_SETTINGS;
-        }
-
-        const normalized = this._normalizeFailsafeConfig(config['Failsafes']);
-        const reactionInput = normalized.reactionInput;
-        let reactionTime = DEFAULT_FAILSAFE_SETTINGS.FailsafeReactionTime;
-
-        if (typeof reactionInput === 'object' && reactionInput.low !== undefined) {
-            const { low, high } = reactionInput;
-            const min = Math.min(low, high);
-            const max = Math.max(low, high);
-            reactionTime = Math.floor(Math.random() * (max - min + 1) + min);
-        } else {
-            reactionTime = finiteNumber(reactionInput, reactionTime);
-        }
-
-        const hasEnabledList = Array.isArray(normalized.rawEnabledList);
-        const isEnabled = hasEnabledList
-            ? (normalized.enabledMap[name] ?? false)
-            : (config['Failsafes'][`${name} Failsafe`] ?? DEFAULT_FAILSAFE_SETTINGS.isEnabled);
-
+        const { reactionInput, enabledMap, ...settings } = this.settings;
+        const low = finiteNumber(reactionInput?.low ?? reactionInput, 600);
+        const high = finiteNumber(reactionInput?.high, low);
         return {
-            isEnabled,
-            debug: normalized.debug,
-            FailsafeReactionTime: reactionTime,
-            lagGapRange: normalized.lagGapRange,
-            rollbackWindowMs: normalized.rollbackWindowMs,
-            playerProximityDistance: normalized.playerProximityDistance,
-            pingOnCheck: normalized.pingOnCheck,
-            playSoundOnCheck: normalized.playSoundOnCheck,
-            notifyMacroIntensity: normalized.notifyMacroIntensity,
+            ...settings,
+            isEnabled: enabledMap[name] !== false,
+            FailsafeReactionTime: Math.floor(Math.random() * (Math.abs(high - low) + 1) + Math.min(low, high)),
         };
     }
 
-    sendFailsafeEmbed(type, severity, description, color) {}
+    getHistory() {
+        return this.history.slice();
+    }
 
-    reportTrigger({ type, reason, intensity = 0, details = {} }) {
+    record({ type, reason, intensity = 0, level, macro, action, total, source = null }) {
+        let network;
+        try {
+            network = require('../utils/player/ServerInfo').getServerInfo();
+        } catch (error) {
+            console.error(`Failsafe network sample: ${error}`);
+        }
+        const entry = Object.freeze({
+            timestamp: Date.now(),
+            type,
+            level,
+            macro,
+            source,
+            reason: type === 'Chat Mention' || type === 'Player Grief' ? type : reason,
+            action,
+            intensity,
+            total: total ?? this.getIntensity(),
+            ping: network?.ping || null,
+            tps: network?.tps ?? null,
+        });
+        this.history.unshift(entry);
+        if (this.history.length > 50) this.history.pop();
+        return entry;
+    }
+
+    alert(entry) {
+        if (entry.level === 'info') return;
+        try {
+            require('./AlertUtils').AlertUtils.alert(entry);
+        } catch (e) {
+            console.error(`Failsafe alert: ${e}\n${e.stack}`);
+        }
+    }
+
+    reportAction(macro, type, reason, action, level, total) {
+        try {
+            const entry = this.record({ macro, type, reason, action, level, total });
+            this.alert(entry);
+            require('../utils/Chat').chatFailsafe(`&e${macro} &7- ${action} &f${reason}`, false);
+        } catch (error) {
+            console.error(`Failsafe action notification: ${error}`);
+        }
+    }
+
+    reportFromRun(run, type, reason, details = {}) {
+        const { MacroState } = require('../utils/MacroState');
+        if (!run || !MacroState.isCurrentRun(run)) return;
+        const isGlobal = type === 'Item Change';
+        const recipients = isGlobal ? MacroState.getFailsafeRuns() : MacroState.getLocalFailsafeRuns(run);
+        this._publish({ type, reason, details }, recipients, isGlobal ? 'global' : 'local', run.module.name);
+    }
+
+    reportTrigger(trigger) {
+        if (trigger.scope === 'local' || trigger.source != null) return;
+        const { MacroState } = require('../utils/MacroState');
+        const recipients = trigger.runs ? trigger.runs.filter((run) => MacroState.isCurrentRun(run)) : MacroState.getFailsafeRuns();
+        if (recipients.length) this._publish(trigger, recipients);
+    }
+
+    _publish(trigger, recipients, scope = 'global', source = null) {
+        const { MacroState } = require('../utils/MacroState');
+        const { type, reason, intensity = 0, details = {}, infoOnly = false } = trigger;
+        if (!this.isEnabled(type)) return;
+        const local = scope === 'local';
+        const delta = local || infoOnly ? 0 : Math.max(0, finiteNumber(intensity));
         const event = Object.freeze({
             type,
             reason,
-            intensity: Math.max(0, finiteNumber(intensity)),
+            scope,
+            source,
+            intensity: delta,
+            infoOnly,
             timestamp: Date.now(),
             details: Object.freeze({ ...details }),
         });
-        const settings = this.getFailsafeSettings(type);
-        this.incrementFailsafeIntensity(event.intensity, settings.notifyMacroIntensity);
-        require('../utils/MacroState').MacroState.notifyFailsafeTrigger(event);
-        if (settings.debug && details.rollbackConfidence === undefined) require('./FailsafeDebug').showTriggerDebug(event, settings);
+        const settings = this.settings;
+        if (delta) this.incrementFailsafeIntensity(delta, false);
+        let entry;
+        try {
+            entry = this.record({
+                type,
+                reason,
+                source,
+                intensity: delta,
+                level: event.infoOnly ? 'info' : delta >= 50 ? 'high' : 'warning',
+                action: event.infoOnly ? 'Recorded' : 'Detected',
+                macro: local
+                    ? recipients[0].module.name
+                    : recipients
+                          .filter((run) => !recipients.includes(run.parent))
+                          .map((run) => run.module.name)
+                          .join(', '),
+            });
+            const score = delta ? ` &7(+${delta}, recent ${entry.total})` : '';
+            const origin = source ? `&e${source} &7- ` : '';
+            require('../utils/Chat').chatFailsafe(`${origin}&c${reason}${score}`, false);
+        } catch (error) {
+            console.error(`Failsafe history or chat: ${error}`);
+        }
+        if (delta && settings.notifyMacroIntensity) MacroState.notifyFailsafeIntensity(delta, recipients);
+        MacroState.notifyFailsafeTrigger(event, recipients);
+        if (entry) this.alert(entry);
+        if (settings.debug && !local && details.rollbackConfidence === undefined) require('./FailsafeDebug').showTriggerDebug(event, settings);
     }
 
-    incrementFailsafeIntensity(amt, notify = this.getFailsafeSettings().notifyMacroIntensity) {
+    incrementFailsafeIntensity(amt, notify = this.settings.notifyMacroIntensity) {
         const delta = Math.max(0, finiteNumber(amt));
         if (delta === 0) return;
-        this.failsafeIntensity += delta;
-        setTimeout(() => (this.failsafeIntensity -= delta / 10), 1000);
+        const now = Date.now();
+        const last = this.scores[this.scores.length - 1];
+        if (last && now - last.at < 1000) last.delta += delta;
+        else this.scores.push({ at: now, delta });
+        this.getIntensity();
         if (notify) require('../utils/MacroState').MacroState.notifyFailsafeIntensity(delta);
     }
 
     getIntensity() {
-        return Math.round(this.failsafeIntensity * 10) / 10;
+        const now = Date.now();
+        const window = this.settings.intensityWindowMs;
+        while (this.scores.length && now - this.scores[0].at >= window) this.scores.shift();
+        const total = this.scores.reduce((sum, score) => sum + score.delta * (1 - Math.max(0, now - score.at) / window), 0);
+        return Math.round(total * 10) / 10;
+    }
+
+    resetIntensity() {
+        this.scores.length = 0;
     }
 }
 

@@ -363,6 +363,8 @@ class NotificationManager {
         if (this.notifications.length === 0) return;
 
         try {
+            // ChatTriggers stops sending ticks on the title screen.
+            if (!World.isLoaded()) this.update();
             for (let i = this.notifications.length - 1; i >= 0; i--) {
                 this.notifications[i].draw();
             }

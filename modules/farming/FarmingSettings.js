@@ -1,5 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
-import { findItemInHotbar, setItemSlot, stripItemFormatting } from '../../utils/player/Inventory';
+import { ensureHeldSlot, findItemInHotbar, setItemSlot, stripItemFormatting } from '../../utils/player/Inventory';
 
 class FarmingSettings extends ModuleBase {
     constructor() {
@@ -25,11 +25,11 @@ class FarmingSettings extends ModuleBase {
     }
 
     restoreSlot() {
-        if (this.originalSlot !== -1) setItemSlot(this.originalSlot);
+        if (this.originalSlot !== -1 && Player.getPlayer()) ensureHeldSlot(this.originalSlot);
         this.originalSlot = -1;
     }
 
-    selectVacuum() {
+    selectVacuum(owner = null) {
         const slot = findItemInHotbar('Vacuum');
         if (slot < 0) {
             if (!this.hasReportedMissingVacuum) this.message('&cNo Vacuum found in hotbar.');
@@ -41,7 +41,7 @@ class FarmingSettings extends ModuleBase {
             this.message('&cOnly the maxed InfiniVacuum Hooverius is supported; you will not have enough reach to kill pests.');
         }
         if (Player.getHeldItemIndex() === slot) return true;
-        setItemSlot(slot);
+        setItemSlot(slot, owner);
         return false;
     }
 }

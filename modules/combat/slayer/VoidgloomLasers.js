@@ -1,7 +1,7 @@
 import { ArmorStandEntity } from '../../../utils/Constants';
 import { wrapTo180 } from '../../../utils/Math';
 import { getPing } from '../../../utils/player/ServerInfo';
-import { clamp, distance2D } from '../../../utils/Utils';
+import { clamp, distance2D, isLoadedEntity } from '../../../utils/Utils';
 
 const Guardian = net.minecraft.world.entity.monster.Guardian;
 const JUMP_BOOST = net.minecraft.world.effect.MobEffects.JUMP_BOOST;
@@ -99,7 +99,7 @@ export class VoidgloomLasers {
         const area = boss.getBoundingBox().inflate(26, 7, 26);
         for (const guardian of World.getWorld().getEntitiesOfClass(Guardian, area)) {
             const target = guardian.getActiveAttackTarget();
-            if (!target) continue;
+            if (!isLoadedEntity(target)) continue;
             const a = eye(guardian);
             const b = { x: target.getX(), y: target.getY() + target.getBbHeight() * 0.5, z: target.getZ() };
             const offset = radius(center, nearestPoint(a, b, center));

@@ -6,6 +6,7 @@ import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { regrab, ungrab } from '../../utils/Ungrab';
+import { getLoadedEntity, isLoadedEntity } from '../../utils/Utils';
 
 const FISH_POSITIONS = [
     0xfa07, 0xfa12, 0xfa18, 0xfa36, 0xfa40, 0xfa51, 0xfa52, 0xfa59, 0xfa60, 0xfa63, 0xfa64, 0xfa77, 0xfa00, 0xfa15, 0xfa24, 0xfa35, 0xfa70, 0xfa79, 0xfa85,
@@ -21,6 +22,8 @@ const QUEST_READY_LORE = 'ʀᴇᴀᴅʏ ᴛᴏ ᴄʟᴀɪᴍ';
 const QUEST_TYPE_LORE = 'ᴄʟɪᴄᴋ ᴛᴏ sᴛᴀʀᴛ ᴀ ꞯᴜᴇsᴛ';
 const EASY_QUEST_LORE = 'Click to start an easy quest.';
 const START_QUEST_LORE = 'Click to start.';
+const MERCHANT_TIMEOUT_MS = 5000;
+const isFishMerchant = (entity) => entity && ChatLib.removeFormatting(entity.getName()).includes('FISH MERCHANT');
 
 const STATES = {
     FISHING: 0,
@@ -52,7 +55,8 @@ class FishOnMCMacro extends ModuleBase {
         this.castToken = 0;
         this.state = STATES.FISHING;
         this.start = null;
-        this.merchant = null;
+        this.merchantClicked = false;
+        this.merchantDeadline = 0;
         this.inventoryWasFull = false;
         this.questPending = false;
         this.lastQuestActionAt = 0;
@@ -97,12 +101,18 @@ class FishOnMCMacro extends ModuleBase {
             }
 
             if (this.state === STATES.OPENING_MERCHANT) {
-                if (Player.getContainer()) this.state = STATES.SELLING;
+                if (this.merchantClicked && Player.getContainer()) this.state = STATES.SELLING;
+                else if (Date.now() >= this.merchantDeadline) this.cancelMerchant();
                 return;
             }
 
             if (this.state === STATES.SELLING) {
                 if (!this.sellNextValueItem()) this.returnToStart();
+                return;
+            }
+
+            if (this.state === STATES.RESTORING_ROTATION) {
+                if (!Rotations.active && !Client.isInGui()) this.restoreFishingRotation();
                 return;
             }
 
@@ -127,6 +137,16 @@ class FishOnMCMacro extends ModuleBase {
         registerSkyblockEvent('fullinventory', () => {
             if (this.enabled && this.state === STATES.FISHING) this.sellInventory();
         });
+    }
+
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if (type === 'Repeated Death' && details.count >= 3) return this.stopForFailsafe(event.reason, type);
+        if (this.state !== STATES.FISHING) return;
+        if (type === 'Slot Change' || (type === 'Rotation' && intensity > 0) || ((type === 'TP' || type === 'Velocity') && intensity >= 50)) {
+            this.stopForFailsafe(event.reason, type);
+        }
     }
 
     onEnable() {
@@ -158,7 +178,7 @@ class FishOnMCMacro extends ModuleBase {
     }
 
     sellInventory() {
-        const merchants = World.getAllEntities().filter((entity) => ChatLib.removeFormatting(String(entity.getName?.() || '')).includes('FISH MERCHANT'));
+        const merchants = World.getAllEntities().filter((entity) => isFishMerchant(entity) && isLoadedEntity(entity));
         if (!merchants.length) {
             this.message('&cNo Fish Merchant found.');
             return;
@@ -167,7 +187,7 @@ class FishOnMCMacro extends ModuleBase {
         this.message('&eInventory full! Selling items...');
         this.lastFishAt = 0;
         Client.setKey('shift', false);
-        this.merchant = merchants.reduce((closest, entity) => {
+        const merchant = merchants.reduce((closest, entity) => {
             const distance = Math.hypot(entity.getX() - Player.getX(), entity.getY() - Player.getY(), entity.getZ() - Player.getZ());
             const closestDistance = Math.hypot(closest.getX() - Player.getX(), closest.getY() - Player.getY(), closest.getZ() - Player.getZ());
             return distance < closestDistance ? entity : closest;
@@ -175,25 +195,26 @@ class FishOnMCMacro extends ModuleBase {
         this.state = STATES.PATHING_TO_MERCHANT;
 
         Pathfinder.resetPath();
-        const x = Math.floor(this.merchant.getX());
-        const y = Math.floor(this.merchant.getY());
-        const z = Math.floor(this.merchant.getZ());
+        const uuid = merchant.getUUID();
+        const x = Math.floor(merchant.getX());
+        const y = Math.floor(merchant.getY());
+        const z = Math.floor(merchant.getZ());
         Pathfinder.findPath(
             [
                 [x, y - 1, z],
                 [x, y - 2, z],
                 [x, y - 3, z],
             ],
-            (success) => {
-                if (!this.enabled || this.state !== STATES.PATHING_TO_MERCHANT) return;
+            this.guardCallback((success) => {
+                if (this.state !== STATES.PATHING_TO_MERCHANT) return;
                 if (!success) {
                     this.message('&cCould not path to Fish Merchant.');
                     this.state = STATES.FISHING;
                     return;
                 }
 
-                this.openMerchant();
-            }
+                this.openMerchant(uuid);
+            })
         );
     }
 
@@ -202,18 +223,29 @@ class FishOnMCMacro extends ModuleBase {
         return !!items && items.length >= 36 && items.slice(0, 36).every((item) => item != null);
     }
 
-    openMerchant() {
-        const aimPoint = [this.merchant.getX(), this.merchant.getY() - 1, this.merchant.getZ()];
+    openMerchant(uuid) {
+        const merchant = getLoadedEntity(uuid);
+        if (!isFishMerchant(merchant)) return this.cancelMerchant();
+        const aimPoint = [merchant.getX(), merchant.getY() - 1, merchant.getZ()];
+        if (!Rotations.lookAtVector(aimPoint)) return this.cancelMerchant();
+
         this.state = STATES.OPENING_MERCHANT;
+        this.merchantClicked = false;
+        this.merchantDeadline = Date.now() + MERCHANT_TIMEOUT_MS;
+        Rotations.onComplete(
+            this.guardCallback(() => {
+                if (this.state !== STATES.OPENING_MERCHANT) return;
+                if (Client.isInGui() || !isLoadedEntity(merchant) || !isFishMerchant(merchant)) return this.cancelMerchant();
+                this.merchantClicked = true;
+                this.merchantDeadline = Date.now() + MERCHANT_TIMEOUT_MS;
+                Client.rightClick();
+            })
+        );
+    }
 
-        if (!Rotations.lookAtVector(aimPoint)) {
-            Client.rightClick();
-            return;
-        }
-
-        Rotations.onComplete(() => {
-            if (this.enabled && this.state === STATES.OPENING_MERCHANT) Client.rightClick();
-        });
+    cancelMerchant() {
+        this.message('&cCould not interact with the Fish Merchant.');
+        this.toggle(false);
     }
 
     sellNextValueItem() {
@@ -239,16 +271,19 @@ class FishOnMCMacro extends ModuleBase {
 
         this.state = STATES.RETURNING;
         Pathfinder.resetPath();
-        Pathfinder.findPath([this.start.position], (success) => {
-            if (!this.enabled || this.state !== STATES.RETURNING) return;
-            if (!success) {
-                this.message('&cCould not return to fishing spot.');
-                this.state = STATES.FISHING;
-                return;
-            }
+        Pathfinder.findPath(
+            [this.start.position],
+            this.guardCallback((success) => {
+                if (this.state !== STATES.RETURNING) return;
+                if (!success) {
+                    this.message('&cCould not return to fishing spot.');
+                    this.state = STATES.FISHING;
+                    return;
+                }
 
-            this.restoreFishingRotation();
-        });
+                this.restoreFishingRotation();
+            })
+        );
     }
 
     restoreFishingRotation() {
@@ -258,9 +293,11 @@ class FishOnMCMacro extends ModuleBase {
             return;
         }
 
-        Rotations.onComplete(() => {
-            if (this.enabled && this.state === STATES.RESTORING_ROTATION) this.resumeFishing();
-        });
+        Rotations.onComplete(
+            this.guardCallback(() => {
+                if (this.state === STATES.RESTORING_ROTATION) this.resumeFishing();
+            })
+        );
     }
 
     resumeFishing() {
@@ -274,8 +311,8 @@ class FishOnMCMacro extends ModuleBase {
         this.lastQuestActionAt = 0;
         this.message('&eOpening quests...');
         if (this.hasFishingHook()) Client.rightClick();
-        ScheduleTask(3, () => {
-            if (this.enabled && this.state === STATES.QUEST_OPENING) ChatLib.command('quests');
+        this.scheduleTask(3, () => {
+            if (this.state === STATES.QUEST_OPENING) ChatLib.command('quests');
         });
     }
 

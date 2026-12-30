@@ -1,29 +1,21 @@
-import { chatDebug, chatFailsafe } from '../../utils/Chat';
+import { chatDebug } from '../../utils/Chat';
 import { ClientboundSetEntityMotionPacket } from '../../utils/Packets';
 import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
-
-const VELOCITY_TIERS = [
-    { threshold: 0.5, pressure: 10, severity: 'low', color: 65280 },
-    { threshold: 1, pressure: 20, severity: 'medium', color: 16776960 },
-    { threshold: 2, pressure: 50, severity: 'high', color: 16744448 },
-    { threshold: Infinity, pressure: 100, severity: 'very high', color: 16711680 },
-];
 
 class VelocityFailsafe extends Failsafe {
     constructor() {
         super();
         this.registerVeloListeners();
-        this.settings = FailsafeUtils.getFailsafeSettings('Velocity');
     }
 
     registerVeloListeners() {
-        register('packetReceived', (packet) => {
-            if (!this.isActive() || this.disabled) return;
-            this._handleVelocityOnDamageDisabled();
-            if (this.disabled) return;
+        register('packetReceived', (packet, event) => {
+            if (event.isCancelled() || !this.isActive() || this.disabled) return;
             const playerMP = Player.asPlayerMP();
             if (!playerMP || packet?.id?.() !== playerMP?.mcValue?.getId()) return;
+            this._handleVelocityOnDamageDisabled();
+            if (this.disabled) return;
 
             const x = Math.floor(Player.getX());
             const y = Math.floor(Player.getY()) - 1;
@@ -32,8 +24,8 @@ class VelocityFailsafe extends Failsafe {
             const blockName = blockBelow?.getType()?.getRegistryName() || '';
             if (this._bypassTrigger(blockName)) return;
 
-            this.settings = FailsafeUtils.getFailsafeSettings('Velocity');
-            if (!this.settings.isEnabled) return;
+            const settings = FailsafeUtils.getFailsafeSettings('Velocity');
+            if (!settings.isEnabled) return;
 
             const movement = packet?.movement?.();
             const vx = movement?.x;
@@ -41,12 +33,17 @@ class VelocityFailsafe extends Failsafe {
             const vz = movement?.z;
             const speed = Math.hypot(vx, vy, vz);
 
-            if (this._shouldDisableVelocity(speed, blockName)) return;
-            const scheduledAt = Date.now();
-            setTimeout(() => {
-                if (this.disabled || !this.isActive() || scheduledAt < this._disabledUntil || this._shouldDisableVelocity(speed, blockName)) return;
-                this.onTrigger(speed);
-            }, this._getReactionDelay(this.settings));
+            if (!Number.isFinite(speed) || this._shouldDisableVelocity(speed, blockName)) return;
+            this.schedule(settings, (runs) => {
+                if (Player.getPlayer()?.hurtTime > 0) return;
+                FailsafeUtils.reportTrigger({
+                    runs,
+                    type: 'Velocity',
+                    reason: `Velocity change detected: ${speed.toFixed(2)}`,
+                    intensity: speed < 0.5 ? 10 : speed < 1 ? 20 : speed < 2 ? 50 : 100,
+                    details: { speed },
+                });
+            });
         }).setFilteredClass(ClientboundSetEntityMotionPacket);
     }
 
@@ -77,19 +74,6 @@ class VelocityFailsafe extends Failsafe {
         if (heldItem?.includes('Grappling')) return true;
 
         return blockBelowName.includes('slime_block');
-    }
-
-    onTrigger(speed) {
-        const { pressure, severity, color } = VELOCITY_TIERS.find((t) => speed < t.threshold) || VELOCITY_TIERS[VELOCITY_TIERS.length - 1];
-
-        chatFailsafe(`&c&lVelocity failsafe triggered! Velocity: ${speed.toFixed(0)}`);
-        FailsafeUtils.reportTrigger({
-            type: 'Velocity',
-            reason: `Velocity change detected: ${speed.toFixed(2)}`,
-            intensity: pressure,
-            details: { speed },
-        });
-        FailsafeUtils.sendFailsafeEmbed('Velocity', severity, `Velocity change detected: ${speed.toFixed(0)}`, color);
     }
 }
 

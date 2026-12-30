@@ -1,6 +1,5 @@
-import { AlertUtils } from '../../failsafes/AlertUtils';
-import { FAILSAFE_DEBUG, LAG_GAP_RANGE, ROLLBACK_WINDOW } from '../../failsafes/FailsafeUtils';
-import { getSetting } from '../../gui/GuiSave';
+import { AlertUtils, alertSettings } from '../../failsafes/AlertUtils';
+import FailsafeUtils, { DEFAULT_CHAT_KEYWORDS, FAILSAFE_DEBUG, FAILSAFE_TYPES, LAG_GAP_RANGE, ROLLBACK_WINDOW } from '../../failsafes/FailsafeUtils';
 import { File, globalAssetsDir } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 
@@ -14,58 +13,32 @@ class Failsafes extends ModuleBase {
             hideInModules: true,
         });
 
-        this.tp = true;
-        this.rotation = true;
-        this.velocity = true;
-        this.slotChange = true;
-        this.chatMention = true;
-        this.playerGrief = true;
-        this.clipOnBan = true;
-        this.playerProximityDistance = 3;
-        this.actionDelay = { low: 500, high: 2000 };
-        this.pingOnCheck = 'None';
-        this.playSoundOnCheck = true;
-        this.notifyMacroIntensity = true;
-        this.lastBanLogTime = 0;
-
         const sectionName = 'Failsafes';
-
-        this.addDirectToggle(
-            'Notify Macro Intensity',
-            (value) => {
-                this.notifyMacroIntensity = value;
-            },
-            'Notify running macros of the intensity added by each failsafe trigger. Trigger reasons are sent regardless of this setting.',
-            this.notifyMacroIntensity,
-            sectionName
-        );
-
+        const enabled = FAILSAFE_TYPES.filter((type) => FailsafeUtils.isEnabled(type));
         this.addDirectMultiToggle(
             'Enabled Failsafes',
-            ['TP', 'Rotation', 'Velocity', 'Slot Change', 'Chat Mention', 'Player Grief'],
+            FAILSAFE_TYPES,
             false,
-            (value) => {
-                const enabled = Array.isArray(value) ? value : [];
-                this.tp = enabled.includes('TP');
-                this.rotation = enabled.includes('Rotation');
-                this.velocity = enabled.includes('Velocity');
-                this.slotChange = enabled.includes('Slot Change');
-                this.chatMention = enabled.includes('Chat Mention');
-                this.playerGrief = enabled.includes('Player Grief');
-            },
-            'Select which failsafes are enabled',
-            ['TP', 'Rotation', 'Velocity', 'Slot Change', 'Chat Mention', 'Player Grief'],
+            null,
+            'Item Change and Repeated Death notify all running macros.\nDeaths in the last five minutes give 0, 25, 50, 100, … points. Each macro decides how to respond.',
+            enabled,
             sectionName
         );
+        this.addDirectToggle(
+            'Notify Macro Intensity',
+            null,
+            'Send positive increments to legacy onFailsafeIntensity subscribers. Built-in macros use trigger events independently.',
+            true,
+            sectionName
+        );
+        this.addDirectSlider('Intensity Window (s)', 10, 300, 60, null, 'Time covered by the total intensity shown in chat and history.', sectionName);
         this.addDirectRangeSlider(
             'Failsafe Detection Delay (ms)',
             500,
             5000,
-            this.actionDelay,
-            (value) => {
-                this.actionDelay = value;
-            },
-            'Delay in milliseconds between detection of failsafe',
+            { low: 500, high: 2000 },
+            null,
+            'Wait before reporting a possible movement or slot change.',
             sectionName
         );
         this.addDirectRangeSlider(
@@ -86,6 +59,49 @@ class Failsafes extends ModuleBase {
             'Match movement this far before a gap and corrections this far after it.\nIncrease this window if corrections arrive late.',
             sectionName
         );
+        this.addDirectSlider('Player Proximity Distance', 1, 10, 3, null, 'Distance in blocks for nearby player detection.', sectionName);
+        this.addDirectTextInput('Chat Keywords', DEFAULT_CHAT_KEYWORDS, null, 'Separate words or phrases with commas.', sectionName);
+        this.addDirectTextInput('Ignored Players', '', null, 'Separate player names with commas.', sectionName);
+        this.addDirectSlider('GUI Timeout (s)', 5, 120, 30, null, 'Report a timeout after an unexpected screen stays open this long.', sectionName);
+
+        const channel = (title, key, description) =>
+            this.addDirectToggle(
+                title,
+                (value) => {
+                    alertSettings[key] = value;
+                },
+                description,
+                alertSettings[key],
+                sectionName
+            );
+        channel('Show failsafe overlay', 'overlay', 'Show high and critical alerts until dismissed. Dismissing an alert leaves the macro state unchanged.');
+        channel('Focus game window', 'focus', 'Bring the game to the foreground for high and critical alerts.');
+        channel('Play sound on check', 'sound', 'Play the selected sound for high and critical alerts.');
+        this.addDirectMultiToggle(
+            'Failsafe sound',
+            this.getFilesInDir(),
+            true,
+            (options) => {
+                const selected = options.find((option) => option.enabled);
+                if (selected) alertSettings.soundName = selected.name;
+            },
+            'Select a local WAV file.',
+            alertSettings.soundName,
+            sectionName
+        );
+        this.addDirectButton('Preview sound', () => AlertUtils.previewSound(), 'Play the selected sound once, even when sound alerts are off.', sectionName);
+        this.addDirectButton(
+            'Preview alert',
+            () => AlertUtils.triggerReaction(),
+            'Preview a high alert without changing macro state or history. Also available with /v5failsafes preview.',
+            sectionName
+        );
+        this.addDirectButton(
+            'Failsafe history',
+            () => AlertUtils.printHistory(),
+            'Print recent events in local chat. Use /v5failsafes <page> for older events.',
+            sectionName
+        );
         this.addDirectToggle(
             FAILSAFE_DEBUG,
             null,
@@ -93,71 +109,14 @@ class Failsafes extends ModuleBase {
             false,
             sectionName
         );
-        this.addDirectSlider(
-            'Player Proximity Distance',
-            1,
-            10,
-            this.playerProximityDistance,
-            (value) => {
-                this.playerProximityDistance = value;
-            },
-            'Distance in blocks for player nearby detection',
-            sectionName
-        );
-        this.addDirectToggle(
-            'Clip on ban',
-            (value) => {
-                this.clipOnBan = value;
-            },
-            'Toggle clip on ban',
-            this.clipOnBan,
-            sectionName
-        );
-        this.addDirectToggle(
-            'Play sound on check',
-            (value) => {
-                this.playSoundOnCheck = value;
-            },
-            'Toggle play sound on check',
-            this.playSoundOnCheck,
-            sectionName
-        );
-        this.addDirectMultiToggle(
-            'Failsafe sound',
-            this.getFilesInDir(),
-            true,
-            () => {
-                const selectedFiles = getSetting('Failsafes', 'Failsafe sound');
-                if (!Array.isArray(selectedFiles)) return;
-                const enabledNames = selectedFiles.filter((fileObject) => fileObject.enabled).map((fileObject) => fileObject.name);
-                if (enabledNames.length === 0) return;
-
-                const singleEnabledName = enabledNames[0] + '.wav';
-
-                AlertUtils.setFailsafeSound(singleEnabledName);
-            },
-            null,
-            false,
-            sectionName
-        );
     }
 
     getFilesInDir() {
         const targetPath = new File(globalAssetsDir, 'failsafes/sounds');
-
-        if (!targetPath.exists() || !targetPath.isDirectory()) {
-            this.message('&cError: Directory not found.');
-            return [];
-        }
-
-        const fileArray = targetPath.listFiles();
         const fileNames = [];
-
-        if (!fileArray) return [];
-
-        for (const file of fileArray) {
+        for (const file of targetPath.listFiles() || []) {
             const name = file.getName();
-            if (name.endsWith('.wav')) fileNames.push(name.slice(0, -4));
+            if (file.isFile() && name.endsWith('.wav')) fileNames.push(name.slice(0, -4));
         }
 
         return fileNames.sort((a, b) => a.localeCompare(b));

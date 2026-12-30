@@ -3,6 +3,7 @@ import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss, readSlayerHealth, slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
+import { sameEntityInstance } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
 import { PackmasterTracker } from './PackmasterTracker';
 
@@ -81,7 +82,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
         }
         const wolf = soul && this.selectWolf(soul, now);
         if (!soul) this.status = 'Finding your Packmaster Soul';
-        if (!CombatBot.sameTarget(this.target, wolf)) {
+        if (!sameEntityInstance(this.target, wolf)) {
             pauseMelee();
             this.aim = null;
             this.target = wolf ? Entity.fromMC(wolf) : null;

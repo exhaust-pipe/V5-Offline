@@ -35,6 +35,7 @@ class VoidgloomHelper extends ModuleBase {
         this.targetSlot = -1;
         this.currentFeature = null;
         this.actionPhase = ACTION.IDLE;
+        this.actionToken = 0;
         this.pendingDeploy = false;
         this.bossActive = false;
         this.lastOwnStandSeen = 0;
@@ -159,7 +160,7 @@ class VoidgloomHelper extends ModuleBase {
             case ACTION.USE:
                 pauseMelee();
                 if (Player.getHeldItemIndex() !== this.targetSlot) {
-                    setItemSlot(this.targetSlot);
+                    this.queueSlot(this.targetSlot);
                     return;
                 }
                 if (this.currentFeature === FEATURE.SOULCRY) this.lastSoulcry = Date.now();
@@ -170,7 +171,7 @@ class VoidgloomHelper extends ModuleBase {
                 break;
             case ACTION.RETURN:
                 if (this.swapBackSlot !== -1 && this.swapBackSlot !== Player.getHeldItemIndex()) {
-                    setItemSlot(this.swapBackSlot);
+                    this.queueSlot(this.swapBackSlot);
                     return;
                 }
                 this.resetAction();
@@ -181,8 +182,18 @@ class VoidgloomHelper extends ModuleBase {
         }
     }
 
+    queueSlot(slot) {
+        const token = this.actionToken;
+        const phase = this.actionPhase;
+        setItemSlot(
+            slot,
+            this.guardCallback(() => this.actionToken === token && this.actionPhase === phase && !isSlayerRunning())
+        );
+    }
+
     beginAction(feature, slot) {
         if (this.actionPhase !== ACTION.IDLE) return;
+        this.actionToken++;
         this.currentFeature = feature;
         this.targetSlot = slot;
         this.swapBackSlot = Player.getHeldItemIndex();

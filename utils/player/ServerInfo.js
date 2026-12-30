@@ -128,6 +128,13 @@ register('step', requestPing).setDelay(1);
 
 export const getPing = () => Math.round(averagePing);
 
+export function isNetworkStable() {
+    const now = System.nanoTime();
+    return (
+        lastTpsNano > 0 && now - lastTpsNano < 300_000_000 && displayedTps >= 16 && averagePing <= 500 && (!waitingForPing || now - pingStartNano < 500_000_000)
+    );
+}
+
 function gapStrength(ms, range) {
     if (!Number.isFinite(ms)) return 0;
     if (ms >= range.high) return 1;

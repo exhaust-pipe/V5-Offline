@@ -1,6 +1,6 @@
 import { ScheduleTask } from '../ScheduleTask';
 import { setSignLine } from '../Sign';
-import { findItemInHotbar, setItemSlot } from './Inventory';
+import { ensureHeldSlot, findItemInHotbar, setItemSlot } from './Inventory';
 import { farmingDelays } from '../../modules/farming/FarmingDelays';
 
 const CLICK_COOLDOWN_MS = 3_050;
@@ -10,6 +10,8 @@ class MousematController {
         this.rotation = null;
         this.callbacks = [];
         this.lastClickAt = 0;
+        this.completed = null;
+        register('worldUnload', () => this.stop(false));
         this.tickRegister = register('tick', () => this.tick()).unregister();
     }
 
@@ -57,7 +59,7 @@ class MousematController {
         });
         this.tickRegister.register();
 
-        setItemSlot(slot);
+        setItemSlot(slot, () => this.rotation === rotation);
         const selectedRotation = this.getSelectedRotation(slot);
         if (selectedRotation && selectedRotation.yaw === Number(rotation.yaw) && selectedRotation.pitch === Number(rotation.pitch)) {
             this.snap(rotation, this.getActionDelay());
@@ -82,7 +84,7 @@ class MousematController {
         if (!selectedRotation) return false;
         const rotation = (this.rotation = { originalSlot: Player.getHeldItemIndex(), ...selectedRotation });
         this.tickRegister.register();
-        setItemSlot(slot);
+        setItemSlot(slot, () => this.rotation === rotation);
         this.snap(rotation, this.getActionDelay());
         return true;
     }
@@ -102,12 +104,18 @@ class MousematController {
         this.rotation = null;
         this.tickRegister.unregister();
         this.callbacks = [];
-        setItemSlot(rotation.originalSlot);
-        callbacks.forEach((callback) => ScheduleTask(callback));
+        this.completed = rotation;
+        ensureHeldSlot(rotation.originalSlot);
+        for (const callback of callbacks) {
+            ScheduleTask(() => {
+                if (this.completed === rotation) callback();
+            });
+        }
     }
 
-    stop() {
-        if (this.rotation) setItemSlot(this.rotation.originalSlot);
+    stop(restore = true) {
+        this.completed = null;
+        if (restore && this.rotation && Player.getPlayer()) ensureHeldSlot(this.rotation.originalSlot);
         this.rotation = null;
         this.tickRegister.unregister();
         this.callbacks = [];

@@ -6,6 +6,9 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { clickItem, closeInventory, setItemSlot } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { regrab, ungrab } from '../../utils/Ungrab';
+import { getLoadedEntity, isLoadedEntity } from '../../utils/Utils';
+
+const isStridersurfer = (entity) => entity?.toMC() instanceof ArmorStandEntity && entity.getName().toLowerCase().includes('stridersurfer');
 
 const STEPS = {
     WAITING_FOR_BITE: 0,
@@ -65,7 +68,7 @@ class StridersurferMacro extends ModuleBase {
             'Optional. Leave blank to skip the pet swap after recasting'
         );
 
-        this.stridersurferTarget = null;
+        this.stridersurferUuid = null;
         this.previousYaw = null;
         this.previousPitch = null;
         this.lastStriderCount = null;
@@ -109,7 +112,7 @@ class StridersurferMacro extends ModuleBase {
                     if (this.hasBiteWaitTimedOut()) {
                         const rodSlot = this.getRodSlot();
                         if (rodSlot !== -1) {
-                            setItemSlot(rodSlot);
+                            setItemSlot(rodSlot, this);
                             this.biteWaitStartedAt = 0;
                             this.transitionTo(STEPS.RECOVERY_SWAP_BACK_TO_ROD, 1 + this.randomTickDelay());
                         }
@@ -133,8 +136,8 @@ class StridersurferMacro extends ModuleBase {
                 if (closeStridersurfer) {
                     this.previousYaw = wrapTo180(Player.getPlayer().getYRot());
                     this.previousPitch = Player.getPlayer().getXRot();
-                    this.stridersurferTarget = closeStridersurfer;
-                    setItemSlot(this.getAxeSlot());
+                    this.stridersurferUuid = closeStridersurfer.getUUID();
+                    setItemSlot(this.getAxeSlot(), this);
                     this.transitionTo(STEPS.SNAP_TO_STRIDER, 0);
                     return;
                 }
@@ -142,7 +145,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.CAST_ROD);
                 break;
             case STEPS.RECOVERY_SWAP_BACK_TO_ROD:
-                setItemSlot(this.getRodSlot());
+                setItemSlot(this.getRodSlot(), this);
                 this.transitionTo(STEPS.RECOVERY_RECAST_ROD, 1 + this.randomTickDelay());
                 break;
             case STEPS.RECOVERY_RECAST_ROD:
@@ -151,7 +154,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.WAITING_FOR_BITE, 1 + this.randomTickDelay());
                 break;
             case STEPS.EQUIP_FLAY:
-                setItemSlot(this.getFlaySlot());
+                setItemSlot(this.getFlaySlot(), this);
 
                 if (this.shouldSwapPet(this.petNameKill)) {
                     this.startPetSwap(this.petNameKill, 'kill');
@@ -167,12 +170,12 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.EQUIP_AXE_AFTER_OPEN, 1);
                 break;
             case STEPS.EQUIP_AXE_AFTER_OPEN:
-                setItemSlot(this.getAxeSlot());
+                setItemSlot(this.getAxeSlot(), this);
                 Client.setKey('shift', true);
                 this.transitionTo(STEPS.RE_EQUIP_FLAY, 7 + this.randomTickDelay());
                 break;
             case STEPS.RE_EQUIP_FLAY:
-                setItemSlot(this.getFlaySlot());
+                setItemSlot(this.getFlaySlot(), this);
                 Client.setKey('shift', true);
                 this.transitionTo(STEPS.FINISH_KILL_COMBO);
                 break;
@@ -182,12 +185,12 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.RESET_STANCE, 0);
                 break;
             case STEPS.RESET_STANCE:
-                setItemSlot(this.getAxeSlot());
+                setItemSlot(this.getAxeSlot(), this);
                 Client.setKey('shift', false);
                 this.transitionTo(STEPS.EQUIP_ROD, 4 + this.randomTickDelay());
                 break;
             case STEPS.EQUIP_ROD:
-                setItemSlot(this.getRodSlot());
+                setItemSlot(this.getRodSlot(), this);
                 this.transitionTo(STEPS.CAST_ROD, 1 + this.randomTickDelay());
                 break;
             case STEPS.CAST_ROD:
@@ -219,23 +222,18 @@ class StridersurferMacro extends ModuleBase {
                 this.restartWaitingForBite();
                 break;
             case STEPS.SNAP_TO_STRIDER:
-                if (!this.stridersurferTarget || !this.isStridersurferWithinRange(this.stridersurferTarget)) {
-                    this.resumeLoopAfterStrider();
-                    return;
-                }
-
-                const aimPoint = Rotations.getAimPoint(this.stridersurferTarget);
-                if (!aimPoint) {
-                    this.resumeLoopAfterStrider();
-                    return;
-                }
-
-                aimPoint.y = aimPoint.y - 1.3;
-
-                Rotations.lookAtVector(aimPoint);
-                Rotations.onComplete(() => {
-                    if (this.enabled && this.step === STEPS.RESTORE_ROTATION) Client.leftClick();
-                });
+                const strider = getLoadedEntity(this.stridersurferUuid);
+                if (!isStridersurfer(strider) || !this.isStridersurferWithinRange(strider)) return this.resumeLoopAfterStrider();
+                const aimPoint = Rotations.getAimPoint(strider);
+                if (!aimPoint) return this.resumeLoopAfterStrider();
+                aimPoint.y -= 1.3;
+                if (!Rotations.lookAtVector(aimPoint)) return this.resumeLoopAfterStrider();
+                Rotations.onComplete(
+                    this.guardCallback(() => {
+                        if (this.step !== STEPS.RESTORE_ROTATION) return;
+                        if (isLoadedEntity(strider) && isStridersurfer(strider) && this.isStridersurferWithinRange(strider)) Client.leftClick();
+                    })
+                );
                 this.transitionTo(STEPS.RESTORE_ROTATION);
                 break;
             case STEPS.RESTORE_ROTATION:
@@ -277,7 +275,7 @@ class StridersurferMacro extends ModuleBase {
     }
 
     clearStriderState() {
-        this.stridersurferTarget = null;
+        this.stridersurferUuid = null;
         this.previousYaw = null;
         this.previousPitch = null;
     }
@@ -347,8 +345,7 @@ class StridersurferMacro extends ModuleBase {
 
         return armorStands.find((entity) => {
             try {
-                const name = entity.getName();
-                if (!name || !String(name).toLowerCase().includes('stridersurfer')) return false;
+                if (!isStridersurfer(entity) || !isLoadedEntity(entity)) return false;
                 const distance = this.distanceFromEyes(entity, eyes);
                 return distance !== null && distance <= 3;
             } catch (e) {
@@ -467,6 +464,15 @@ class StridersurferMacro extends ModuleBase {
         }
     }
 
+    onFailsafeTrigger(event) {
+        if (!this.enabled || event.scope !== 'global' || event.infoOnly) return;
+        const { type, intensity, details } = event;
+        if ((type === 'Repeated Death' && details.count >= 3) || (type === 'TP' && intensity >= 50)) return this.stopForFailsafe(event.reason, type);
+        if (this.step !== STEPS.WAITING_FOR_BITE) return;
+        if (type === 'Slot Change' && Player.getHeldItemIndex() !== this.getRodSlot()) return this.stopForFailsafe(event.reason, type);
+        if ((type === 'Rotation' || type === 'Velocity') && intensity >= 50) this.stopForFailsafe(event.reason, type);
+    }
+
     onEnable() {
         this.message('&aEnabled');
         this.lastStriderCount = null;
@@ -481,6 +487,7 @@ class StridersurferMacro extends ModuleBase {
         this.message('&cDisabled');
         Client.setKey('shift', false);
         Rotations.stop();
+        this.clearStriderState();
         this.lastStriderCount = null;
         this.biteWaitStartedAt = 0;
         regrab();

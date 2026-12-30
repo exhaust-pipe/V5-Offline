@@ -1,9 +1,9 @@
 import { chatPathfinder } from './Chat';
 import { MCHand, Vec3d } from './Constants';
-import { getEtherwarpBlockShape, isAtEtherwarpLanding, setEtherwarpPathHandler } from './Etherwarp';
+import { getEtherwarpBlockShape, isAtEtherwarpLanding, matchesEtherwarpLanding, setEtherwarpPathHandler } from './Etherwarp';
 import { finiteNumber } from './Math';
 import { ServerboundUseItemPacket } from './Packets';
-import { findItemInHotbar, setItemSlot } from './player/Inventory';
+import { ensureHeldSlot, findItemInHotbar } from './player/Inventory';
 import { angleDifference, applyToPlayer, calculateGCD } from './player/RotationGCD';
 import { getPing } from './player/ServerInfo';
 import { ScheduleTask } from './ScheduleTask';
@@ -89,6 +89,7 @@ class EtherwarpPathHandler {
         this.executionActive = false;
         this.executionToken = 0;
         this.stateVersion = 0;
+        this.pendingResult = null;
         this.originalSlot = -1;
         this.setPath([]);
         this.angles = [];
@@ -152,7 +153,7 @@ class EtherwarpPathHandler {
         }
         if (this.isAtNode(goal)) {
             this.cancel(options.restoreSlot !== false);
-            if (typeof options.onSuccess === 'function') ScheduleTask(() => options.onSuccess(goal));
+            if (typeof options.onSuccess === 'function') this.scheduleResult(options.onSuccess, goal, options);
             return true;
         }
         const slot = this.getEtherwarpSlot();
@@ -255,6 +256,10 @@ class EtherwarpPathHandler {
         return this.executionActive && this.executionToken === token && this.currentRun !== null;
     }
 
+    isExpectedTeleport(details) {
+        return this.executionActive && this.path.some((node) => matchesEtherwarpLanding(node, details));
+    }
+
     isAtNode(node) {
         return this.isNodeValid(node) && isAtEtherwarpLanding(node);
     }
@@ -305,6 +310,7 @@ class EtherwarpPathHandler {
         this.angles = [];
         this.preparePlayer(slot);
 
+        const version = this.stateVersion;
         const started = PathManager.findEtherwarpPath(
             goal.x,
             goal.y,
@@ -318,7 +324,7 @@ class EtherwarpPathHandler {
             SEARCH_OPTIONS.rayLength,
             SEARCH_OPTIONS.rewireEpsilon,
             this.getEyeHeight(),
-            () => this.handleSearchComplete()
+            () => this.handleSearchComplete(version)
         );
 
         if (!started) {
@@ -367,15 +373,24 @@ class EtherwarpPathHandler {
         return this.retryPath('Etherpath failed to start: ' + retryReason);
     }
 
+    scheduleSlot(slot) {
+        if (Player.getHeldItemIndex() === slot) return;
+        const version = this.stateVersion;
+        ScheduleTask(() => {
+            if (version === this.stateVersion && Player.getPlayer()) ensureHeldSlot(slot);
+        });
+    }
+
     preparePlayer(slot) {
         this.stateVersion++;
         Client.stopMovement();
         if (!this.currentRun.keepSneak || !Client.isKeyDown('shift')) Client.setKey('shift', true);
-        setItemSlot(slot);
+        this.scheduleSlot(slot);
     }
 
-    handleSearchComplete() {
-        if (!this.searchActive) return;
+    handleSearchComplete(version) {
+        // Native completion may already be queued on the client when a replacement search starts.
+        if (!this.searchActive || version !== this.stateVersion) return;
 
         this.searchActive = false;
 
@@ -402,7 +417,7 @@ class EtherwarpPathHandler {
             this.currentRun.onReady(this.path.slice(), this.angles.slice());
         }
 
-        if (!this.currentRun || !this.currentRun.autoExecute) return;
+        if (version !== this.stateVersion || !this.currentRun || !this.currentRun.autoExecute) return;
 
         if (nodeCount <= 0) {
             if (this.currentGoal && this.isAtNode(this.currentGoal)) {
@@ -575,7 +590,8 @@ class EtherwarpPathHandler {
         const hasPreparedState = this.executionActive || this.originalSlot !== -1;
         const currentOriginalSlot = this.originalSlot;
         const slotToRestore = restoreSlot && currentOriginalSlot >= 0 && currentOriginalSlot <= 8 ? currentOriginalSlot : -1;
-        const cleanupVersion = ++this.stateVersion;
+        this.stateVersion++;
+        this.pendingResult = null;
 
         this.executionToken++;
         this.executionActive = false;
@@ -585,14 +601,9 @@ class EtherwarpPathHandler {
         this.originalSlot = preserveOriginalSlot ? currentOriginalSlot : -1;
         if (!hasPreparedState) return;
 
-        ScheduleTask(0, () => {
-            if (this.stateVersion !== cleanupVersion) return;
-
-            if (!keepSneak) Client.setKey('shift', false);
-            Client.stopMovement();
-
-            if (slotToRestore !== -1) setItemSlot(slotToRestore);
-        });
+        if (!keepSneak) Client.setKey('shift', false);
+        Client.stopMovement();
+        if (slotToRestore !== -1 && Player.getPlayer()) ensureHeldSlot(slotToRestore);
     }
 
     getEtherwarpSlot() {
@@ -611,7 +622,7 @@ class EtherwarpPathHandler {
 
         if (Player.getHeldItemIndex() === slot) return true;
 
-        setItemSlot(slot);
+        this.scheduleSlot(slot);
         this.resetHopClick();
         ScheduleTask(1, continuation);
         return false;
@@ -642,11 +653,21 @@ class EtherwarpPathHandler {
     }
 
     handleWorldUnload() {
-        if (this.currentRun) {
-            this.finishFailure('World unloaded during etherwarp.', false);
-            return;
-        }
-        this.cancel(true);
+        this.cancel(false);
+    }
+
+    hasPendingResult(callback) {
+        return !!callback && this.pendingResult === callback;
+    }
+
+    scheduleResult(callback, value, receiver) {
+        const version = this.stateVersion;
+        this.pendingResult = callback;
+        ScheduleTask(() => {
+            if (version !== this.stateVersion || this.pendingResult !== callback) return;
+            this.pendingResult = null;
+            callback.call(receiver, value);
+        });
     }
 
     finishSuccess() {
@@ -664,7 +685,7 @@ class EtherwarpPathHandler {
         this.currentRun = null;
 
         if (typeof onSuccess !== 'function') return;
-        ScheduleTask(() => onSuccess(currentGoal));
+        this.scheduleResult(onSuccess, currentGoal);
     }
 
     finishFailure(reason, restoreSlot = true) {
@@ -686,7 +707,7 @@ class EtherwarpPathHandler {
         }
 
         if (typeof onFail !== 'function') return;
-        ScheduleTask(() => onFail(failureReason));
+        this.scheduleResult(onFail, failureReason);
     }
 
     messagePathfinder(message) {

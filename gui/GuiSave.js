@@ -138,6 +138,12 @@ export const loadSettings = (startup = false) => {
 };
 
 function restoreSettings(settings) {
+    const commission = settings['Commission Macro'];
+    if (commission && typeof commission === 'object') {
+        commission['Lobby Failsafe Threshold'] ??= commission['Intensity Switch Threshold'];
+        commission['Intensity Decay per 10s'] ??= commission['Intensity Decay Amount'];
+    }
+
     Categories.categories.forEach((category) => {
         getCategoryItems(category).forEach((item) => {
             const savedItemSettings = settings[item.title];

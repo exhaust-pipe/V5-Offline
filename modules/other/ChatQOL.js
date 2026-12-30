@@ -13,8 +13,24 @@ class ChatQOL extends ModuleBase {
         this.CHAT_PATCH = false;
         this.CHAT_BYPASS = false;
 
-        this.addToggle('Chat Patch', (v) => (this.CHAT_PATCH = !!v), 'Stacks duplicate chat messages with a counter (x2, x3, ...)', false);
-        this.addToggle('Chat Bypass', (v) => (this.CHAT_BYPASS = !!v), 'Bypasses blocked chat messages by replacing some characters', false);
+        this.addToggle(
+            'Chat Patch',
+            (v) => {
+                this.CHAT_PATCH = !!v;
+                if (!v) this.lastMessageContent = null;
+            },
+            'Stacks duplicate chat messages with a counter (x2, x3, ...)',
+            false
+        );
+        this.addToggle(
+            'Chat Bypass',
+            (v) => {
+                this.CHAT_BYPASS = !!v;
+                if (!v) this.resetBypass();
+            },
+            'Bypasses blocked chat messages by replacing some characters',
+            false
+        );
 
         this.lastMessageContent = null;
         this.lastCounter = 1;
@@ -39,12 +55,20 @@ class ChatQOL extends ModuleBase {
             J: 'Ј',
         };
 
-        this.blockDetected = false;
-        this.ignoreDashes = false;
-        this.lastMessage = '';
+        this.resetBypass();
+        register('worldUnload', () => {
+            this.lastMessageContent = null;
+            this.resetBypass();
+        });
 
         this.registerChatPatch();
         this.registerChatBypass();
+    }
+
+    resetBypass() {
+        this.blockDetectedUntil = 0;
+        this.ignoreDashesUntil = 0;
+        this.lastMessage = '';
     }
 
     registerChatPatch() {
@@ -81,10 +105,7 @@ class ChatQOL extends ModuleBase {
             if (!this.CHAT_BYPASS) return;
 
             this.lastMessage = message;
-            this.ignoreDashes = true;
-            setTimeout(() => {
-                this.ignoreDashes = false;
-            }, 200);
+            this.ignoreDashesUntil = Date.now() + 200;
         });
 
         register('chat', (message, event) => {
@@ -93,12 +114,12 @@ class ChatQOL extends ModuleBase {
             let blockedText = ChatLib.removeFormatting(message);
             blockedText = blockedText.trim();
 
-            if (blockedText === '-----------------------------------------' && this.ignoreDashes) return cancel(event);
+            if (blockedText === '-----------------------------------------' && Date.now() < this.ignoreDashesUntil) return cancel(event);
 
             const match = blockedText.match(/We blocked your comment "(.+)" because/);
-            if (match && !this.blockDetected) {
+            if (match && this.lastMessage && Date.now() >= this.blockDetectedUntil) {
                 const blockedMessage = match[1];
-                this.blockDetected = true;
+                this.blockDetectedUntil = Date.now() + 1000;
 
                 const bypassedMessage = this.bypassChat(blockedMessage);
 
@@ -107,10 +128,6 @@ class ChatQOL extends ModuleBase {
                 } else {
                     ChatLib.say(bypassedMessage);
                 }
-
-                setTimeout(() => {
-                    this.blockDetected = false;
-                }, 1000);
 
                 cancel(event);
             }

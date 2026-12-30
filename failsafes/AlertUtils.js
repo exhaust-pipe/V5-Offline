@@ -1,213 +1,171 @@
-import { drawRect, drawText, getTextWidth } from '../gui/Utils';
+import { showNotification } from '../gui/NotificationManager';
+import { drawCenteredText, drawRoundedRectangleWithBorder, FontSizes, wrapTitle } from '../gui/Utils';
 import { chatFailsafe } from '../utils/Chat';
-import { AudioSystem, File, FloatControl, GLFW, globalAssetsDir, IS_MC_26_3, SDLVideo } from '../utils/Constants';
+import { AudioSystem, File, GLFW, globalAssetsDir, IS_MC_26_3, SDLVideo } from '../utils/Constants';
 import { getConfigFile, writeConfigFile } from '../utils/Utils';
 import FailsafeUtils from './FailsafeUtils';
 
-let failsafeSound = 'Tave Check.wav';
-
-// todo
-// touchen up colours rn they ugly
-// touch up code
-// rewrite some stuff!
-// allow edit of failsafe sound
+export const alertSettings = { sound: true, soundName: 'Tave Check', overlay: true, focus: false };
+const RANK = { warning: 1, high: 2, critical: 3 };
+const HISTORY_PAGE_SIZE = 5;
+const REPEAT_MS = 4000;
 
 class AlertUtilsClass {
     constructor() {
         this.clip = null;
-        this.audioStream = null;
-        this.gainControl = null;
         this.savedSound = null;
-        this.isAlerting = false;
-
-        this.cancelKeyBind = null;
-        this.cancelKey = null;
-
+        this.recent = new Map();
+        this.overlay = null;
         this.render = null;
-        this.tracker = null;
-
         this._makeFailsafeKeybind();
-
-        register('command', () => {
-            AlertUtils.triggerReaction();
-        }).setName('trigger');
+        register('command', () => this.triggerReaction()).setName('trigger');
+        register('command', (page) => {
+            if (page === 'preview') return this.triggerReaction();
+            this.printHistory(page);
+        }).setName('v5failsafes');
     }
 
-    /**
-     * Combines all internal methods to create a failsafe alert
-     */
-    triggerReaction() {
-        if (this.isAlerting) return;
+    alert(event) {
+        if (!RANK[event.level]) return;
+        Client.scheduleTask(() => {
+            const now = Date.now();
+            this.recent.forEach((seen, key) => {
+                if (now >= seen.until) this.recent.delete(key);
+            });
+            const key = `${event.type}|${event.macro}`;
+            const rank = RANK[event.level];
+            if (this.recent.get(key)?.rank >= rank) return;
+            this.recent.set(key, { rank, until: now + REPEAT_MS });
 
-        chatFailsafe('Suspicious activity detected, reaction occuring!');
-        chatFailsafe(`Press &c&l${this.cancelKey}&r &fto disable the reaction`);
-
-        this.isAlerting = true;
-        this.playSound();
-        this._grabWindowOnFailsafe();
-
-        const line1 = 'V5 BELIEVES YOU HAVE BEEN MACRO CHECKED!';
-        const key = this.cancelKey;
-        const line2Start = 'PRESS ';
-        const line2End = ' TO DISABLE THE REACTION';
-
-        const fontSize = 20;
-        const lineSpacing = 8;
-        const yOffset = 100;
-        const redColor = Math.trunc(0xffff0000); // change this
-        const highlightColor = Math.trunc(0xffffffff); // this too
-
-        this.render = register('renderOverlay', () => {
-            const screenW = Render2D.screen.getWidth();
-            const screenH = Render2D.screen.getHeight();
             try {
-                this._renderAlertScreen(screenW, screenH);
-
-                const x1 = (screenW - getTextWidth(line1, fontSize)) / 2;
-                const startWidth = getTextWidth(line2Start, fontSize);
-                const keyWidth = getTextWidth(key, fontSize);
-                const totalLine2Width = startWidth + keyWidth + getTextWidth(line2End, fontSize);
-                let currentX2 = screenW / 2 - totalLine2Width / 2;
-
-                const totalBlockHeight = fontSize * 2 + lineSpacing;
-                const startY = screenH / 2 - totalBlockHeight / 2 - yOffset;
-                const y2 = startY + fontSize + lineSpacing;
-
-                drawText(line1, x1, startY, fontSize, redColor);
-                drawText(line2Start, currentX2, y2, fontSize, redColor);
-
-                currentX2 += startWidth;
-                drawText(key, currentX2, y2, fontSize, highlightColor);
-
-                currentX2 += keyWidth;
-                drawText(line2End, currentX2, y2, fontSize, redColor);
-            } catch (e) {
-                console.error(e);
+                if (this.overlay && this.overlay.preview) this.disableReaction();
+                this._present(event);
+            } catch (error) {
+                console.error(`Failsafe alert: ${error}\n${error.stack}`);
             }
         });
     }
 
-    /**
-     * Disables the reaction & nulls all registers included
-     */
-    disableReaction() {
-        this.isAlerting = false;
-        this.stopSound();
-
-        if (this.render) {
-            this.render.unregister();
-            this.render = null;
+    _present(event) {
+        const { type, reason, level, macro, action, preview } = event;
+        const warning = level === 'warning';
+        const title = preview ? 'Failsafe preview' : `${level.toUpperCase()} · ${type}`;
+        const status = macro ? `${action} · ${macro}` : action;
+        try {
+            showNotification(title, `${status}. ${reason}`, warning ? 'WARNING' : 'DANGER');
+        } catch (error) {
+            console.error(error);
         }
+        if (warning) return;
 
-        if (this.tracker) {
-            this.tracker.unregister();
-            this.tracker = null;
+        if (alertSettings.overlay && (!this.overlay || RANK[level] >= RANK[this.overlay.level])) {
+            this.overlay = { title, level, reason, status, preview };
+            this.render ??= Render2D.registerV5Render(() => this._drawOverlay());
+        }
+        if (alertSettings.sound) this.playSound();
+        if (!preview && alertSettings.focus) this._grabWindowOnFailsafe();
+    }
+
+    triggerReaction() {
+        if (this.overlay && !this.overlay.preview) return;
+        this._present({ preview: true, level: 'high', action: 'Preview only', reason: 'Macro state and history are unchanged.' });
+        const preview = this.overlay;
+        if (!preview) return;
+        Client.scheduleTask(80, () => {
+            if (this.overlay === preview) this.disableReaction();
+        });
+    }
+
+    previewSound() {
+        if (this.overlay && !this.overlay.preview) return;
+        this.playSound();
+    }
+
+    _drawOverlay() {
+        const alert = this.overlay;
+        if (!alert) return;
+        const screenW = Render2D.screen.getWidth();
+        const width = Math.min(420, screenW - 24);
+        if (alert.width !== width) {
+            alert.width = width;
+            alert.lines = wrapTitle(`${alert.status} · ${alert.reason}`, width - 32);
+        }
+        const height = 60 + alert.lines.length * 13;
+        const x = (screenW - width) / 2;
+        const y = Math.max(8, Render2D.screen.getHeight() / 4 - height / 2);
+        const accent = alert.level === 'critical' ? 0xffff6969 : 0xffffb452;
+        drawRoundedRectangleWithBorder({ x, y, width, height, radius: 8, color: 0xf51b1818, borderColor: accent, borderWidth: 1 });
+        drawCenteredText(alert.title, x, width, 13, accent, y + 17);
+        alert.lines.forEach((line, i) => drawCenteredText(line, x, width, FontSizes.REGULAR, 0xffffffff, y + 36 + i * 13));
+        drawCenteredText(`Press ${this.cancelKeyBind.getKeyName()} to dismiss this alert`, x, width, FontSizes.MEDIUM, 0xffd5cdca, y + height - 14);
+    }
+
+    disableReaction() {
+        if (this.render) Render2D.unregisterV5Render(this.render);
+        this.render = null;
+        this.overlay = null;
+        this.clip?.stop();
+    }
+
+    printHistory(requestedPage) {
+        const history = FailsafeUtils.getHistory();
+        if (!history.length) return chatFailsafe('&7No failsafes recorded this session.', false);
+        const pages = Math.ceil(history.length / HISTORY_PAGE_SIZE);
+        const page = Math.max(1, Math.min(pages, Number.parseInt(requestedPage, 10) || 1));
+        const start = (page - 1) * HISTORY_PAGE_SIZE;
+        chatFailsafe(`&fRecent events &7(${page}/${pages}) &8· &7/v5failsafes <page>`, false);
+        for (const entry of history.slice(start, start + HISTORY_PAGE_SIZE)) {
+            const time = new Date(entry.timestamp).toTimeString().slice(0, 8);
+            const ping = Number.isFinite(entry.ping) ? `${Math.round(entry.ping)} ms` : 'n/a';
+            const tps = Number.isFinite(entry.tps) ? entry.tps.toFixed(1) : 'n/a';
+            const macro = entry.source && entry.source !== entry.macro ? `${entry.macro} / ${entry.source}` : entry.macro;
+            chatFailsafe(
+                `&7${time} &f${entry.type} &7[${entry.level}] &e${entry.action} &7· ${macro || '-'}\n&f${entry.reason} &7(+${entry.intensity}, total ${entry.total}) · ${ping} · ${tps} TPS`,
+                false
+            );
         }
     }
 
-    /**
-     * Plays a sound if the player has the setting toggled
-     */
     playSound() {
-        if (!FailsafeUtils.getFailsafeSettings('Play sound on check').playSoundOnCheck) return;
-        const currentSound = failsafeSound;
-        if (!this.clip || this.savedSound !== currentSound) this._loadsoundFile();
-
-        if (this.clip) {
+        const fileName = `${alertSettings.soundName}.wav`;
+        try {
+            if (!this.clip || this.savedSound !== fileName) {
+                this._closeSound();
+                const stream = AudioSystem.getAudioInputStream(new File(globalAssetsDir, `failsafes/sounds/${fileName}`));
+                try {
+                    this.clip = AudioSystem.getClip();
+                    this.clip.open(stream);
+                    this.savedSound = fileName;
+                } finally {
+                    stream.close();
+                }
+            }
             this.clip.stop();
             this.clip.setFramePosition(0);
             this.clip.start();
-        }
-    }
-
-    /**
-     * Stops any sounds from playing
-     */
-    stopSound() {
-        if (this.clip && this.clip.isRunning()) this.clip.stop();
-    }
-
-    setFailsafeSound(fileName) {
-        failsafeSound = fileName;
-    }
-
-    /**
-     * Loads a sound file using Java methods
-     */
-    _loadsoundFile() {
-        this._closeSound();
-
-        const currentSound = failsafeSound;
-        this.savedSound = !currentSound || currentSound.includes('undefined') ? 'Tave Check.wav' : currentSound;
-
-        this.soundFile = new File(globalAssetsDir, `failsafes/sounds/${this.savedSound}`);
-        if (!this.soundFile.exists()) return;
-
-        try {
-            this.audioStream = AudioSystem.getAudioInputStream(this.soundFile);
-            this.clip = AudioSystem.getClip();
-            this.clip.open(this.audioStream);
-            if (this.clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
-                this.gainControl = this.clip.getControl(FloatControl.Type.MASTER_GAIN);
-            }
-        } catch (e) {
+        } catch (error) {
             this._closeSound();
-            console.error(e);
+            chatFailsafe(`&cCould not play ${fileName}. Check the sound file and audio output.`, false);
+            console.error(error);
         }
     }
 
     _closeSound() {
-        if (this.clip) {
-            try {
-                this.clip.stop();
-                this.clip.close();
-            } catch (e) {
-                console.error(e);
-            }
-            this.clip = null;
+        try {
+            this.clip?.close();
+        } catch (error) {
+            console.error(error);
         }
-
-        if (this.audioStream) {
-            try {
-                this.audioStream.close();
-            } catch (e) {
-                console.error(e);
-            }
-            this.audioStream = null;
-        }
-        this.gainControl = null;
+        this.clip = null;
+        this.savedSound = null;
     }
 
-    /**
-     * Uses Render2D to draw a overlay over the whole screen
-     */
-    _renderAlertScreen(screenW, screenH) {
-        if (Client.isInChat()) return;
-        drawRect({
-            x: 0,
-            y: 0,
-            width: screenW,
-            height: screenH,
-            color: Math.trunc((120 << 24) | (255 << 16) | (0 << 8)), // change this too pls
-        });
-    }
-
-    /**
-     * Creates a keybind for canceling the reaction
-     */
     _makeFailsafeKeybind() {
         const keyName = 'Cancel Reaction';
-        const existingKeybinds = getConfigFile('keybinds.json') || {};
-        let savedKeycode = existingKeybinds[keyName];
-
-        if (savedKeycode === undefined || savedKeycode === 0 || savedKeycode === -1) savedKeycode = Keyboard.KEY_K;
-
-        this.cancelKeyBind = new KeyBind(keyName, savedKeycode, 'v5_core');
-        this.cancelKey = this.cancelKeyBind.getKeyName();
-
+        const savedKeycode = getConfigFile('keybinds.json')?.[keyName];
+        this.cancelKeyBind = new KeyBind(keyName, !savedKeycode || savedKeycode === -1 ? Keyboard.KEY_K : savedKeycode, 'v5_core');
         this.cancelKeyBind.registerKeyPress(() => {
-            if (!this.isAlerting) return;
-            chatFailsafe('Reaction disabled due to keybind being pressed');
+            if (!this.overlay && !this.clip?.isRunning()) return;
             this.disableReaction();
         });
 
@@ -254,7 +212,7 @@ class AlertUtilsClass {
             GLFW.glfwFocusWindow(windowHandle);
             GLFW.glfwRequestWindowAttention(windowHandle);
         } catch (e) {
-            chatFailsafe('Window error occurred! Report this. ' + e);
+            chatFailsafe('&cCould not focus the game window.', false);
             console.error(e);
         }
     }
