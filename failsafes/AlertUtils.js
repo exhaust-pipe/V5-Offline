@@ -1,11 +1,12 @@
 import { showNotification } from '../gui/NotificationManager';
 import { drawCenteredText, drawRoundedRectangleWithBorder, FontSizes, wrapTitle } from '../gui/Utils';
 import { chatFailsafe } from '../utils/Chat';
-import { AudioSystem, File, GLFW, globalAssetsDir, IS_MC_26_3, SDLVideo } from '../utils/Constants';
+import { AudioSystem, File, FloatControl, GLFW, globalAssetsDir, IS_MC_26_3, SDLVideo } from '../utils/Constants';
 import { getConfigFile, writeConfigFile } from '../utils/Utils';
 import FailsafeUtils from './FailsafeUtils';
 
-export const alertSettings = { sound: true, soundName: 'Tave Check', overlay: true, focus: false };
+export const alertSettings = { sound: true, soundName: 'Tave Check', volume: 100, overlay: true, focus: false };
+const DISMISS_KEY = 'Dismiss Failsafe Alert';
 const RANK = { warning: 1, high: 2, critical: 3 };
 const HISTORY_PAGE_SIZE = 5;
 const REPEAT_MS = 4000;
@@ -21,6 +22,7 @@ class AlertUtilsClass {
         register('command', () => this.triggerReaction()).setName('trigger');
         register('command', (page) => {
             if (page === 'preview') return this.triggerReaction();
+            if (page === 'dismiss') return this.disableReaction();
             this.printHistory(page);
         }).setName('v5failsafes');
     }
@@ -97,7 +99,8 @@ class AlertUtilsClass {
         drawRoundedRectangleWithBorder({ x, y, width, height, radius: 8, color: 0xf51b1818, borderColor: accent, borderWidth: 1 });
         drawCenteredText(alert.title, x, width, 13, accent, y + 17);
         alert.lines.forEach((line, i) => drawCenteredText(line, x, width, FontSizes.REGULAR, 0xffffffff, y + 36 + i * 13));
-        drawCenteredText(`Press ${this.cancelKeyBind.getKeyName()} to dismiss this alert`, x, width, FontSizes.MEDIUM, 0xffd5cdca, y + height - 14);
+        const dismiss = this.cancelKeyBind.getKeyCode() === Keyboard.KEY_NONE ? 'Use /v5failsafes dismiss' : `Press ${this.cancelKeyBind.getKeyName()}`;
+        drawCenteredText(`${dismiss} to dismiss this alert`, x, width, FontSizes.MEDIUM, 0xffd5cdca, y + height - 14);
     }
 
     disableReaction() {
@@ -126,7 +129,25 @@ class AlertUtilsClass {
         }
     }
 
+    setVolume(value) {
+        alertSettings.volume = Math.max(0, Math.min(100, value));
+        if (this.clip && this.clip.isRunning() && !this._applyVolume()) this.clip.stop();
+    }
+
+    _applyVolume() {
+        const level = alertSettings.volume / 100;
+        if (!level) return false;
+        const { MASTER_GAIN, VOLUME } = FloatControl.Type;
+        const gain = this.clip.isControlSupported(MASTER_GAIN);
+        if (!gain && !this.clip.isControlSupported(VOLUME)) return level === 1;
+        const control = this.clip.getControl(gain ? MASTER_GAIN : VOLUME);
+        const value = gain ? 20 * Math.log10(level) : level;
+        control.setValue(Math.max(control.getMinimum(), Math.min(control.getMaximum(), value)));
+        return true;
+    }
+
     playSound() {
+        if (!alertSettings.volume) return;
         const fileName = `${alertSettings.soundName}.wav`;
         try {
             if (!this.clip || this.savedSound !== fileName) {
@@ -141,6 +162,10 @@ class AlertUtilsClass {
                 }
             }
             this.clip.stop();
+            if (!this._applyVolume()) {
+                chatFailsafe('&cThis audio output cannot adjust the failsafe volume. Sound skipped.', false);
+                return;
+            }
             this.clip.setFramePosition(0);
             this.clip.start();
         } catch (error) {
@@ -160,21 +185,21 @@ class AlertUtilsClass {
         this.savedSound = null;
     }
 
+    saveDismissKey() {
+        writeConfigFile('keybinds.json', { [DISMISS_KEY]: this.cancelKeyBind.getKeyCode() });
+    }
+
     _makeFailsafeKeybind() {
-        const keyName = 'Cancel Reaction';
-        const savedKeycode = getConfigFile('keybinds.json')?.[keyName];
-        this.cancelKeyBind = new KeyBind(keyName, !savedKeycode || savedKeycode === -1 ? Keyboard.KEY_K : savedKeycode, 'v5_core');
+        const keys = getConfigFile('keybinds.json') || {};
+        this.cancelKeyBind = new KeyBind(DISMISS_KEY, keys[DISMISS_KEY] ?? keys['Cancel Reaction'] ?? Keyboard.KEY_K, 'v5_core');
         this.cancelKeyBind.registerKeyPress(() => {
-            if (!this.overlay && !this.clip?.isRunning()) return;
-            this.disableReaction();
+            if (this.overlay || this.clip?.isRunning()) this.disableReaction();
         });
 
         register('gameUnload', () => {
             this.disableReaction();
             this._closeSound();
-            const allKeybinds = getConfigFile('keybinds.json') || {};
-            allKeybinds[keyName] = this.cancelKeyBind.getKeyCode();
-            writeConfigFile('keybinds.json', allKeybinds);
+            this.saveDismissKey();
         });
     }
 

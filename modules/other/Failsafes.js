@@ -1,6 +1,7 @@
 import { AlertUtils, alertSettings } from '../../failsafes/AlertUtils';
 import FailsafeUtils, { DEFAULT_CHAT_KEYWORDS, FAILSAFE_DEBUG, FAILSAFE_TYPES, LAG_GAP_RANGE, ROLLBACK_WINDOW } from '../../failsafes/FailsafeUtils';
-import { File, globalAssetsDir } from '../../utils/Constants';
+import { GuiState } from '../../gui/core/GuiState';
+import { File, globalAssetsDir, ScriptKey } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 
 class Failsafes extends ModuleBase {
@@ -75,8 +76,28 @@ class Failsafes extends ModuleBase {
                 sectionName
             );
         channel('Show failsafe overlay', 'overlay', 'Show high and critical alerts until dismissed. Dismissing an alert leaves the macro state unchanged.');
+        this.addDismissKey(sectionName);
         channel('Focus game window', 'focus', 'Bring the game to the foreground for high and critical alerts.');
-        channel('Play sound on check', 'sound', 'Play the selected sound for high and critical alerts.');
+        this.addDirectToggle(
+            'Play sound on check',
+            (enabled) => {
+                alertSettings.sound = enabled;
+                volume.visible = enabled;
+            },
+            'Play the selected sound for high and critical alerts.',
+            alertSettings.sound,
+            sectionName
+        );
+        const volume = this.addDirectSlider(
+            'Alert Volume (%)',
+            0,
+            100,
+            alertSettings.volume,
+            (value) => AlertUtils.setVolume(value),
+            'Adjust alerts and sound previews. Set to 0 to mute them.',
+            sectionName
+        );
+        volume.visible = alertSettings.sound;
         this.addDirectMultiToggle(
             'Failsafe sound',
             this.getFilesInDir(),
@@ -109,6 +130,42 @@ class Failsafes extends ModuleBase {
             false,
             sectionName
         );
+    }
+
+    addDismissKey(sectionName) {
+        const key = AlertUtils.cancelKeyBind;
+        let binding = false;
+        const button = this.addDirectButton(
+            'Dismiss Failsafe Alert',
+            () => {
+                binding = true;
+                button.setButtonText('Press a key');
+            },
+            'Click and press a key to dismiss the overlay and stop the sound. Esc cancels rebinding.',
+            sectionName
+        );
+        const refresh = () => {
+            binding = false;
+            button.setButtonText(key.getKeyCode() === Keyboard.KEY_NONE ? 'Unbound' : key.getKeyName());
+        };
+        refresh();
+        register('guiClosed', refresh);
+        register('guiMouseClick', (x, y, button, pressed) => {
+            if (binding && pressed) refresh();
+        });
+        register('guiKey', (char, keyCode, gui, event) => {
+            if (keyCode <= 0) return;
+            if (binding && GuiState.myGui.isOpen()) {
+                cancel(event);
+                if (keyCode !== ScriptKey.ESCAPE) {
+                    key.setKeyCode(keyCode);
+                    AlertUtils.saveDismissKey();
+                }
+                refresh();
+            } else if (AlertUtils.overlay && keyCode === key.getKeyCode()) {
+                AlertUtils.disableReaction();
+            }
+        });
     }
 
     getFilesInDir() {
