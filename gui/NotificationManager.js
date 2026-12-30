@@ -318,8 +318,8 @@ class NotificationManager {
         this.renderRegistration = Render2D.registerV5Render(() => this.render());
 
         if (!this.clickTrigger) {
-            this.clickTrigger = register('guiMouseClick', (mouseX, mouseY, button) => {
-                if (button === 0) this.handleClick(mouseX, mouseY);
+            this.clickTrigger = register('guiMouseClick', (mouseX, mouseY, button, pressed) => {
+                if (button === 0 && pressed) this.handleClick(mouseX, mouseY);
             });
         } else this.clickTrigger.register();
         if (!this.tickTrigger) {

@@ -2,6 +2,7 @@ import { Chat } from './Chat';
 import { TimeUtils } from './TimeUtils';
 import { Utils } from './Utils';
 import { GameState } from './GameState';
+import { ListenerList } from './ListenerList';
 
 class MacroStateClass {
     constructor() {
@@ -21,7 +22,7 @@ class MacroStateClass {
         this.lastMacroToggleKey = null;
         this.hasBoundLastMacroToggleKey = false;
         this.lastMacroToggleTitle = 'Global Toggle Last Used Macro';
-        this.listeners = [];
+        this.listeners = new ListenerList('Macro lifecycle');
         GameState.subscribe((event) => {
             if (event.state !== 'DISCONNECTED') return;
             const running = this.getEnabledMacros()
@@ -33,22 +34,13 @@ class MacroStateClass {
     }
 
     subscribe(callback) {
-        this.listeners.push(callback);
-        return () => {
-            this.listeners = this.listeners.filter((listener) => listener !== callback);
-        };
+        return this.listeners.subscribe(callback);
     }
 
     notifyModuleChange(module, enabled, context) {
         this.enabledModulesRevision++;
         const event = { module, enabled, context, meta: enabled ? null : this.getLastDisableMeta(module.name) };
-        this.listeners.slice().forEach((listener) => {
-            try {
-                listener(event);
-            } catch (e) {
-                console.error(`Macro lifecycle listener: ${e}\n${e.stack}`);
-            }
-        });
+        this.listeners.dispatch(event);
     }
 
     getLastActiveMacro() {

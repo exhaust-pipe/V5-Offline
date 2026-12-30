@@ -1,37 +1,32 @@
-const tickCallbacks = [];
-const stepCallbacks = [];
-let tickRegister = null;
-let stepRegister = null;
+import { ListenerList } from '../ListenerList';
 
-const runCallbacks = (callbacks, name) => {
-    for (const callback of callbacks) {
-        try {
-            callback();
-        } catch (error) {
-            console.error(`PathExecutor ${name} callback error:`, error);
-        }
-    }
-};
+const tickCallbacks = new ListenerList('PathExecutor tick');
+const stepCallbacks = new ListenerList('PathExecutor step');
+let executor = null;
 
 export function startPathExecutor() {
     destroyPathExecutor();
-    tickRegister = register('tick', () => runCallbacks(tickCallbacks, 'tick'));
-    stepRegister = register('step', () => runCallbacks(stepCallbacks, 'step')).setFps(120);
+    const run = {};
+    const isCurrent = () => executor === run;
+    run.tick = register('tick', () => tickCallbacks.dispatch(undefined, isCurrent));
+    run.step = register('step', () => stepCallbacks.dispatch(undefined, isCurrent)).setFps(120);
+    executor = run;
 }
 
 export function destroyPathExecutor() {
-    tickRegister?.unregister();
-    stepRegister?.unregister();
-    tickRegister = null;
-    stepRegister = null;
+    const run = executor;
+    if (!run) return;
+    executor = null;
+    run.tick.unregister();
+    run.step.unregister();
 }
 
 export function onPathTick(callback) {
-    if (typeof callback === 'function') tickCallbacks.push(callback);
+    return tickCallbacks.subscribe(callback);
 }
 
 export function onPathStep(callback) {
-    if (typeof callback === 'function') stepCallbacks.push(callback);
+    return stepCallbacks.subscribe(callback);
 }
 
 export const PathExecutor = {

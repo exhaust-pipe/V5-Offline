@@ -1,21 +1,17 @@
+import { ListenerList } from './ListenerList';
+
 const NativeGameState = Java.type('com.chattriggers.ctjs.api.client.GameState');
 const TitleScreen = net.minecraft.client.gui.screens.TitleScreen;
 const JoinMultiplayerScreen = net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 
 class GameStateTracker {
     constructor() {
-        this.listeners = [];
+        this.listeners = new ListenerList('Game state');
         this.current = this.normalize(NativeGameState.getCurrent());
         register('gameStateChanged', (event) => {
             const snapshot = this.normalize(event);
             this.current = snapshot;
-            this.listeners.slice().forEach(({ callback }) => {
-                try {
-                    callback(snapshot);
-                } catch (e) {
-                    console.error(`Game state listener: ${e}\n${e.stack}`);
-                }
-            });
+            this.listeners.dispatch(snapshot);
         });
     }
 
@@ -31,12 +27,7 @@ class GameStateTracker {
     }
 
     subscribe(callback, priority = 0) {
-        const entry = { callback, priority };
-        this.listeners.push(entry);
-        this.listeners.sort((a, b) => b.priority - a.priority);
-        return () => {
-            this.listeners = this.listeners.filter((listener) => listener !== entry);
-        };
+        return this.listeners.subscribe(callback, priority);
     }
 
     disconnect(reason, source = 'script') {

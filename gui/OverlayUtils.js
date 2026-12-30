@@ -221,6 +221,7 @@ class OverlayUtils {
     }
 
     resetAll() {
+        this.cancelEditorReturn();
         this.ids = [];
         this.animations = {};
         this.startTimes = {};
@@ -238,15 +239,33 @@ class OverlayUtils {
         }
     }
 
+    cancelEditorReturn() {
+        this.drawingGUI = false;
+        this.editorReturnTick.unregister();
+    }
+
     initTriggers() {
+        this.editorReturnTick = register('tick', () => {
+            if (!this.editorReturnTick.isRegistered()) return;
+            this.editorReturnTick.unregister();
+            if (World.isLoaded() && !Client.isInGui()) this.closePositionsGUI();
+        }).unregister();
+        // A replacement screen can start opening before the editor receives its close event.
+        register('guiOpened', () => this.cancelEditorReturn()).triggerIfCanceled(false);
+        register('worldUnload', () => this.cancelEditorReturn());
+        Overlays.Gui.registerOpened(() => {
+            this.drawingGUI = true;
+        });
         Overlays.Gui.registerDraw(() => this.drawGUI());
         Overlays.Gui.registerClosed(() => {
+            const returnToModules = this.drawingGUI;
+            this.drawingGUI = false;
             this.handleMouseRelease();
             if (this.pendingSave) {
                 this.saveSettings();
                 this.pendingSave = false;
             }
-            openModuleGui();
+            if (returnToModules && World.isLoaded()) this.editorReturnTick.register();
         });
         Overlays.Gui.registerClicked((x, y, b) => b === 0 && this.handleMouseClick(x, y));
         Overlays.Gui.registerMouseDragged((x, y, b) => b === 0 && this.handleMouseDrag(x, y));
@@ -733,7 +752,6 @@ class OverlayUtils {
         for (let x = GRID_SIZE; x < sw; x += GRID_SIZE) Render2D.drawRect(x, 0, 1, sh, gridColor);
         for (let y = GRID_SIZE; y < sh; y += GRID_SIZE) Render2D.drawRect(0, y, sw, 1, gridColor);
         this.editorBoxes = {};
-        this.drawingGUI = true;
 
         try {
             this.editorOrder.forEach((target) => {
@@ -973,23 +991,16 @@ class OverlayUtils {
     }
 
     openPositionsGUI() {
+        this.cancelEditorReturn();
         Client.currentGui.close();
         Overlays.Gui.open();
     }
 
     closePositionsGUI() {
-        GuiState.isOpening = true;
         loadSettings();
-        GuiState.myGui.open();
-        this.drawingGUI = false;
+        GuiState.isOpening = true;
+        Client.setCurrentScreen(GuiState.myGui);
     }
 }
 
 export const OverlayManager = new OverlayUtils();
-
-const openModuleGui = () => {
-    const waitTrigger = register('tick', () => {
-        OverlayManager.closePositionsGUI();
-        waitTrigger.unregister();
-    });
-};

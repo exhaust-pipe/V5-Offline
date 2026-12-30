@@ -1,3 +1,5 @@
+import { ListenerList } from './ListenerList';
+
 const STARTSWITH_CHECKS = {
     'Oh no! Your': 'pickonimbusbroke',
     'You uncovered a treasure': 'chestspawn',
@@ -52,17 +54,18 @@ const getEventName = (event) => {
 
 register('chat', (event) => {
     const callbacks = CALLBACKS.get(getEventName(event));
-    if (callbacks) callbacks.forEach((callback) => callback(event));
+    if (callbacks) callbacks.dispatch(event);
 });
 
 /**
  * @param {string} name
  * @param {function} callback
+ * @returns {function} Unsubscribe from this event.
  */
 export const registerSkyblockEvent = (name, callback) => {
     name = name.toLowerCase();
-    if (!CALLBACKS.has(name)) CALLBACKS.set(name, []);
-    CALLBACKS.get(name).push(callback);
+    if (!CALLBACKS.has(name)) CALLBACKS.set(name, new ListenerList(`Skyblock ${name}`));
+    return CALLBACKS.get(name).subscribe(callback);
 };
 
 export const manager = {
