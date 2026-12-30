@@ -16,6 +16,7 @@ import { chat } from '../../utils/Chat';
 import { MacroState } from '../../utils/MacroState';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { v5Command } from '../../utils/V5Commands';
+import { recordBazaarProgress } from '../../utils/player/ExpectedActions';
 import { closeInventory, getGuiName } from '../../utils/player/Inventory';
 import { buyOrderToSacks, canCollectBuyOrder } from './BuyOrderToSacks';
 
@@ -462,6 +463,7 @@ class GemstoneFlip extends BazaarMacro {
         if (!clean(getGuiName()).includes('bazaar orders')) {
             return this.commandAndWait('managebazaarorders', this.inspectFills, 'Opening Bazaar orders');
         }
+        recordBazaarProgress(this);
         this.setAction(this.monitorOrders, 'Waiting for filled orders', 2_000, 0);
     }
 

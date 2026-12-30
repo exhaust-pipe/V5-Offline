@@ -1,4 +1,5 @@
 import FailsafeUtils from './FailsafeUtils';
+import { isExpectedGui, isBazaarActive, isToolSyncPending } from '../utils/player/ExpectedActions';
 
 const DEATH_WINDOW_MS = 5 * 60 * 1000;
 const deaths = [];
@@ -10,13 +11,17 @@ register('worldUnload', () => {
     guiChecks = new WeakMap();
 });
 
-export function checkTool(run, valid, reason) {
+export function checkTool(run, valid, reason, slot) {
     if (!run) return false;
     if (valid || !FailsafeUtils.isEnabled('Item Change')) {
         toolChecks.delete(run);
         return false;
     }
 
+    if (isToolSyncPending(run, slot ?? Player.getHeldItemIndex())) {
+        toolChecks.delete(run);
+        return true;
+    }
     const tick = Player.getPlayer()?.tickCount;
     const previous = toolChecks.get(run);
     if (tick == null || tick === previous?.tick) return true;
@@ -35,6 +40,10 @@ export function checkGui(run, unexpected) {
 
     const now = Date.now();
     const screen = Client.currentGui.get();
+    if (isBazaarActive(run, screen)) {
+        guiChecks.delete(run);
+        return true;
+    }
     let check = guiChecks.get(run);
     if (!check || (screen ? !screen.equals(check.screen) : check.screen != null)) {
         check = { screen, since: now, warned: false, timedOut: false };
@@ -43,7 +52,7 @@ export function checkGui(run, unexpected) {
     const elapsedMs = now - check.since;
     const timeoutMs = FailsafeUtils.settings.guiTimeoutMs;
     const timedOut = elapsedMs >= timeoutMs;
-    if (!check.timedOut && (timedOut || (elapsedMs >= 2000 && !check.warned))) {
+    if (!check.timedOut && (timedOut || (elapsedMs >= 2000 && !check.warned && !isExpectedGui(run, screen)))) {
         check.warned = true;
         check.timedOut = timedOut;
         const name = Client.currentGui.getClassName() || 'Unexpected screen';

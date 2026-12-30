@@ -1981,6 +1981,10 @@ class Bot extends ModuleBase {
         return Math.max(0, 20 + this.ADDITIONAL_LAG_COMP - Math.trunc(ServerInfo.getTPS()));
     }
 
+    getProtectedHotbarSlots() {
+        return this.drill ? [this.drill.slot] : [];
+    }
+
     onFailsafeTrigger(event) {
         if (!this.enabled || (event.scope === 'global' && this.failsafeRun?.parent)) return;
         if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);

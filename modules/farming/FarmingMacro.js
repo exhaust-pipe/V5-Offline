@@ -253,6 +253,10 @@ export class FarmingMacro extends ModuleBase {
         );
     }
 
+    getProtectedHotbarSlots() {
+        return this.farmingSlot == null ? [] : [this.farmingSlot];
+    }
+
     onFailsafeTrigger(event) {
         if (!this.enabled || event.infoOnly) return;
         const { type, reason, details, intensity } = event;

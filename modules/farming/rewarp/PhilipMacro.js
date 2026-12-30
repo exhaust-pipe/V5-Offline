@@ -1,5 +1,6 @@
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { chat } from '../../../utils/Chat';
+import { expectGui } from '../../../utils/player/ExpectedActions';
 import { clickItem, closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
@@ -17,6 +18,7 @@ const STATES = {
     EMPTYING: 'Emptying vacuum',
 };
 const SKIN_ID = 'minecraft:skins/299bb71d656072506bc04541cbcade06d5ec4b62';
+const PHILIP_MENU = /\b(?:Philip|Pest Exchange)\b/i;
 const PATH_DISTANCE = 6;
 const INTERACT_DISTANCE = 2.5;
 const TIMEOUT_MS = 30_000;
@@ -49,6 +51,11 @@ class PhilipMacro {
             return;
         }
 
+        this.callPhilip();
+    }
+
+    callPhilip() {
+        expectGui(PHILIP_MENU, () => this.running);
         ChatLib.command('call Philip');
         this.transition(STATES.OPENING, 2500);
     }
@@ -72,12 +79,16 @@ class PhilipMacro {
                 this.approach();
                 break;
             case STATES.USING_ABIPHONE:
+                expectGui(/\bAbiphone\b/i, () => this.running);
                 Client.rightClick();
                 this.transition(STATES.SELECTING_PHILIP, 2500);
                 break;
             case STATES.SELECTING_PHILIP:
-                if (getGuiName()?.includes('Abiphone') && clickItem('Philip', false, 'LEFT')) this.transition(STATES.OPENING, 2500);
-                else if (Date.now() >= this.nextActionAt) this.retry();
+                if (getGuiName()?.includes('Abiphone')) {
+                    expectGui(PHILIP_MENU, () => this.running);
+                    if (clickItem('Philip', false, 'LEFT')) return this.transition(STATES.OPENING, 2500);
+                }
+                this.retry();
                 break;
             case STATES.EMPTYING:
                 break;
@@ -144,6 +155,7 @@ class PhilipMacro {
             this.guardStep(() => {
                 if (Client.isInGui()) return;
                 if (!isLoadedEntity(philip) || philip.distanceTo(Player.getX(), Player.getY(), Player.getZ()) > INTERACT_DISTANCE) return this.retry();
+                expectGui(PHILIP_MENU, () => this.running);
                 Client.leftClick();
             })
         );
@@ -181,8 +193,7 @@ class PhilipMacro {
             return this.transition(STATES.SEEKING, farmingDelays.random('visitorRetry'));
         }
         if (this.method === 'Abiphone') return this.transition(STATES.USING_ABIPHONE, farmingDelays.random('visitorRetry'));
-        ChatLib.command('call Philip');
-        this.transition(STATES.OPENING, 2500);
+        this.callPhilip();
     }
 
     stop() {

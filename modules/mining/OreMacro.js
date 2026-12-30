@@ -1,7 +1,7 @@
 import { File, V5ConfigFile, Vec3d } from '../../utils/Constants';
 import { getEtherwarpEyeCoords, isAtEtherwarpLanding, matchesEtherwarpLanding } from '../../utils/Etherwarp';
 import { angleToPlayer, blockCenter, distanceToPlayerPoint } from '../../utils/Math';
-import { getDrills, refuel, getMiningSpeed, getMineTime } from '../../utils/MiningUtils';
+import { refuel, reportMissingRefuelTool, getMiningSpeed, getMineTime } from '../../utils/MiningUtils';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
@@ -338,6 +338,10 @@ class OreMiner extends ModuleBase {
         return this.state === 'TP_LAND' && matchesEtherwarpLanding(this.loadedWaypoints?.[this.waypointIndex]?.pos, details);
     }
 
+    getProtectedHotbarSlots() {
+        return this.abilityDrillSwapEnabled ? [this.drillSlot, this.abilityDrillSlot] : [this.drillSlot];
+    }
+
     onFailsafeTrigger(event) {
         if (!this.enabled) return;
         if (isMiningFailure(event) || (isMovementCorrection(event) && this.routeActive)) this.stopForFailsafe(event.reason, event.type);
@@ -367,6 +371,8 @@ class OreMiner extends ModuleBase {
     }
 
     onDrillEmpty() {
+        const usingAbilityDrill = this.state === 'ABILITY' && this.abilityDrillSwapEnabled && Player.getHeldItemIndex() === this.abilityDrillSlot;
+        const toolSlot = usingAbilityDrill ? this.abilityDrillSlot : this.drillSlot;
         this.checkUnexpectedGui(false);
         this.miningProgress.reset();
         this.message('&eDrill empty! Refueling...');
@@ -375,23 +381,21 @@ class OreMiner extends ModuleBase {
         this.enterState('REFUEL');
 
         const current = this.routeCurrent;
-        this.cancelRefuel = refuel((success) => {
-            if (!current() || this.state !== 'REFUEL') return;
-            this.cancelRefuel = null;
-            if (!success) {
-                this.message('&cRefueling failed! Disabling Ore Macro.');
-                this.toggle(false);
-                return;
-            }
-            if (!getDrills()?.drill) {
-                this.message('&cNo drill found after refueling! Disabling Ore Macro.');
-                this.toggle(false);
-                return;
-            }
-
-            this.message('&aRefueling successful!');
-            if (this.startRoute()) setItemSlot(this.drillSlot, this.routeCurrent);
-        });
+        this.cancelRefuel = refuel(
+            (success, missingSlot) => {
+                if (!current() || this.state !== 'REFUEL') return;
+                this.cancelRefuel = null;
+                if (reportMissingRefuelTool(this, missingSlot)) return;
+                if (!success) {
+                    this.message('&cRefueling failed! Disabling Ore Macro.');
+                    this.toggle(false);
+                    return;
+                }
+                this.message('&aRefueling successful!');
+                if (this.startRoute()) setItemSlot(this.drillSlot, this.routeCurrent);
+            },
+            { toolSlot }
+        );
     }
 
     printHelp() {

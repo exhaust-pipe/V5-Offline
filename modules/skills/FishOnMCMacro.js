@@ -1,6 +1,8 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundSetTitleTextPacket } from '../../utils/Packets';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
+import { expectGui } from '../../utils/player/ExpectedActions';
+import { clickTradeSlot } from '../../utils/player/TradeSync';
 import { clickSlot, closeInventory } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
@@ -20,6 +22,7 @@ const FISH_POSITIONS = [
 const VALUE_LORE = 'ᴠᴀʟᴜᴇ:';
 const QUEST_READY_LORE = 'ʀᴇᴀᴅʏ ᴛᴏ ᴄʟᴀɪᴍ';
 const QUEST_TYPE_LORE = 'ᴄʟɪᴄᴋ ᴛᴏ sᴛᴀʀᴛ ᴀ ꞯᴜᴇsᴛ';
+const QUEST_MENU = /\bquests?\b|ꞯᴜᴇsᴛ/i;
 const EASY_QUEST_LORE = 'Click to start an easy quest.';
 const START_QUEST_LORE = 'Click to start.';
 const MERCHANT_TIMEOUT_MS = 5000;
@@ -238,6 +241,7 @@ class FishOnMCMacro extends ModuleBase {
                 if (Client.isInGui() || !isLoadedEntity(merchant) || !isFishMerchant(merchant)) return this.cancelMerchant();
                 this.merchantClicked = true;
                 this.merchantDeadline = Date.now() + MERCHANT_TIMEOUT_MS;
+                expectGui(/Fish Merchant|ꜰɪsʜ ᴍᴇʀᴄʜᴀɴᴛ/i, this);
                 Client.rightClick();
             })
         );
@@ -255,8 +259,7 @@ class FishOnMCMacro extends ModuleBase {
         for (let slot = items.length - 36; slot < items.length; slot++) {
             const item = items[slot];
             if (item?.getLore?.()?.some((line) => ChatLib.removeFormatting(String(line)).includes(VALUE_LORE))) {
-                clickSlot(slot, false, 'LEFT');
-                return true;
+                return clickTradeSlot(slot, { sellSlot: true });
             }
         }
         return false;
@@ -312,7 +315,9 @@ class FishOnMCMacro extends ModuleBase {
         this.message('&eOpening quests...');
         if (this.hasFishingHook()) Client.rightClick();
         this.scheduleTask(3, () => {
-            if (this.state === STATES.QUEST_OPENING) ChatLib.command('quests');
+            if (this.state !== STATES.QUEST_OPENING) return;
+            expectGui(QUEST_MENU, this);
+            ChatLib.command('quests');
         });
     }
 
@@ -367,7 +372,10 @@ class FishOnMCMacro extends ModuleBase {
     }
 
     clickQuestSlot(slot) {
-        if (clickSlot(slot, false, 'LEFT')) this.lastQuestActionAt = Date.now();
+        if (clickSlot(slot, false, 'LEFT')) {
+            expectGui(QUEST_MENU, this);
+            this.lastQuestActionAt = Date.now();
+        }
     }
 
     castRod() {

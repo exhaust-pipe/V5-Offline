@@ -2,6 +2,7 @@ import { BazaarMacro } from '../../utils/BazaarMacro';
 import { CANCEL_REQUIRES_CLAIM, clean, findBazaarSlot, lore, marketItem, number, sacksFull, sameOrder, skyblockItemId } from '../../utils/BazaarOrders';
 import { MacroState } from '../../utils/MacroState';
 import { regrab, ungrab } from '../../utils/Ungrab';
+import { recordBazaarProgress } from '../../utils/player/ExpectedActions';
 import { closeInventory, getGuiName } from '../../utils/player/Inventory';
 
 const CLAIM_RECHECK_DELAY = 2_000;
@@ -182,6 +183,7 @@ class BuyOrderToSacks extends BazaarMacro {
             const removed = orders.filter(matches).length < this.orders.filter(matches).length;
             const progressed = current?.canClaimIntoSacks && (current.claimable < this.target.claimable || current.claimed > this.target.claimed);
             if (!current?.canClaim || removed || progressed) {
+                recordBazaarProgress(this);
                 this.stalledClaims = 0;
                 return this.inspectOrders(orders);
             }

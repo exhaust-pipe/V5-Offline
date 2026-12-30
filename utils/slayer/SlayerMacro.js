@@ -4,8 +4,19 @@ import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
 import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket, ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
+import { expectGui, protectedHotbarSlots } from '../player/ExpectedActions';
 import { GuiStability } from '../player/GuiStability';
-import { clickSlot, closeInventory, ensureHeldSlot, findFirstItem, findItemInHotbar, getGuiName, toolId } from '../player/Inventory';
+import {
+    clickSlot,
+    closeInventory,
+    ensureHeldSlot,
+    findFirstItem,
+    findItemInHotbar,
+    findPhoneSlot,
+    getGuiName,
+    openInventory,
+    toolId,
+} from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
 import { getLobbyId } from '../player/ServerInfo';
 import { getArea, resetAreaCache } from '../TabListUtils';
@@ -66,6 +77,7 @@ const cleanLabel = (value) =>
         .replace(/\s+/g, ' ');
 const InventoryScreen = net.minecraft.client.gui.screens.inventory.InventoryScreen;
 const SLAYER_MENU = /^(?:slayer|maddox(?: the slayer)?)$/i;
+const isSlayerMenu = (title) => SLAYER_MENU.test(cleanLabel(title));
 const ABIPHONE_MENU = /\babiphone\b/i;
 const MADDOX_CONTACT = /^maddox(?: the slayer)?(?:\s*\[[^\]]+\])?[^a-z0-9]*$/i;
 const PLAYER_PROFILE = /^(\w{1,16})'s Profile$/;
@@ -473,6 +485,10 @@ export class SlayerMacro extends ModuleBase {
         Rotations.stop();
     }
 
+    getProtectedHotbarSlots() {
+        return this.combatSlot == null ? [] : [this.combatSlot];
+    }
+
     onFailsafeTrigger(event) {
         if (!this.enabled) return;
         if (isDirectExit(event)) {
@@ -850,6 +866,10 @@ export class SlayerMacro extends ModuleBase {
     }
 
     click(entry, nextState, button = 'LEFT') {
+        if (nextState === STATES.PHONE) expectGui(ABIPHONE_MENU, this);
+        else if (nextState === STATES.SLAYER || nextState === STATES.CLAIM) expectGui(isSlayerMenu, this);
+        else if (nextState === STATES.TIERS) expectGui((title) => cleanLabel(title) === this.config.boss, this);
+        else if (nextState === STATES.CANCEL || nextState === STATES.CONFIRM) expectGui((title) => cleanLabel(title) === 'Confirm', this);
         if (clickSlot(entry.slot, false, button)) this.transition(nextState, 0, true);
     }
 
@@ -871,20 +891,6 @@ export class SlayerMacro extends ModuleBase {
         return !!item && clean(item.getName()).toLowerCase().includes(this.callMethod.toLowerCase());
     }
 
-    findPhoneHotbarSlot(inventory) {
-        const protectedSlots = [this.combatSlot, 8, findItemInHotbar('Aspect of the End'), findItemInHotbar('Aspect of the Void')];
-        for (let slot = 0; slot < 9; slot++) {
-            if (protectedSlots.includes(slot)) continue;
-            if (!inventory.getStackInSlot(slot)) return slot;
-        }
-
-        for (let slot = 0; slot < 9; slot++) {
-            if (!protectedSlots.includes(slot)) return slot;
-        }
-
-        return -1;
-    }
-
     preparePhone() {
         const mc = Client.getMinecraft();
         const inventory = Player.getInventory();
@@ -896,7 +902,7 @@ export class SlayerMacro extends ModuleBase {
             }
             const source = findFirstItem(inventory, this.callMethod);
             if (source < 9 || source >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
-            const target = this.findPhoneHotbarSlot(inventory);
+            const target = findPhoneSlot(inventory, [this.combatSlot, 8, findItemInHotbar('Aspect of the End'), findItemInHotbar('Aspect of the Void')]);
             if (target === -1) return this.fail('No hotbar slot is available for the phone.');
             this.phoneSwap = { source, target: 36 + target, step: 0, openAttempts: 0 };
         }
@@ -907,7 +913,7 @@ export class SlayerMacro extends ModuleBase {
             if (Client.isInGui()) closeInventory();
             else {
                 if (++swap.openAttempts > MAX_ATTEMPTS) return this.fail('Could not open the inventory to move the phone.');
-                Client.setCurrentScreen(new InventoryScreen(mc.player));
+                openInventory(this);
             }
             this.guiStability.reset();
             this.defer(0, true);
@@ -917,6 +923,7 @@ export class SlayerMacro extends ModuleBase {
         const container = Player.getContainer();
         if (!container) return;
         const carried = mc.player.containerMenu.getCarried();
+        if (!swap.phase && swap.step < 2 && protectedHotbarSlots().has(swap.target - 36)) return this.fail('Another macro needs the selected phone slot.');
         if (swap.step === 0) {
             if (!carried.isEmpty()) return this.fail('Clear the inventory cursor before moving the phone.');
             if (!this.isPhone(container.getStackInSlot(swap.source))) return this.fail('The phone moved out of its inventory slot.');
@@ -994,6 +1001,7 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         if (this.callMethod === '/call') {
+            expectGui(isSlayerMenu, this);
             ChatLib.command('call maddox');
             this.transition(STATES.SLAYER, 0, true);
             return;
@@ -1010,6 +1018,7 @@ export class SlayerMacro extends ModuleBase {
             this.defer(0, true);
             return;
         }
+        expectGui(this.callMethod === 'Abiphone' ? ABIPHONE_MENU : isSlayerMenu, this);
         Client.rightClick();
         this.transition(this.callMethod === 'Abiphone' ? STATES.PHONE : STATES.SLAYER, 0, true);
     }
@@ -1315,7 +1324,8 @@ export class SlayerMacro extends ModuleBase {
             this.isFailsafeEnabled('Item Change') &&
             this.checkFailsafeTool(
                 toolId(Player.getInventory()?.getStackInSlot(this.combatSlot)) === this.combatToolId,
-                `Slayer weapon changed in slot ${this.combatSlot + 1}.`
+                `Slayer weapon changed in slot ${this.combatSlot + 1}.`,
+                this.combatSlot
             )
         ) {
             if (!this.enabled) return;

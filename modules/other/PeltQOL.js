@@ -2,6 +2,7 @@ import { Vec3d } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { area, isLoadedEntity } from '../../utils/Utils';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, findFirstItem, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 
 const NAMES = new Set(['Cow', 'Pig', 'Sheep', 'Chicken', 'Rabbit', 'Horse', 'Mooshroom', 'Dinnerbone']);
@@ -193,6 +194,7 @@ class PeltQOL extends ModuleBase {
             }
             case ABIPHONE.RIGHT_CLICK: {
                 if (Player.getHeldItemIndex() !== this.abiphoneSlot || !Player.getHeldItem()?.getName()?.includes('Abiphone')) return this.cancelTrevorCall();
+                expectGui(/\bAbiphone\b/i, this);
                 Client.rightClick();
                 this.abiphoneWait = 10;
                 this.abiphoneState = ABIPHONE.FIND_TREVOR;

@@ -1,5 +1,6 @@
 import { ScheduleTask } from '../ScheduleTask';
 import { setSignLine } from '../Sign';
+import { expectGui } from './ExpectedActions';
 import { ensureHeldSlot, findItemInHotbar, setItemSlot } from './Inventory';
 import { farmingDelays } from '../../modules/farming/FarmingDelays';
 
@@ -70,6 +71,7 @@ class MousematController {
             if (this.rotation !== rotation) return;
 
             rotation.waitingForSign = true;
+            expectGui('SignEditScreen', () => this.rotation === rotation);
             Client.rightClick();
         });
         return true;

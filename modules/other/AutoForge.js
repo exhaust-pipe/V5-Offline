@@ -4,6 +4,7 @@ import { fastDistance } from '../../utils/Math';
 import { getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
 import { randomInt } from '../../utils/Utils';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, closeInventory } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 
@@ -286,6 +287,7 @@ class AutoForge extends ModuleBase {
 
     openForge() {
         if (!this.canAct()) return;
+        expectGui(/\bForge\b/i, this);
         Client.rightClick();
         this.setState(this.waitForGui);
     }
@@ -375,6 +377,9 @@ class AutoForge extends ModuleBase {
     }
 
     click(slot, state) {
+        if (state === this.item) expectGui((title) => normalize(title).includes(normalize(this.activeProcess)), this);
+        else if (state === this.confirm) expectGui(/\bConfirm(?:ation)?\b/i, this);
+        else expectGui(/\bForge\b/i, this);
         clickSlot(slot);
         if (state) this.setState(state, true);
         else this.delay();

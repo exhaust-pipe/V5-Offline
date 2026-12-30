@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { regrab, ungrab } from '../../utils/Ungrab';
 class JerryBoxMacro extends ModuleBase {
@@ -69,6 +70,7 @@ class JerryBoxMacro extends ModuleBase {
                         this.setState(this.STATES.RIGHT_CLICK);
                         return;
                     }
+                    expectGui(/Open a Jerry Box/i, this);
                     Client.rightClick();
                     this.waitLeft = this.guiWaitMax;
                     this.setState(this.STATES.CLICK_BUTTON);

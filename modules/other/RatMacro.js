@@ -8,6 +8,7 @@ import { finiteNumber, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ServerboundUseItemPacket } from '../../utils/Packets';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, closeInventory, setItemSlot } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
@@ -1062,6 +1063,7 @@ class RatMacro extends ModuleBase {
             this.vipRotationPending = false;
             if (!this.enabled || this.swapStage !== SWAP_STAGES.WAIT_VIP_MENU || Client.isInGui()) return;
             this.debug('right clicking VIP NPC to open selector');
+            expectGui(/\bHub Selector\b/i, this);
             Client.rightClick();
         }, 'rat_macro_vip');
 

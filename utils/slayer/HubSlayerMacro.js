@@ -1,6 +1,7 @@
 import { CombatBot } from '../../modules/combat/CombatBot';
 import { ArmorStandEntity } from '../Constants';
 import { finiteNumber } from '../NumberUtils';
+import { expectGui } from '../player/ExpectedActions';
 import { closeInventory, getGuiName } from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
 import { Raytrace } from '../Raytrace';
@@ -154,6 +155,7 @@ export class HubSlayerMacro extends SlayerMacro {
         if (this.selectorAimed) {
             this.selectorAimed = false;
             if (Raytrace.isLookingAtEntity(npc, 4.5)) {
+                expectGui(/\bHub Selector\b/i, this);
                 Client.leftClick();
                 this.defer(4000, true);
             }

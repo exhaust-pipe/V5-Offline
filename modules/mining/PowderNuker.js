@@ -8,7 +8,7 @@ import { Rotations } from '../../utils/player/Rotations';
 import { getArea } from '../../utils/TabListUtils';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { Nuker } from './Nuker';
-import { refuel, hasMaxGreatExplorer } from '../../utils/MiningUtils';
+import { refuel, reportMissingRefuelTool, hasMaxGreatExplorer } from '../../utils/MiningUtils';
 import { ensureHeldSlot, toolId } from '../../utils/player/Inventory';
 import { observeBlockUpdates } from '../../failsafes/BlockUpdates';
 import { ServerboundPlayerActionPacket, ServerboundPlayerActionPacket$Action } from '../../utils/Packets';
@@ -73,8 +73,9 @@ class PowderNuker extends ModuleBase {
             Nuker.toggle(false, true);
             this.message('&eDrill empty! Refueling...');
             refueling.cancel = refuel(
-                (success) => {
+                (success, missingSlot) => {
                     if (!this.enabled || this.refueling !== refueling) return;
+                    if (reportMissingRefuelTool(this, missingSlot)) return;
                     if (!success) return this.stop('&cRefueling failed!');
                     this.message('&aRefueling successful!');
                     this.refueling = false;
@@ -100,6 +101,11 @@ class PowderNuker extends ModuleBase {
             z <= maxZ - margin &&
             !(x >= 472 - margin && x <= 554 + margin && z >= 472 - margin && z <= 554 + margin)
         );
+    }
+
+    getProtectedHotbarSlots() {
+        const slot = this.refueling?.toolSlot ?? Nuker.requiredTool?.slot;
+        return slot == null ? [] : [slot];
     }
 
     onFailsafeTrigger(event) {

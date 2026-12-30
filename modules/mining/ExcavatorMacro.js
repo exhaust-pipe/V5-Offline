@@ -1,6 +1,7 @@
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { fastDistance } from '../../utils/Math';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickItem, clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Rotations } from '../../utils/player/Rotations';
@@ -85,6 +86,7 @@ class ExcavatorMacro extends ModuleBase {
             switch (this.state) {
                 case this.STATES.OPENING:
                     if (Player.lookingAt() instanceof Entity && !this.inExcavator) {
+                        expectGui(/^Fossil Excavator$/, this);
                         Client.rightClick();
                         this.state = this.STATES.SETUP;
                     } else {

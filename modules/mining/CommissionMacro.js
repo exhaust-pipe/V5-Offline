@@ -4,11 +4,13 @@ import { CommissionClaimer } from '../../utils/CommissionUtils';
 import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../../utils/MacroIntensity';
 import { MathUtils } from '../../utils/Math';
 import { MacroState } from '../../utils/MacroState';
-import { MiningUtils } from '../../utils/MiningUtils';
+import { MiningUtils, reportMissingRefuelTool } from '../../utils/MiningUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
+import { expectGui } from '../../utils/player/ExpectedActions';
+import { clickTradeSlot } from '../../utils/player/TradeSync';
 import { Guis, toolId } from '../../utils/player/Inventory';
 import { manager } from '../../utils/SkyblockEvents';
 import { TabListUtils } from '../../utils/TabListUtils';
@@ -367,11 +369,15 @@ class CommissionMacro extends ModuleBase {
         this.beginClaimMethodSetup();
     }
 
+    getProtectedHotbarSlots() {
+        return [...new Set([this.drill?.slot, this.pickaxe?.slot, this.weapon?.slot])].filter((slot) => slot != null && slot >= 0 && slot <= 8);
+    }
+
     beginClaimMethodSetup() {
         this.claimMethodReady = false;
         this.claimMethod = null;
 
-        const protectedSlots = [this.drill?.slot, this.weapon?.slot].filter((slot) => slot != null && slot >= 0 && slot <= 8);
+        const protectedSlots = this.getProtectedHotbarSlots();
         this.commissionClaimer.beginClaimMethodSetup((method) => {
             if (!this.enabled) return;
             this.claimMethod = method;
@@ -844,7 +850,7 @@ class CommissionMacro extends ModuleBase {
         if (equipment && this.isFailsafeEnabled('Item Change')) {
             const item = Player.getInventory()?.getStackInSlot(equipment.slot);
             const valid = equipment === this.weapon ? toolId(item) === equipment.id : MiningUtils.isMiningTool(item);
-            if (this.checkFailsafeTool(valid, `Commission weapon changed in slot ${equipment.slot + 1}.`)) {
+            if (this.checkFailsafeTool(valid, `Commission weapon changed in slot ${equipment.slot + 1}.`, equipment.slot)) {
                 this.stopWorker(CombatBot);
                 return;
             }
@@ -863,6 +869,7 @@ class CommissionMacro extends ModuleBase {
     handleSelling() {
         // COMPLETELY UNTESTED :)
         if (Guis.guiName() !== 'Trades') {
+            expectGui(/^Trades$/i, this);
             ChatLib.command('trades');
             this.delay(10);
             return;
@@ -892,8 +899,7 @@ class CommissionMacro extends ModuleBase {
             const isNotEquipment = !name.includes('Drill') && !name.includes('Pickaxe') && !name.includes('Minecart') && !name.includes('Tasty');
 
             if (isTrash && isNotEquipment) {
-                Guis.clickSlot(i, false);
-                return true;
+                return clickTradeSlot(i, { sellSlot: true });
             }
         }
         return false;
@@ -1219,26 +1225,24 @@ class CommissionMacro extends ModuleBase {
 
     beginRefueling(stateAfterRefueling) {
         const revision = this.stateRevision;
-        this.cancelRefuel = MiningUtils.doRefueling(true, (success) => {
-            if (!this.enabled || this.stateRevision !== revision) return;
-            this.cancelRefuel = null;
-            if (!success) {
-                this.message('&cRefueling failed!');
-                this.toggle(false);
-                return;
-            }
+        this.cancelRefuel = MiningUtils.doRefueling(
+            true,
+            (success, missingSlot) => {
+                if (!this.enabled || this.stateRevision !== revision) return;
+                this.cancelRefuel = null;
+                if (reportMissingRefuelTool(this, missingSlot)) return;
+                if (!success) {
+                    this.message('&cRefueling failed!');
+                    this.toggle(false);
+                    return;
+                }
 
-            this.drill = MiningUtils.getDrills()?.drill;
-            this.pickaxe = this.drill;
-            if (!this.drill && this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', 'No mining tool available after refueling.');
-            this.message('&aRefueling successful!');
-            if (this.drill) {
-                const itemName = ChatLib.removeFormatting(this.drill.item.getName());
-                this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
-            }
-
-            this.setState(stateAfterRefueling);
-        });
+                this.refreshDrillReference();
+                this.message('&aRefueling successful!');
+                this.setState(stateAfterRefueling);
+            },
+            { toolSlot: this.drill?.slot }
+        );
     }
 
     getWeaponFromSlot() {

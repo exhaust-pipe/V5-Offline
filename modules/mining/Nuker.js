@@ -12,6 +12,7 @@ import { executeAsync } from '../../utils/ThreadExecutor';
 import { getPickaxeAbilityStatus, stripTabFormatting } from '../../utils/TabListUtils';
 import { v5Command } from '../../utils/V5Commands';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
+import { expectGui, isChestMenu } from '../../utils/player/ExpectedActions';
 import { ensureHeldSlot, getGuiName, toolId } from '../../utils/player/Inventory';
 import { MiningProgress } from './MiningProgress';
 
@@ -110,8 +111,7 @@ class NukerClass extends ModuleBase {
             this.chestClickedThisTick = false;
             if (!Player.getPlayer()) return;
             const inGui = Client.isInGui();
-            const chestOpen = inGui && this.autoChest && (this.solvingChest || this.chestPos) && /chest/i.test(getGuiName());
-            this.checkUnexpectedGui(inGui && !Client.isInChat() && !chestOpen);
+            this.checkUnexpectedGui(inGui && !Client.isInChat());
             if (!this.enabled) return;
             if (inGui || this.solvingChest) this.miningProgress.reset();
             const waitingForTool = !inGui && this.invalidTool();
@@ -239,7 +239,9 @@ class NukerClass extends ModuleBase {
         }).setFilteredClass(ClientboundLevelParticlesPacket);
         for (const event of ['chestsolve', 'chestopen']) {
             registerSkyblockEvent(event, () => {
-                if (this.enabled && this.solvingChest) this.finishChest();
+                if (!this.enabled || !this.solvingChest) return;
+                if (!isChestMenu(getGuiName())) expectGui(isChestMenu, this);
+                this.finishChest();
             });
         }
 
@@ -311,6 +313,7 @@ class NukerClass extends ModuleBase {
         }
         if (!target || this.chestClickedThisTick) return;
         this.chestPos = target;
+        expectGui(isChestMenu, this);
         this.rightClickBlock([target.x, target.y, target.z]);
         this.chestClickCooldowns.set(target.key, now);
         this.chestClickedThisTick = true;
@@ -509,6 +512,16 @@ class NukerClass extends ModuleBase {
         this.abilityFromChat = false;
     }
 
+    onHotbarTrade(slot, previousId, nextId) {
+        if (this.isParentManaged || this.requiredTool || !this.tool || this.tool.mining || this.tool.slot !== slot || this.tool.id !== previousId) return;
+        this.tool.id = nextId;
+    }
+
+    getProtectedHotbarSlots() {
+        const tool = this.requiredTool ?? this.tool;
+        return tool ? [tool.slot] : [];
+    }
+
     onFailsafeTrigger(event) {
         if (!this.enabled || (event.scope === 'global' && this.failsafeRun?.parent)) return;
         if (isMiningFailure(event) || isMovementCorrection(event)) this.stopForFailsafe(event.reason, event.type);
@@ -516,7 +529,7 @@ class NukerClass extends ModuleBase {
 
     onEnable() {
         this.miningProgress.reset();
-        this.tool = { slot: Player.getHeldItemIndex(), id: toolId(Player.getHeldItem()) };
+        this.tool = { slot: Player.getHeldItemIndex(), id: toolId(Player.getHeldItem()), mining: this.isHoldingMiningTool() };
         this.message('&aEnabled');
         this.init();
     }

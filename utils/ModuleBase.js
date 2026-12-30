@@ -648,6 +648,10 @@ export class ModuleBase {
     onFailsafeIntensity(delta) {}
     onFailsafeTrigger(event) {}
 
+    getProtectedHotbarSlots() {
+        return [];
+    }
+
     isFailsafeEnabled(type) {
         return this.enabled && !this.ignoreFailsafes && !!this.failsafeRun && FailsafeUtils.isEnabled(type);
     }
@@ -656,8 +660,8 @@ export class ModuleBase {
         return isNetworkStable();
     }
 
-    checkFailsafeTool(valid, reason) {
-        return checkTool(this.ignoreFailsafes ? null : this.failsafeRun, valid, reason);
+    checkFailsafeTool(valid, reason, slot) {
+        return checkTool(this.ignoreFailsafes ? null : this.failsafeRun, valid, reason, slot);
     }
 
     checkUnexpectedGui(unexpected) {

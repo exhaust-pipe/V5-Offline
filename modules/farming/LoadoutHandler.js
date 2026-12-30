@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { farmingDelays } from './FarmingDelays';
@@ -52,7 +53,10 @@ class LoadoutHandler extends ModuleBase {
         if (slot === this.currentSlot && this.targetSlot === null) return true;
         if (this.targetSlot !== slot) {
             this.targetSlot = slot;
-            if (!getGuiName()?.includes('(1/3) Loadouts')) ChatLib.command('loadouts');
+            if (!getGuiName()?.includes('(1/3) Loadouts')) {
+                expectGui(/\(1\/3\) Loadouts/i, () => this.targetSlot !== null || !!this.switching);
+                ChatLib.command('loadouts');
+            }
         }
         return false;
     }

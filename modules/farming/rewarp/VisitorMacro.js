@@ -1,7 +1,9 @@
 import { bazaarUtil } from '../../../utils/BazaarUtil';
 import { chat } from '../../../utils/Chat';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { clickItem, clickSlot, closeInventory, findFirstItem } from '../../../utils/player/Inventory';
+import { expectGui } from '../../../utils/player/ExpectedActions';
+import { clickTradeSlot } from '../../../utils/player/TradeSync';
+import { clickItem, closeInventory, findFirstItem } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
 import { readVisitors } from '../../../utils/TabListUtils';
@@ -124,6 +126,10 @@ class VisitorMacro {
                 this.retry(STATES.SEEKING);
                 return false;
             }
+            expectGui(
+                (title) => cleanText(title).toLowerCase() === target.toLowerCase(),
+                () => this.running && this.visitors[this.visitorIndex] === target
+            );
             Client.leftClick();
             return true;
         });
@@ -183,7 +189,8 @@ class VisitorMacro {
         if (offerSlot < 0) return;
         const lore = container.getStackInSlot(offerSlot).getLore() || [];
         if (lore.some((line) => cleanText(line).includes('Click to give!'))) {
-            clickSlot(offerSlot, false, 'LEFT');
+            const spend = parseRequiredItems(lore).map((item) => item.name);
+            if (!clickTradeSlot(offerSlot, { spend })) return;
             return this.advanceVisitor();
         }
 

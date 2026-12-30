@@ -3,6 +3,7 @@ import { ArmorStandEntity } from '../../utils/Constants';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getAreaOrDimension } from '../../utils/TabListUtils';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, setItemSlot, toolId } from '../../utils/player/Inventory';
 
 class FishingMacro extends ModuleBase {
@@ -150,6 +151,7 @@ class FishingMacro extends ModuleBase {
                 }
                 break;
             case 7:
+                expectGui(/\bPets\b/i, this);
                 ChatLib.command('pets');
                 this.tickDelay = Math.round((this.cooldown + this.randomCooldown * Math.random()) * 2);
                 this.step++;

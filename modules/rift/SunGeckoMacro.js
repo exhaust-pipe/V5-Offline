@@ -4,7 +4,8 @@ import { getModuleActiveHours } from '../../utils/MacroState';
 import { fastDistance, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { expectGui } from '../../utils/player/ExpectedActions';
+import { clickSlot, closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -234,7 +235,7 @@ class SunGecko extends ModuleBase {
             const name = ChatLib.removeFormatting(String(item.getName())).trim();
             if (!name.includes(itemName)) continue;
 
-            container.click(i, false, 'LEFT');
+            if (!clickSlot(i)) return false;
             this.actionCooldownUntil = Date.now() + nextDelay * 50;
             this.scheduleState(nextState, nextDelay);
             return true;
@@ -275,6 +276,7 @@ class SunGecko extends ModuleBase {
             if (!this.enabled || this.state !== States.DETERMIN) return;
             if (this.rotationToken !== token || Client.isInGui() || World.getWorld() !== world || (entity && !isLoadedEntity(entity))) return;
 
+            expectGui(target === EYE_TELEPORTER ? /\bEye Teleporter\b/i : /\b(?:Oruo|Sun Gecko)\b/i, this);
             if (clickType === 'left') Client.leftClick();
             else Client.rightClick();
 

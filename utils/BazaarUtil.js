@@ -1,4 +1,6 @@
+import { expectGui } from './player/ExpectedActions';
 import { clickSlot, closeInventory, getGuiName } from './player/Inventory';
+import { clickTradeSlot } from './player/TradeSync';
 import { setSignLine } from './Sign';
 import { farmingDelays } from '../modules/farming/FarmingDelays';
 
@@ -26,6 +28,8 @@ class BazaarUtil {
         this.amount = amount;
         this.maxPrice = Number(maxPrice);
         this.callback = callback;
+        this.isBuying = () => this.callback === callback && this.state !== 'idle';
+        expectGui(/\bBazaar\b/i, this.isBuying);
         ChatLib.command(`bz ${itemName}`);
         this.setState('bazaar');
         return true;
@@ -44,17 +48,19 @@ class BazaarUtil {
                 if (!this.clean(getGuiName()).includes('bazaar')) return;
                 const slot = this.findSlot(this.itemName, 10, 42);
                 if (slot === -1) return;
+                expectGui((title) => this.clean(title).includes(this.itemName), this.isBuying);
                 if (!clickSlot(slot)) return this.finish(false);
                 this.setState('buy instantly');
                 return;
             }
             case 'buy instantly':
-                return this.clickNamed('Buy Instantly', 'custom amount');
+                return this.clickNamed('Buy Instantly', 'custom amount', /\b(?:Buy Instantly|Instant Buy|How many do you want)\b/i);
             case 'custom amount':
-                return this.clickNamed('Custom Amount', 'sign');
+                return this.clickNamed('Custom Amount', 'sign', 'SignEditScreen');
             case 'sign':
                 if (!this.isSignOpen()) return;
                 setSignLine(1, this.amount);
+                expectGui(/\b(?:Confirm Instant Buy|Buy Instantly|Instant Buy)\b/i, this.isBuying);
                 Client.currentGui.close();
                 this.setState('confirm amount');
                 return;
@@ -65,7 +71,7 @@ class BazaarUtil {
                 if (!Number.isFinite(price)) return;
                 if (!Number.isFinite(this.maxPrice) || price > this.maxPrice) return this.finish(false);
                 this.confirmSlot = slot;
-                if (!clickSlot(slot)) return this.finish(false);
+                if (!clickTradeSlot(slot, { receive: [this.itemName] })) return this.finish(false);
                 this.setState('warning', 500);
                 return;
             }
@@ -78,14 +84,15 @@ class BazaarUtil {
                 return this.finish(true);
             case 'warning change':
                 if (this.isSlotNamed(this.confirmSlot, 'Warning')) return;
-                if (!clickSlot(this.confirmSlot)) return this.finish(false);
+                if (!clickTradeSlot(this.confirmSlot, { receive: [this.itemName] })) return this.finish(false);
                 return this.finish(true);
         }
     }
 
-    clickNamed(name, nextState) {
+    clickNamed(name, nextState, menu) {
         const slot = this.findSlot(name);
         if (slot === -1) return false;
+        expectGui(menu, this.isBuying);
         if (!clickSlot(slot)) return false;
         this.setState(nextState);
         return true;
@@ -133,6 +140,7 @@ class BazaarUtil {
         const callback = this.callback;
         this.state = 'idle';
         this.callback = null;
+        this.isBuying = null;
         this.confirmSlot = -1;
         this.tickRegister.unregister();
         if (Client.isInGui()) closeInventory();

@@ -4,9 +4,11 @@ import requestV2 from './Request';
 import { Promise } from './Promise';
 import { randomInt } from './Utils';
 import { setSignLine } from './Sign';
-import { BAZAAR_URL, ITEMS_URL, findBazaarSlot, readBazaarOrders } from './BazaarOrders';
+import { BAZAAR_URL, BUY_PRICE_MENU, ITEMS_URL, clean, expectBazaarCommand, expectOrderClick, findBazaarSlot, readBazaarOrders } from './BazaarOrders';
+import { expectGui, recordBazaarProgress } from './player/ExpectedActions';
 import { GuiStability } from './player/GuiStability';
-import { clickSlot, closeInventory } from './player/Inventory';
+import { closeInventory } from './player/Inventory';
+import { clickOrderSlot } from './player/TradeSync';
 
 const MARKET_TIMEOUT = 25_000;
 const MARKET_RETRY_DELAY = { low: 30_000, high: 60_000 };
@@ -68,6 +70,7 @@ export class BazaarMacro extends ModuleBase {
     resetActions() {
         this.requestToken = (this.requestToken || 0) + 1;
         this.marketRequest = null;
+        this.marketRetry = null;
         this.action = null;
         this.status = 'Idle';
         this.nextActionAt = 0;
@@ -87,11 +90,14 @@ export class BazaarMacro extends ModuleBase {
 
     tick() {
         if (!this.enabled) return;
-        if (this.deadline && Date.now() >= this.deadline) {
+        const now = Date.now();
+        if (this.deadline && now >= this.deadline) {
             if (this.marketRequest) return this.retryMarket('Timed out while loading Hypixel Bazaar data.');
             return this.fail(`Timed out while ${this.status.toLowerCase()}.`);
         }
-        if (Date.now() >= this.nextActionAt) this.action?.call(this);
+        if ((this.marketRequest && !this.action && this.deadline) || (this.marketRetry && this.action === this.marketRetry && now < this.nextActionAt))
+            recordBazaarProgress(this);
+        if (now >= this.nextActionAt) this.action?.call(this);
     }
 
     getDelay(range = this.clickDelayRange) {
@@ -117,7 +123,9 @@ export class BazaarMacro extends ModuleBase {
     }
 
     clickAndWait(slot, action, status, delay = this.clickDelay, button = 'LEFT', shift = false) {
-        if (!clickSlot(slot, shift, button)) return this.fail(`Could not click while ${status.toLowerCase()}.`);
+        const container = Player.getContainer();
+        if (slot >= 0 && slot < container?.getSize()) expectOrderClick(clean(container.getStackInSlot(slot)?.getName?.()), this);
+        if (!clickOrderSlot(slot, shift, button)) return this.fail(`Could not click while ${status.toLowerCase()}.`);
         this.setAction(action, status, delay);
     }
 
@@ -162,6 +170,7 @@ export class BazaarMacro extends ModuleBase {
                 this.orderGuiStability.reset();
                 this.orderSnapshot = null;
                 nextCommandAt = Date.now() + 1_050;
+                expectBazaarCommand(command, this);
                 ChatLib.command(command);
                 this.setAction(action, status);
             },
@@ -176,6 +185,7 @@ export class BazaarMacro extends ModuleBase {
             () => {
                 if (!Client.currentGui?.getClassName?.().includes('Sign')) return;
                 setSignLine(1, value);
+                expectGui(BUY_PRICE_MENU, this);
                 Client.currentGui.close();
                 this.setAction(action, status);
             },
@@ -187,6 +197,7 @@ export class BazaarMacro extends ModuleBase {
     loadMarket(callback, { itemsOnly = false, retries = 0 } = {}) {
         if (!this.enabled) return;
         const token = ++this.requestToken;
+        this.marketRetry = null;
         this.marketRequest = { callback, itemsOnly, retries };
         this.setAction(null, itemsOnly ? 'Loading item data' : 'Loading prices', 0, MARKET_TIMEOUT);
         const failed = () => this.retryMarket('Could not load Hypixel Bazaar or item data.');
@@ -231,7 +242,8 @@ export class BazaarMacro extends ModuleBase {
         const delay = this.getDelay(MARKET_RETRY_DELAY);
         const status = `Retrying data in ${(delay / 1_000).toFixed(1)}s (${retries}/${MAX_MARKET_RETRIES})`;
         this.message(`&e${message} ${status}.`);
-        this.setAction(() => this.loadMarket(request.callback, { itemsOnly: request.itemsOnly, retries }), status, delay, 0);
+        this.marketRetry = () => this.loadMarket(request.callback, { itemsOnly: request.itemsOnly, retries });
+        this.setAction(this.marketRetry, status, delay, 0);
     }
 
     onChat() {}

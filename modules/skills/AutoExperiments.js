@@ -1,5 +1,6 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { DataComponents } from '../../utils/Constants';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, closeInventory } from '../../utils/player/Inventory';
 
 const SLOTS = {
@@ -207,7 +208,10 @@ class AutoExperiments extends ModuleBase {
             this.captureUltrasequencerOrder(items);
             this.ultraPatternCaptured = true;
             this.clicks = 0;
-            if (this.ultrasequencerOrder.size > maxDepth) closeInventory();
+            if (this.ultrasequencerOrder.size > maxDepth) {
+                expectGui(/^Experiment Over$/, this);
+                closeInventory();
+            }
         }
 
         if (control.isClock && this.ultraPatternCaptured && this.canClick() && this.ultrasequencerOrder.has(this.clicks)) {
@@ -227,7 +231,10 @@ class AutoExperiments extends ModuleBase {
         const guiRound = this.getChronomatronRound(items);
         const expectedLen = Math.min(maxDepth, guiRound || this.chronomatronOrder.length + 1);
 
-        if (guiRound && guiRound - 1 === maxDepth) closeInventory();
+        if (guiRound && guiRound - 1 === maxDepth) {
+            expectGui(/^Experiment Over$/, this);
+            closeInventory();
+        }
 
         if (control.isClock && this.chronomatronOrder.length < expectedLen) {
             this.clicks = 0;
@@ -253,7 +260,10 @@ class AutoExperiments extends ModuleBase {
     }
 
     handleSuperpairs(items) {
-        if (ChatLib.removeFormatting(items[4]?.getName() ?? '') === 'Remaining Clicks: 0') return closeInventory();
+        if (ChatLib.removeFormatting(items[4]?.getName() ?? '') === 'Remaining Clicks: 0') {
+            expectGui(/^Superpairs Rewards$/, this);
+            return closeInventory();
+        }
 
         // Read the backing inventory: SkyHanni replaces getItem() results with remembered cards.
         const slots = Client.getMinecraft().player.containerMenu.slots;
@@ -267,7 +277,9 @@ class AutoExperiments extends ModuleBase {
             (item, slot) => slot >= 9 && slot <= 44 && this.getLoreLines(item).some((line) => line.includes('Click any to proceed!'))
         );
         if (proceedSlot !== -1) {
-            if (Date.now() - this.lastClickTime >= Math.max(this.actionDelay, 1000)) this._clickSlot(proceedSlot);
+            if (Date.now() - this.lastClickTime >= Math.max(this.actionDelay, 1000) && this._clickSlot(proceedSlot)) {
+                expectGui(/^Superpairs Rewards$/, this);
+            }
             return;
         }
 
@@ -375,6 +387,7 @@ class AutoExperiments extends ModuleBase {
             this.lastClickTime = Date.now();
         } else {
             this.message('&aReopening Experimentation Table...');
+            expectGui(/^Experimentation Table$/, this);
             Client.rightClick();
             this.ultrasequencerOrder.clear();
             this.chronomatronOrder = [];
@@ -497,6 +510,9 @@ class AutoExperiments extends ModuleBase {
 
     _clickSlot(slot, clickType = 'MIDDLE') {
         if (clickSlot(slot, false, clickType)) {
+            if (this.state === STATES.DECIDING && slot !== SLOTS.RENEW) {
+                expectGui(slot === SLOTS.BOTTLE_MENU ? /^Bottles of Enchanting$/ : /^(?:Chronomatron|Ultrasequencer|Superpairs) (?:Stakes$|\()/, this);
+            }
             this.lastClickTime = Date.now();
             return true;
         }

@@ -13,3 +13,9 @@ export const refuel = (callback, options = {}) => MiningUtils.doRefueling(false,
 export const getDebuff = (type) => MiningUtils.getDebuff(type);
 export const setGhostBlock = (pos) => MiningUtils.GhostBlock(pos);
 export const readCommissionsFromGui = (container, isKnownCommission) => MiningUtils.readCommissionsFromGui(container, isKnownCommission);
+
+export function reportMissingRefuelTool(macro, slot) {
+    if (slot == null || !macro.isFailsafeEnabled('Item Change')) return false;
+    macro.emitFailsafe('Item Change', `The mining tool did not return to slot ${slot + 1} after refueling.`, { slot: slot + 1 });
+    return true;
+}

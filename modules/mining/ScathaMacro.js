@@ -2,7 +2,7 @@ import { OverlayManager } from '../../gui/OverlayUtils';
 import { ArmorStandEntity, BP, ClipContext, Direction, Vec3d } from '../../utils/Constants';
 import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../../utils/MacroIntensity';
 import { calculateAbsoluteAngles, offsetPitch, wrapTo180 } from '../../utils/Math';
-import { MiningUtils, refuel } from '../../utils/MiningUtils';
+import { MiningUtils, refuel, reportMissingRefuelTool } from '../../utils/MiningUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundLevelParticlesPacket, getLevelParticleData } from '../../utils/Packets';
 import { getLookingAt, getVisiblePoint, testPointNative } from '../../utils/Raytrace';
@@ -11,6 +11,7 @@ import { getArea, getPickaxeAbilityStatus } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
+import { expectGui, isChestMenu } from '../../utils/player/ExpectedActions';
 import { GuiStability } from '../../utils/player/GuiStability';
 import { clickSlot, closeInventory, ensureHeldSlot, getGuiName, setItemSlot } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
@@ -128,7 +129,7 @@ const cleanChat = (text) =>
         .replace(/[\u200b-\u200d\ufeff]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-const isLoadoutMenu = () => /^(?:\(\d+\/\d+\)\s*)?Loadouts?(?:\s*\(\d+\/\d+\))?$/i.test(cleanChat(getGuiName() || ''));
+const isLoadoutMenu = (title = getGuiName()) => /^(?:\(\d+\/\d+\)\s*)?Loadouts?(?:\s*\(\d+\/\d+\))?$/i.test(cleanChat(title || ''));
 
 class ScathaMacro extends ModuleBase {
     constructor() {
@@ -188,7 +189,10 @@ class ScathaMacro extends ModuleBase {
                 if (!this.enabled) return;
                 const goblinResume = this.goblinResume;
                 const chest = this.state === 'CHEST' ? this.chest : goblinResume && goblinResume.state === 'CHEST' ? goblinResume.chestContext : null;
-                if (chest && chest.clickedAt) chest.opened = true;
+                if (chest?.clickedAt) {
+                    if (!isChestMenu(getGuiName())) expectGui(isChestMenu, this);
+                    chest.opened = true;
+                }
             });
         }
         registerSkyblockEvent('fasttravellocked', () => {
@@ -412,7 +416,7 @@ class ScathaMacro extends ModuleBase {
         try {
             this.stopActivities();
             refueling?.cancel?.();
-            if (this.state === 'LOADOUT' || this.hotmRequest) closeInventory();
+            if (!refueling && (this.state === 'LOADOUT' || this.hotmRequest)) closeInventory();
             this.hotmRequest = null;
             this.state = 'IDLE';
             this.loadoutRequest = null;
@@ -671,6 +675,10 @@ class ScathaMacro extends ModuleBase {
         }
     }
 
+    getProtectedHotbarSlots() {
+        return [this.miningSlot, this.backwardMiningSlot, this.attackSlot].filter((slot) => slot > 0).map((slot) => slot - 1);
+    }
+
     getMiningSlot() {
         const state = this.state === 'LOADOUT' ? this.loadoutRequest?.nextState : this.state;
         const backward = state === 'BACKWARD' || (state === 'CHEST' && this.chest?.resume?.state === 'BACKWARD');
@@ -692,14 +700,10 @@ class ScathaMacro extends ModuleBase {
         this.stopActivities();
         this.message('&eThe mining tool has insufficient fuel. Refueling...');
         request.cancel = refuel(
-            (success) => {
+            (success, missingSlot) => {
                 if (!this.enabled || this.refueling !== request) return;
+                if (reportMissingRefuelTool(this, missingSlot)) return;
                 if (!success) return this.stop('Refueling failed.');
-                if (!MiningUtils.isMiningTool(Player.getInventory()?.getStackInSlot(request.toolSlot))) {
-                    const reason = 'The mining tool is missing from its slot after refueling.';
-                    if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot: request.toolSlot + 1 });
-                    return this.stop(reason);
-                }
                 const elapsed = Date.now() - request.startedAt;
                 for (const field of ['wormWarningAt', 'wormLastSeenAt', 'wormMissingAt', 'goblinSpawnedAt', 'goblinMissingAt']) {
                     if (this[field]) this[field] += elapsed;
@@ -1057,6 +1061,7 @@ class ScathaMacro extends ModuleBase {
         if (request.phase === 'OPEN') {
             if (++request.attempts > 3) return this.stop(`Could not select Loadout ${request.number}. Check that it exists and is unlocked.`);
             closeInventory();
+            expectGui(isLoadoutMenu, this);
             ChatLib.command('loadout');
             request.phase = 'WAIT';
             request.sentAt = now;
@@ -1147,6 +1152,7 @@ class ScathaMacro extends ModuleBase {
         if (request.phase === 'OPEN') {
             request.attempts++;
             closeInventory();
+            expectGui(/Heart of the Mountain/i, this);
             ChatLib.command('hotm');
             request.phase = 'WAIT';
             request.sentAt = now;
@@ -2405,6 +2411,7 @@ class ScathaMacro extends ModuleBase {
                 this.aimAt(chest.overlapAim, `overlap-chest:${key(chest.point)}`);
                 const angles = calculateAbsoluteAngles(chest.overlapAim);
                 if (Math.abs(wrapTo180(Player.getYaw() - angles.yaw)) > 3 || Math.abs(Player.getPitch() - angles.pitch) > 3) return;
+                expectGui(isChestMenu, this);
                 Client.rightClick();
                 chest.clickedAt = now;
                 chest.overlapClickedAt = now;
@@ -2485,6 +2492,7 @@ class ScathaMacro extends ModuleBase {
         if (!looking || looking.x !== chest.point.x || looking.y !== chest.point.y || looking.z !== chest.point.z) return;
         if (!chest.dueAt) chest.dueAt = now + this.delay(this.clickDelay);
         if (now < chest.dueAt) return;
+        expectGui(isChestMenu, this);
         Client.rightClick();
         chest.approachStartedAt = null;
         chest.clickedAt = now;

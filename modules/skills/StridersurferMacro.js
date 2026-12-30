@@ -3,6 +3,7 @@ import { ArmorStandEntity } from '../../utils/Constants';
 import { getModuleActiveHours } from '../../utils/MacroState';
 import { formatRoundedNumber, wrapTo180 } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickItem, closeInventory, setItemSlot } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -205,6 +206,7 @@ class StridersurferMacro extends ModuleBase {
                 this.restartWaitingForBite();
                 break;
             case STEPS.OPEN_PETS:
+                expectGui(/\bPets\b/i, this);
                 ChatLib.command('pets');
                 this.transitionTo(STEPS.CLICK_PET_SLOT, 4 + this.randomTickDelay());
                 break;

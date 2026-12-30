@@ -6,10 +6,13 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { MacroState } from '../../utils/MacroState';
 import {
     BAZAAR_URL,
+    BUY_PRICE_MENU,
     CANCEL_REQUIRES_CLAIM,
     ITEMS_URL,
     MAX_ORDER_ITEMS,
     clean,
+    expectBazaarCommand,
+    expectOrderClick,
     lore,
     formatCoins,
     findBazaarSlot,
@@ -23,7 +26,9 @@ import { regrab, ungrab } from '../../utils/Ungrab';
 import { v5Command } from '../../utils/V5Commands';
 import { getConfigFile, randomInt, writeConfigFile } from '../../utils/Utils';
 import { GuiStability } from '../../utils/player/GuiStability';
-import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { expectGui, recordBazaarProgress } from '../../utils/player/ExpectedActions';
+import { clickOrderSlot, clickTradeSlot } from '../../utils/player/TradeSync';
+import { closeInventory, getGuiName } from '../../utils/player/Inventory';
 
 // This entire macro is AI generated, good luck!
 
@@ -292,13 +297,15 @@ class BazaarNpcMacro extends ModuleBase {
 
     claimItems(slot) {
         const item = Player.getContainer()?.getStackInSlot(slot);
-        this.pendingClaim = { price: this.unitPrice(item) };
-        clickSlot(slot);
+        this.pendingClaim = { price: unitPrice(item) };
+        expectGui(/\bBazaar Orders\b/i, this);
+        clickOrderSlot(slot);
     }
 
     recordClaim(message) {
         const match = message.match(/^\[Bazaar\] Claimed ([\d,]+)x (.+) worth .* coins bought for ([\d,.]+)([kmb]?) each!$/i);
         if (!match || !this.pendingClaim) return;
+        if (this.enabled) recordBazaarProgress(this);
         const quantity = Number(match[1].replace(/,/g, ''));
         const name = clean(match[2]);
         const price = match[4] ? this.pendingClaim.price : Number(match[3].replace(/,/g, ''));
@@ -354,6 +361,8 @@ class BazaarNpcMacro extends ModuleBase {
         const now = Date.now();
         if (this.checkNpcLimit()) return;
         if (this.deadline && now >= this.deadline) return this.restart(`Timed out while ${this.status.toLowerCase()}.`);
+        const waitingForOrders = now < this.nextActionAt && (this.action === this.openOrders || this.action === this.placeNextOrder);
+        if (waitingForOrders || (this.loadingPrices && !this.action && this.deadline)) recordBazaarProgress(this);
         if (now < this.nextActionAt) return;
 
         // A ready UI must advance before retries can postpone it again.
@@ -395,7 +404,9 @@ class BazaarNpcMacro extends ModuleBase {
         const gui = clean(getGuiName());
         const item = clean(Player.getContainer()?.getStackInSlot(slot)?.getName?.());
         const click = () => {
-            if (clean(getGuiName()) === gui && clean(Player.getContainer()?.getStackInSlot(slot)?.getName?.()) === item) clickSlot(slot);
+            if (clean(getGuiName()) !== gui || clean(Player.getContainer()?.getStackInSlot(slot)?.getName?.()) !== item) return;
+            expectOrderClick(item, this);
+            clickOrderSlot(slot);
         };
         this.setAction(action, status, delay, timeout, click);
         click();
@@ -442,6 +453,7 @@ class BazaarNpcMacro extends ModuleBase {
         }
         if (!this.commandTokens) return COMMAND_RESTORE_TIME - (now - this.commandRefillAt);
         this.commandTokens--;
+        expectBazaarCommand(command, this);
         ChatLib.command(command);
         return 0;
     }
@@ -649,6 +661,7 @@ class BazaarNpcMacro extends ModuleBase {
         const submit = () => {
             if (!Client.currentGui?.getClassName?.().includes('Sign')) return;
             setSignLine(1, this.target.quantity);
+            expectGui(BUY_PRICE_MENU, this);
             Client.currentGui.close();
         };
         this.setAction(this.choosePrice, 'Selecting price', this.clickDelayRange, GUI_TIMEOUT, submit);
@@ -660,7 +673,7 @@ class BazaarNpcMacro extends ModuleBase {
         if (slot === -1) return;
         const item = Player.getContainer()?.getStackInSlot(slot);
         if (lore(item).some((line) => /can't afford/i.test(line))) return this.retryPrices(`Can't afford the ${this.target.name} order.`);
-        const price = this.unitPrice(item);
+        const price = unitPrice(item);
         if (!this.isSafePrice(price)) {
             return this.retryPrices('The +0.1 price moved too far from the API estimate or is no longer profitable.');
         }
@@ -675,7 +688,7 @@ class BazaarNpcMacro extends ModuleBase {
         if (!clean(getGuiName()).includes('confirm buy order')) return;
         const slot = this.findSlot('Buy Order', true);
         if (slot === -1) return;
-        const price = this.unitPrice(Player.getContainer()?.getStackInSlot(slot));
+        const price = unitPrice(Player.getContainer()?.getStackInSlot(slot));
         if (!this.isSafePrice(price)) {
             return this.retryPrices('The confirmation price moved too far from the API estimate or is no longer profitable.');
         }
@@ -804,7 +817,7 @@ class BazaarNpcMacro extends ModuleBase {
         }
         if (buySlots.length) {
             const item = items[buySlots[0]];
-            this.pendingClaim = { price: this.unitPrice(item) };
+            this.pendingClaim = { price: unitPrice(item) };
             return this.clickAndWait(buySlots[0], this.cancelCleanupOrder, 'Opening buy order');
         }
         if (hasNewItems) return this.setAction(this.openTrades, 'Selling claimed items', 0, 0);
@@ -837,7 +850,7 @@ class BazaarNpcMacro extends ModuleBase {
     checkProductOrder() {
         const slot = this.findSlot('Create Buy Order', true);
         if (slot === -1) return;
-        const topPrice = this.topBuyOrderPrice(Player.getContainer()?.getStackInSlot(slot));
+        const topPrice = topBuyOrderPrice(Player.getContainer()?.getStackInSlot(slot));
         if (!Number.isFinite(topPrice)) return;
         const duplicateCount = this.openBuyOrders.filter((order) => clean(order.name) === clean(this.target.name)).length;
         if (duplicateCount < 2 && topPrice <= this.target.orderPrice + 0.001) {
@@ -962,6 +975,7 @@ class BazaarNpcMacro extends ModuleBase {
                     return;
                 }
             } else {
+                recordBazaarProgress(this, 'trades');
                 this.pendingSale = null;
             }
         }
@@ -986,7 +1000,7 @@ class BazaarNpcMacro extends ModuleBase {
                 quantity: this.inventorySnapshot(items.slice(54)).get(key) || 0,
             };
             this.sellEmptySince = 0;
-            clickSlot(slot, false, 'LEFT');
+            clickTradeSlot(slot, { sellSlot: true });
             this.status = 'Selling to NPC';
             this.nextActionAt = Date.now() + this.getDelay();
             return;
@@ -1088,21 +1102,17 @@ class BazaarNpcMacro extends ModuleBase {
                     ?.replace(/,/g, '')
             );
             buyOrders.push({
-                id: this.skyblockItemId(stack),
+                id: skyblockItemId(stack),
                 name: ChatLib.removeFormatting(String(stack.getName()))
                     .trim()
                     .replace(/^BUY\s+/i, ''),
                 amount,
-                price: this.unitPrice(stack),
+                price: unitPrice(stack),
             });
         }
         this.openBuyOrders = buyOrders;
         if (count < this.openOrderCount) this.orderLimitReached = false;
         this.openOrderCount = count;
-    }
-
-    topBuyOrderPrice(item) {
-        return topBuyOrderPrice(item);
     }
 
     findOrderSlot(target, excluded = new Set()) {
@@ -1114,14 +1124,10 @@ class BazaarNpcMacro extends ModuleBase {
             const name = clean(items[slot]?.getName?.());
             if (!name.startsWith('buy ') || name.slice(4) !== targetName) continue;
             if (fallback === -1) fallback = slot;
-            const price = this.unitPrice(items[slot]);
+            const price = unitPrice(items[slot]);
             if (Number.isFinite(price) && Math.abs(price - target.orderPrice) <= 0.001) return slot;
         }
         return fallback;
-    }
-
-    skyblockItemId(item) {
-        return skyblockItemId(item);
     }
 
     itemKey(item) {
@@ -1182,10 +1188,6 @@ class BazaarNpcMacro extends ModuleBase {
             }
         }
         return -1;
-    }
-
-    unitPrice(item) {
-        return unitPrice(item);
     }
 
     isProfitablePrice(target, price) {

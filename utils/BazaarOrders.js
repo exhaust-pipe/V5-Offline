@@ -1,4 +1,5 @@
 import { DataComponents } from './Constants';
+import { expectGui } from './player/ExpectedActions';
 import { getGuiName } from './player/Inventory';
 
 export const BAZAAR_URL = 'https://api.hypixel.net/v2/skyblock/bazaar';
@@ -10,6 +11,24 @@ export const clean = (value) =>
         .trim()
         .replace(/^[^a-z0-9]+/i, '')
         .toLowerCase();
+
+export function expectBazaarCommand(command, owner) {
+    if (command === 'managebazaarorders') expectGui(/\bBazaar Orders\b/i, owner);
+    else if (command === 'trades') expectGui(/^Trades$/i, owner);
+    else if (/^bz\b/i.test(command)) expectGui(/\bBazaar\b/i, owner);
+}
+
+export function expectOrderClick(item, owner) {
+    if (item === 'create buy order') expectGui(/\b(?:Buy Order|Order Amount|How many do you want)\b/i, owner);
+    else if (item === 'custom amount') expectGui('SignEditScreen', owner);
+    else if (item === 'top order +0.1') expectGui(/\bConfirm Buy Order\b/i, owner);
+    else if (item === 'cancel order') expectGui(/\bBazaar Orders\b/i, owner);
+    else if (item && item === clean(owner.target?.name)) expectGui((title) => clean(title).includes(item), owner);
+    else if (item.startsWith('buy ') && clean(getGuiName()).includes('bazaar orders')) expectGui(/\b(?:Order Options|Bazaar Orders)\b/i, owner);
+}
+
+export const BUY_PRICE_MENU = /\b(?:Buy Order|Order Price|How much do you want to pay)\b/i;
+
 export const lore = (item) => (item?.getLore?.() || []).map((line) => ChatLib.removeFormatting(String(line)).trim());
 export const number = (value) => (value == null ? NaN : Number(String(value).replace(/,/g, '')));
 export const sacksFull = (message) =>

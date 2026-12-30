@@ -2,6 +2,7 @@ import { chat } from '../Chat';
 import { DataComponents } from '../Constants';
 import { ServerboundContainerClosePacket } from '../Packets';
 import { guardWorldCallback, ScheduleTask } from '../ScheduleTask';
+import { expectGui, protectedHotbarSlots, recordInventoryClick, recordSelection } from './ExpectedActions';
 import { Rotations } from './Rotations';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
@@ -59,6 +60,20 @@ export function findItemInHotbar(name) {
     return -1;
 }
 
+export function findPhoneSlot(inventory, reserved, avoid = []) {
+    const protectedSlots = protectedHotbarSlots(reserved);
+    let occupied = -1;
+    let fallback = -1;
+    for (let slot = 0; slot < 9; slot++) {
+        if (protectedSlots.has(slot)) continue;
+        const item = inventory.getStackInSlot(slot);
+        if (!item) return slot;
+        if (fallback < 0) fallback = slot;
+        if (occupied < 0 && !avoid.some((name) => itemNameMatches(item, name))) occupied = slot;
+    }
+    return occupied < 0 ? fallback : occupied;
+}
+
 export function clickSlot(slot, shift = false, button = 'LEFT') {
     const container = Player.getContainer();
     if (!container || slot < 0) {
@@ -69,6 +84,7 @@ export function clickSlot(slot, shift = false, button = 'LEFT') {
         chat('ClickSlot failed due to invalid slot');
         return false;
     }
+    recordInventoryClick(slot);
     container.click(slot, shift, button);
     return true;
 }
@@ -90,6 +106,15 @@ export function clickItem(name, shift, button, displayName = true, exact = false
 export const clickItems = (names, shift, button, displayName, exact) =>
     Array.isArray(names) && names.some((name) => clickItem(name, shift, button, displayName, exact));
 
+export function openInventory(owner) {
+    const player = Player.getPlayer();
+    if (!player) return;
+    expectGui('InventoryScreen', owner);
+    const screen = new net.minecraft.client.gui.screens.inventory.InventoryScreen(player);
+    Client.setCurrentScreen(screen);
+    return screen;
+}
+
 export function closeInventory() {
     const player = Player.getPlayer();
     if (!player) return;
@@ -107,7 +132,7 @@ export function closeInventory() {
 export function setItemSlot(slot, owner = null) {
     if (!(slot >= 0 && slot <= 8) || Player.getHeldItemIndex() === slot) return;
     const select = () => {
-        if (Player.getPlayer() && (typeof owner !== 'function' || owner())) Player.setHeldItemIndex(slot);
+        if (Player.getPlayer() && (typeof owner !== 'function' || owner())) ensureHeldSlot(slot);
     };
     ScheduleTask(owner && typeof owner !== 'function' ? owner.guardCallback(select) : guardWorldCallback(select));
 }
@@ -115,8 +140,10 @@ export function setItemSlot(slot, owner = null) {
 // Combat needs a full tick between selecting a slot and using it, without leaving queued swaps after a phase change.
 export function ensureHeldSlot(slot) {
     if (!Number.isInteger(slot) || slot < 0 || slot > 8) return false;
-    if (Player.getHeldItemIndex() === slot) return true;
+    const from = Player.getHeldItemIndex();
+    if (from === slot) return true;
     Player.setHeldItemIndex(slot);
+    recordSelection(from, slot);
     return false;
 }
 

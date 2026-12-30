@@ -4,6 +4,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundSetEntityMotionPacket, ServerboundUseItemPacket } from '../../utils/Packets';
 import { Mouse } from '../../utils/Ungrab';
 import { isLoadedEntity, randomFloat, randomInt } from '../../utils/Utils';
+import { expectGui } from '../../utils/player/ExpectedActions';
 import { clickSlot, getGuiName, toolId } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 
@@ -297,6 +298,7 @@ class FishingHelper extends ModuleBase {
         if (now < swap.at) return;
         if (!swap.opened) {
             if (Client.isInGui()) return;
+            expectGui(/\bPets\b/i, this);
             ChatLib.command('pets');
             swap.opened = true;
             swap.at = now + 250 + rodDelay();
@@ -318,7 +320,7 @@ class FishingHelper extends ModuleBase {
         if (!hook) this.lastBite = null;
         const inGui = Client.isInGui();
         const petsOpen = inGui && (this.petSwap?.opened || now < this.petMenuUntil) && getGuiName()?.includes('Pets');
-        const unexpected = this.checkUnexpectedGui(inGui && !Client.isInChat() && !petsOpen);
+        const unexpected = this.checkUnexpectedGui(inGui && !Client.isInChat()) && !petsOpen;
         if (!this.enabled) return;
         const watchCast = !hook && (!inGui || petsOpen) && this.isFailsafeEnabled('Failed Rod Cast') && this.isFailsafeNetworkStable();
         if (!watchCast) this.resetCasts();
@@ -362,6 +364,10 @@ class FishingHelper extends ModuleBase {
 
         this.castAt = null;
         if (this.petSwapRecast.enabled) this.petSwap = { at: now + 50 + rodDelay(), slot: this.petSlotRecast.value, opened: false };
+    }
+
+    getProtectedHotbarSlots() {
+        return this.rod ? [this.rod.slot] : [];
     }
 
     onFailsafeTrigger(event) {
