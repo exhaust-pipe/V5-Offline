@@ -1,6 +1,6 @@
 import { MacroState } from '../MacroState';
 import { skyblockItem } from '../SkyblockItemUtil';
-import { getHotbarIndex, recordHotbarEdit } from './ExpectedActions';
+import { getHotbarIndex, notifyHotbarTransfer, recordHotbarEdit } from './ExpectedActions';
 import { clickSlot, getGuiName, toolId } from './Inventory';
 
 const TRANSFER_WINDOW_MS = 3000;
@@ -15,66 +15,72 @@ function stack(item) {
     return item ? { id: toolId(item), name: clean(item.getName()), count: Number(item.getStackSize()) } : null;
 }
 
-function matches(item, name) {
-    const id = skyblockItem.get(name)?.id;
-    return id && !item.id.startsWith('minecraft:') ? item.id === id : item.name === name;
+function tradeTarget(value) {
+    const name = clean(value?.name ?? value);
+    if (!name) return null;
+    return { name, ids: skyblockItem.getTradeIds(name, value?.id) };
+}
+
+function matches(item, target) {
+    if (!target.ids || item.id.startsWith('minecraft:')) return item.name === target.name;
+    return target.ids.includes(item.id);
 }
 
 function isBazaarProduct(item) {
-    const id = item.id.startsWith('minecraft:') ? skyblockItem.get(item.name)?.id : item.id;
-    return !!(id && skyblockItem.products[id]);
-}
-
-function hotbar() {
-    const inventory = Player.getInventory();
-    const items = [];
-    for (let slot = 0; slot < 9; slot++) items.push(stack(inventory.getStackInSlot(slot)));
-    return items;
+    if (!item.id.startsWith('minecraft:')) return !!skyblockItem.products[item.id];
+    return skyblockItem.getTradeIds(item.name)?.some((id) => skyblockItem.products[id]);
 }
 
 // Server-side trades can update slots other than the menu button that was clicked.
 const observe = register('tick', () => {
     const now = Date.now();
-    const current = Player.getPlayer() && hotbar();
+    const inventory = Player.getPlayer() && Player.getInventory();
+    const current = [];
     for (let i = pending.length - 1; i >= 0; i--) {
         const { runs, before, receive, screen, until } = pending[i];
-        if (!current || now > until || !runs.some((run) => MacroState.isCurrentRun(run))) {
+        if (!inventory || now > until || !runs.some((run) => MacroState.isCurrentRun(run))) {
             pending.splice(i, 1);
             continue;
         }
         for (let j = before.length - 1; j >= 0; j--) {
             const { slot, old, outgoing } = before[j];
+            if (current[slot] === undefined) current[slot] = stack(inventory.getStackInSlot(slot));
             const next = current[slot];
             if (!old && !next) continue;
             if (old && next && old.id === next.id && old.count === next.count && old.name === next.name) continue;
             before.splice(j, 1);
             if (old && next && (old.id !== next.id || old.name !== next.name)) continue;
             const incoming = (next?.count ?? 0) > (old?.count ?? 0);
-            if (incoming ? !receive.some((name) => matches(next, name)) : !outgoing) continue;
+            if (incoming ? !receive.some((target) => matches(next, target)) : !outgoing) continue;
             recordHotbarEdit(slot, screen.equals(Client.currentGui.get()) ? screen : null, runs);
-            for (const run of runs) {
-                if (MacroState.isCurrentRun(run) && run.module.onHotbarTrade) run.module.onHotbarTrade(slot, old?.id ?? null, next?.id ?? null);
-            }
+            notifyHotbarTransfer(slot, old?.id ?? null, next?.id ?? null, runs);
         }
         if (!before.length) pending.splice(i, 1);
     }
     if (!pending.length) observe.unregister();
 }).unregister();
 
-export function clickTradeSlot(slot, { receive = [], spend = [], sellAll = false, sellSlot = false }) {
+export function clickTradeSlot(slot, options) {
+    const { receive = [], spend = [], sellAll, spendSlot, spendHeld, shift = false, button = 'LEFT' } = options;
     const runs = MacroState.getFailsafeRuns();
     const screen = Client.currentGui.get();
-    if (!runs.length || !screen || !Player.getPlayer()) return clickSlot(slot);
+    if (!runs.length || !screen || !Player.getPlayer()) return clickSlot(slot, shift, button);
     const before = [];
-    const remove = spend.map(clean).filter(Boolean);
-    const add = receive.map(clean).filter(Boolean);
-    const sold = sellSlot ? getHotbarIndex(slot) : -1;
-    if (sellSlot && sold < 0) return clickSlot(slot);
-    hotbar().forEach((item, index) => {
-        const outgoing = item && (sold === index || (sellAll && isBazaarProduct(item)) || remove.some((name) => matches(item, name)));
-        if (outgoing || (add.length && (!item || add.some((name) => matches(item, name))))) before.push({ slot: index, old: item, outgoing });
-    });
-    if (!clickSlot(slot)) return false;
+    const add = receive.map(tradeTarget).filter(Boolean);
+    const inventory = Player.getInventory();
+    if (options.sellSlot || spendSlot || spendHeld) {
+        const index = spendHeld ? Player.getHeldItemIndex() : getHotbarIndex(slot);
+        const old = index >= 0 && stack(inventory.getStackInSlot(index));
+        if (old && (!spendHeld || old.count === 1)) before.push({ slot: index, old, outgoing: true });
+    } else if (sellAll || spend.length || add.length) {
+        const remove = spend.map(tradeTarget).filter(Boolean);
+        for (let index = 0; index < 9; index++) {
+            const item = stack(inventory.getStackInSlot(index));
+            const outgoing = item && ((sellAll && isBazaarProduct(item)) || remove.some((target) => matches(item, target)));
+            if (outgoing || (add.length && (!item || add.some((target) => matches(item, target))))) before.push({ slot: index, old: item, outgoing });
+        }
+    }
+    if (!clickSlot(slot, shift, button)) return false;
     if (before.length) {
         pending.push({ before, receive: add, screen, runs, until: Date.now() + TRANSFER_WINDOW_MS });
         if (pending.length === 1) observe.register();
@@ -86,8 +92,9 @@ export function clickOrderSlot(slot, shift = false, button = 'LEFT') {
     if (!shift && button === 'LEFT' && /\bBazaar Orders\b/i.test(getGuiName())) {
         const container = Player.getContainer();
         if (container && slot >= 0 && slot < container.getSize() - 36) {
-            const match = clean(container.getStackInSlot(slot)?.getName()).match(/^buy (.+)$/);
-            if (match) return clickTradeSlot(slot, { receive: [match[1]] });
+            const order = container.getStackInSlot(slot);
+            const match = clean(order?.getName()).match(/^buy (.+)$/);
+            if (match) return clickTradeSlot(slot, { receive: [{ name: match[1], id: toolId(order) }] });
         }
     }
     return clickSlot(slot, shift, button);

@@ -9,6 +9,7 @@ import Pathfinder from './pathfinder/PathFinder';
 import {
     clickMenuSlot,
     clickSlot,
+    clickTradeSlot,
     closeInventory,
     expectToolSync,
     findPhoneSlot,
@@ -836,7 +837,7 @@ class RefuelService {
 
             case this.STATES.ADD_FUEL:
                 const fuelSlot = this.findFuelSlot();
-                if (fuelSlot < 0 || !clickSlot(fuelSlot, true)) {
+                if (fuelSlot < 0 || !clickTradeSlot(fuelSlot, { spendSlot: true, shift: true })) {
                     Chat.message('No fuel detected!');
                     this.setState(this.STATES.FAIL_CLEANUP, 10);
                     return;

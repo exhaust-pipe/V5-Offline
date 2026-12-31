@@ -1,6 +1,6 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { Vec3d } from '../../utils/Constants';
-import { isAtEtherwarpLanding } from '../../utils/Etherwarp';
+import { matchesEtherwarpLanding } from '../../utils/Etherwarp';
 import { calculateAbsoluteAngles, getDistanceToPlayer } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { setItemSlot, useItem } from '../../utils/player/Actions';
@@ -40,6 +40,7 @@ class RouteWalkerer extends ModuleBase {
         this.currentIndex = 0;
         this.etherwarpReady = false;
         this.etherwarpClickToken = 0;
+        this.etherwarpUntil = 0;
 
         this.ACTIONS = {
             WALK: 1,
@@ -239,8 +240,11 @@ class RouteWalkerer extends ModuleBase {
 
                             Rotations.onComplete(() => {
                                 ScheduleTask(7, () => {
-                                    if (this.enabled && clickToken === this.etherwarpClickToken && this.etherwarpReady && this.currentIndex === expectedIndex)
-                                        useItem();
+                                    if (!this.enabled || clickToken !== this.etherwarpClickToken || !this.etherwarpReady || this.currentIndex !== expectedIndex)
+                                        return;
+                                    if (Client.isInGui() || Player.getHeldItemIndex() !== aotv) return this.invalidateEtherwarpClick();
+                                    useItem();
+                                    this.etherwarpUntil = Date.now() + 3000;
                                 });
                             });
                             this.etherwarpReady = true;
@@ -252,7 +256,7 @@ class RouteWalkerer extends ModuleBase {
                     }
 
                     if (currentDistance < 3) {
-                        this.etherwarpReady = false;
+                        this.invalidateEtherwarpClick();
 
                         this.currentIndex++;
                         if (this.currentIndex >= this.route.length) {
@@ -341,6 +345,7 @@ class RouteWalkerer extends ModuleBase {
     invalidateEtherwarpClick() {
         this.etherwarpClickToken++;
         this.etherwarpReady = false;
+        this.etherwarpUntil = 0;
     }
 
     refreshRoutesToggle() {
@@ -397,7 +402,7 @@ class RouteWalkerer extends ModuleBase {
     }
 
     isExpectedTeleport(details) {
-        return this.action === this.ACTIONS.ETHERWARP && this.etherwarpReady && isAtEtherwarpLanding(this.point, details);
+        return this.action === this.ACTIONS.ETHERWARP && Date.now() < this.etherwarpUntil && matchesEtherwarpLanding(this.point, details);
     }
 
     onFailsafeTrigger(event) {

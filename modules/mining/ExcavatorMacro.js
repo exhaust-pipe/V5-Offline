@@ -1,7 +1,7 @@
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { fastDistance } from '../../utils/Math';
-import { clickItem, clickSlot, closeInventory, sendCommand, useItem } from '../../utils/player/Actions';
+import { clickItem, clickSlot, closeInventory, recordMenuProgress, sendCommand, useItem } from '../../utils/player/Actions';
 import { getGuiName } from '../../utils/player/Inventory';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Rotations } from '../../utils/player/Rotations';
@@ -127,8 +127,7 @@ class ExcavatorMacro extends ModuleBase {
 
                         if (slot?.type?.getRegistryName()?.includes('lime_stained')) {
                             if (!this.clickDelay()) return;
-                            clickSlot(i);
-                            this.blacklistSlot(i, 10);
+                            if (clickSlot(i)) this.blacklistSlot(i, 10, 'lime_stained');
                             return;
                         }
 
@@ -140,8 +139,7 @@ class ExcavatorMacro extends ModuleBase {
 
                         if (!this.clickDelay()) return;
 
-                        clickSlot(randomBrownSlot);
-                        this.blacklistSlot(randomBrownSlot, 10);
+                        if (clickSlot(randomBrownSlot)) this.blacklistSlot(randomBrownSlot, 10, 'brown_stained');
                         return;
                     }
                     break;
@@ -204,13 +202,12 @@ class ExcavatorMacro extends ModuleBase {
     }
 
     updateBlacklistedSlots() {
-        for (const [slot, ticks] of this.blacklistedSlots) {
-            if (ticks <= 1) {
-                this.blacklistedSlots.delete(slot);
-                continue;
-            }
-
-            this.blacklistedSlots.set(slot, ticks - 1);
+        for (const [slot, entry] of this.blacklistedSlots) {
+            if (--entry.ticks > 0) continue;
+            this.blacklistedSlots.delete(slot);
+            if (!this.inExcavator || !entry.screen || !entry.screen.equals(Client.currentGui.get())) continue;
+            const type = Player.getContainer()?.getStackInSlot(slot)?.type?.getRegistryName();
+            if (type?.includes('stained') && !type.includes(entry.color)) recordMenuProgress(this);
         }
     }
 
@@ -218,8 +215,8 @@ class ExcavatorMacro extends ModuleBase {
         return this.blacklistedSlots.has(slot);
     }
 
-    blacklistSlot(slot, ticks) {
-        this.blacklistedSlots.set(slot, ticks);
+    blacklistSlot(slot, ticks, color) {
+        this.blacklistedSlots.set(slot, { ticks, color, screen: Client.currentGui.get() });
     }
 
     clickDelay() {

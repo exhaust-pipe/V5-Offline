@@ -1,6 +1,7 @@
 import { setItemSlot, useItemAt } from '../../utils/player/Actions';
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { Vec3d } from '../../utils/Constants';
+import { matchesEtherwarpLanding } from '../../utils/Etherwarp';
 import { distanceToPlayerFeet, getDistanceToPlayer } from '../../utils/Math';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
@@ -220,7 +221,12 @@ class GemstoneMacro extends ModuleBase {
                                 if (this.closestPoint !== target || this.state !== this.STATES.ETHERWARPING) return;
                                 this.scheduleTask(this.FASTAOTV ? 2 : 5, () => {
                                     if (this.closestPoint !== target || this.state !== this.STATES.ETHERWARPING) return;
+                                    if (Client.isInGui() || Player.getHeldItemIndex() !== aotv) {
+                                        this.rotatedToPoint = false;
+                                        return;
+                                    }
                                     this.rightClickEtherWarp(target);
+                                    this.etherwarpUntil = Date.now() + 3000;
                                     this.attemptedEtherwarp = true;
                                     this.lastX = Player.getX();
                                     this.lastY = Player.getY();
@@ -432,6 +438,16 @@ class GemstoneMacro extends ModuleBase {
         const yaw = Math.atan2(-dx, dz) * (180 / Math.PI);
         const pitch = Math.atan2(-dy, Math.hypot(dx, dz)) * (180 / Math.PI);
         useItemAt(yaw, pitch);
+    }
+
+    isExpectedTeleport(details) {
+        return (
+            this.state === this.STATES.ETHERWARPING &&
+            this.attemptedEtherwarp &&
+            Date.now() < this.etherwarpUntil &&
+            this.rawPoint === this.route?.[this.closestPointIndex] &&
+            matchesEtherwarpLanding(this.rawPoint, details)
+        );
     }
 
     onFailsafeTrigger(event) {

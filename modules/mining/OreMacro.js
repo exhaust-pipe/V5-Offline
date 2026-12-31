@@ -337,7 +337,13 @@ class OreMiner extends ModuleBase {
     }
 
     isExpectedTeleport(details) {
-        return this.state === 'TP_LAND' && matchesEtherwarpLanding(this.loadedWaypoints?.[this.waypointIndex]?.pos, details);
+        const pending = this.pendingEtherwarp;
+        return (
+            !!pending &&
+            Date.now() < pending.until &&
+            pending.target === this.loadedWaypoints?.[this.waypointIndex]?.pos &&
+            matchesEtherwarpLanding(pending.target, details)
+        );
     }
 
     onFailsafeTrigger(event) {
@@ -712,6 +718,7 @@ class OreMiner extends ModuleBase {
     stopRoute() {
         this.waitingForWorld = false;
         this.routeActive = false;
+        this.pendingEtherwarp = null;
         this.routeCurrent = null;
         this.abilitySteps = [];
         this.resetTickGlide();
@@ -815,13 +822,22 @@ class OreMiner extends ModuleBase {
                     return;
                 }
                 useItem();
+                // The retry delay also runs after a failed aim, when no teleport was requested.
+                this.pendingEtherwarp = { target: waypoint.pos, until: Date.now() + 3500 };
                 this.enterState('TP_LAND');
                 return;
 
             case 'TP_LAND':
-                if (this.isAtWaypoint(waypoint)) {
+            case 'TP_RETRY_DELAY':
+                if (this.pendingEtherwarp && this.isAtWaypoint(waypoint)) {
                     Client.setKey('shift', false);
                     this.enterState('MINE_INIT');
+                } else if (this.state === 'TP_RETRY_DELAY') {
+                    if (++this.waitTicks < this.retryDelay) return;
+                    setItemSlot(this.aotvSlot, this.routeCurrent);
+                    this.teleportAimCandidates = [];
+                    this.teleportAimIndex = 0;
+                    this.enterState('TP_ROTATE');
                 } else if (++this.waitTicks >= 30) {
                     if (++this.teleportRetries >= 5) {
                         this.message('&cEtherwarp failed five times.');
@@ -830,15 +846,6 @@ class OreMiner extends ModuleBase {
                         this.retryDelay = 20 + Math.floor(Math.random() * 21);
                         this.enterState('TP_RETRY_DELAY');
                     }
-                }
-                return;
-
-            case 'TP_RETRY_DELAY':
-                if (++this.waitTicks >= this.retryDelay) {
-                    setItemSlot(this.aotvSlot, this.routeCurrent);
-                    this.teleportAimCandidates = [];
-                    this.teleportAimIndex = 0;
-                    this.enterState('TP_ROTATE');
                 }
                 return;
 
@@ -1456,6 +1463,8 @@ class OreMiner extends ModuleBase {
 
     buildAbilitySteps() {
         const steps = [];
+        const sequence = {};
+        const select = (slot) => setItemSlot(slot, this.routeCurrent, sequence);
         let tick = 0;
         const add = (action, delayAfter = 1) => {
             steps.push({ tick, action });
@@ -1465,17 +1474,17 @@ class OreMiner extends ModuleBase {
         if (this.miningAbilityEnabled || this.abilityDrillSwapEnabled) {
             const rodSlot = findItemInHotbar('rod');
             if (rodSlot >= 0) {
-                add(() => setItemSlot(rodSlot, this.routeCurrent), 2);
+                add(() => select(rodSlot), 2);
                 add(() => useItem(), 4);
             }
 
-            add(() => setItemSlot(this.abilityDrillSwapEnabled ? this.abilityDrillSlot : this.drillSlot, this.routeCurrent), 2);
+            add(() => select(this.abilityDrillSwapEnabled ? this.abilityDrillSlot : this.drillSlot), 2);
             add(() => useItem(), 4);
         }
 
         add(() => {
             Client.setKey('leftclick', false);
-            setItemSlot(this.drillSlot, this.routeCurrent);
+            select(this.drillSlot);
         }, 2);
 
         this.abilityTotalTicks = tick;
@@ -1842,6 +1851,7 @@ class OreMiner extends ModuleBase {
     }
 
     enterState(state) {
+        if (state !== 'TP_LAND' && state !== 'TP_RETRY_DELAY') this.pendingEtherwarp = null;
         this.state = state;
         this.waitTicks = 0;
     }

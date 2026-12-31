@@ -613,7 +613,10 @@ class BazaarNpcMacro extends ModuleBase {
         this.target = this.orderQueue.shift() || null;
         if (!this.target) {
             if (this.orderCheckQueue.length) return this.setAction(this.checkNextOrder, 'Checking next order', 0, 0);
-            if (!this.activeTargets.length) return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
+            if (!this.activeTargets.length) {
+                if (BUY_PRICE_MENU.test(getGuiName())) closeInventory();
+                return this.setAction(this.openOrders, 'Waiting for profitable items', 60_000, 0);
+            }
             return this.setAction(this.openOrders, 'Checking orders', 0, 0);
         }
 

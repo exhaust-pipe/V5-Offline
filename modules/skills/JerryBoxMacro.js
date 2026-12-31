@@ -1,5 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickSlot, closeScreen, setItemSlot, useItem } from '../../utils/player/Actions';
+import { clickTradeSlot, closeScreen, setItemSlot, useItem } from '../../utils/player/Actions';
 import { findItemInHotbar, getGuiName } from '../../utils/player/Inventory';
 import { regrab, ungrab } from '../../utils/Ungrab';
 class JerryBoxMacro extends ModuleBase {
@@ -87,7 +87,7 @@ class JerryBoxMacro extends ModuleBase {
                         break;
                     }
                     // Center slot (22) is the Open button
-                    clickSlot(22, false, 'MIDDLE');
+                    clickTradeSlot(22, { spendHeld: !!Player.getHeldItem()?.getName()?.includes('Jerry Box'), button: 'MIDDLE' });
                     this.setState(this.STATES.CLOSE_GUI);
                     break;
                 }

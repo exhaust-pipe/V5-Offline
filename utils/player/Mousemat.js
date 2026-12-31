@@ -1,4 +1,4 @@
-import { closeScreen, ensureHeldSlot, setItemSlot, useItem } from './Actions';
+import { closeScreen, ensureHeldSlot, expectRotation, setItemSlot, useItem } from './Actions';
 import { ScheduleTask } from '../ScheduleTask';
 import { setSignLine } from '../Sign';
 import { findItemInHotbar } from './Inventory';
@@ -158,6 +158,9 @@ class MousematController {
             const cooldown = this.lastClickAt + CLICK_COOLDOWN_MS - Date.now();
             if (!retry && cooldown > 0) return ScheduleTask(Math.ceil(cooldown / 50), click);
 
+            if (ChatLib.removeFormatting(Player.getHeldItem()?.getName() || '').includes('Squeaky Mousemat')) {
+                expectRotation(Number(rotation.yaw), Number(rotation.pitch));
+            }
             Client.leftClick();
             this.lastClickAt = Date.now();
             ScheduleTask(checkRotation);

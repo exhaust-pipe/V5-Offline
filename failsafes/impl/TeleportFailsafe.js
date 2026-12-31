@@ -1,6 +1,7 @@
 import { MacroState } from '../../utils/MacroState';
 import { IS_MC_26_3, System } from '../../utils/Constants';
 import { ServerboundUseItemPacket, ServerboundChatCommandPacket } from '../../utils/Packets';
+import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import PathConfig from '../../utils/pathfinder/PathConfig';
 import { Failsafe } from '../Failsafe';
 import FailsafeUtils from '../FailsafeUtils';
@@ -14,10 +15,20 @@ class TeleportFailsafe extends Failsafe {
         super();
         this.reset();
         this.registerRightClickListener();
+        for (const name of ['barnteleport', 'plotteleport']) {
+            registerSkyblockEvent(name, (event) => {
+                const plot = this.plotWarp;
+                if (!plot || plot.confirmedAt) return;
+                const text = ChatLib.removeFormatting(event.message.getUnformattedText()).trim();
+                const match = text.match(/^Teleported you to (?:The (Barn)|Plot\s*(?:-\s*)?(\d+))!?$/i);
+                if (match && (match[1] || match[2]).toLowerCase() === plot.target) plot.confirmedAt = System.nanoTime() / 1_000_000;
+            });
+        }
     }
 
     reset(temporary = false) {
         super.reset();
+        this.plotWarp = null;
         if (temporary) return;
         this.lastCommandTime = -Infinity;
         this.lastTeleportItemUseTime = -Infinity;
@@ -32,7 +43,10 @@ class TeleportFailsafe extends Failsafe {
 
         register('packetSent', (packet, event) => {
             if (!this.isActive() || event.isCancelled()) return;
-            if (packet.command().toLowerCase().startsWith('warp')) this.lastCommandTime = System.nanoTime() / 1_000_000;
+            const command = packet.command().toLowerCase();
+            if (command.startsWith('warp')) this.lastCommandTime = System.nanoTime() / 1_000_000;
+            const plot = command.match(/^tptoplot (barn|\d+)$/);
+            if (plot) this.plotWarp = { target: plot[1], sentAt: System.nanoTime() / 1_000_000, confirmedAt: 0 };
         }).setFilteredClass(ServerboundChatCommandPacket);
     }
 
@@ -111,9 +125,17 @@ class TeleportFailsafe extends Failsafe {
             return false;
         });
         const pressure = distance < 1 ? 5 : distance < 2 ? 10 : distance < 3 ? 20 : 50;
+        // The confirmation can arrive on either side of the position packet. Pair only the first correction with this command.
+        const plot = this.plotWarp;
+        const plotCandidate =
+            plot && !plot.used && expected.size > 0 && correction.receivedAt >= plot.sentAt && correction.receivedAt - plot.sentAt < WARP_IGNORE_TIMEOUT_MS;
+        if (plotCandidate) plot.used = true;
         this.schedule(
             settings,
-            (targets) => reportCorrection(correction, pressure, `Server teleported you ${distance.toFixed(1)} blocks.`, details, targets),
+            (targets) => {
+                if (plotCandidate && plot.confirmedAt && Math.abs(plot.confirmedAt - correction.receivedAt) < 500) return;
+                reportCorrection(correction, pressure, `Server teleported you ${distance.toFixed(1)} blocks.`, details, targets);
+            },
             recipients
         );
     }

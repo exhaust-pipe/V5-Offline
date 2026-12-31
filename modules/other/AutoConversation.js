@@ -47,7 +47,7 @@ class AutoConversation extends ModuleBase {
 
             if (commands.length === 1 || this.autoSelect) {
                 this.scheduleTask(() => {
-                    if (commands.length === 1 || this.autoSelect) sendCommand(commands[0].replace(/^\//, ''));
+                    if (commands.length === 1 || this.autoSelect) sendCommand(commands[0].replace(/^\//, ''), this);
                 });
             }
         });

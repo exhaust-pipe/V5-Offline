@@ -429,18 +429,23 @@ class NukerClass extends ModuleBase {
         return selected ? new BP(selected.x, selected.y, selected.z) : null;
     }
 
-    isHoldingMiningTool() {
-        const heldName = stripTabFormatting(Player.getHeldItem()?.getName?.() ?? '');
+    isHoldingMiningTool(item = Player.getHeldItem()) {
+        const heldName = stripTabFormatting(item?.getName?.() ?? '');
         return this.REQUIRED_ITEMS.some((name) => heldName.includes(name));
     }
 
     invalidTool() {
         if (!this.isFailsafeEnabled('Item Change')) return this.checkFailsafeTool(true);
         if (this.requiredTool && !ensureHeldSlot(this.requiredTool.slot)) return true;
+        if (!this.requiredTool && Player.getHeldItemIndex() !== this.tool.slot) return this.checkFailsafeTool(true);
         const held = Player.getHeldItem();
-        const valid = this.requiredTool
-            ? toolId(held) === this.requiredTool.id && this.isHoldingMiningTool()
-            : Player.getHeldItemIndex() !== this.tool.slot || toolId(held) === this.tool.id;
+        const id = toolId(held);
+        // An empty slot has no tool to lose. Track the first item it receives, including a newly equipped pickaxe.
+        if (!this.requiredTool && !this.isParentManaged && this.tool.id === null && held) {
+            this.tool.id = id;
+            this.tool.mining = this.isHoldingMiningTool(held);
+        }
+        const valid = this.requiredTool ? id === this.requiredTool.id && this.isHoldingMiningTool(held) : id === this.tool.id;
         return this.checkFailsafeTool(valid, 'Nuker tool changed in its original slot.');
     }
 
@@ -514,7 +519,9 @@ class NukerClass extends ModuleBase {
 
     onHotbarTrade(slot, previousId, nextId) {
         if (this.isParentManaged || this.requiredTool || !this.tool || this.tool.mining || this.tool.slot !== slot || this.tool.id !== previousId) return;
+        if (previousId === nextId) return;
         this.tool.id = nextId;
+        this.tool.mining = nextId !== null && this.isHoldingMiningTool(Player.getInventory().getStackInSlot(slot));
     }
 
     onFailsafeTrigger(event) {

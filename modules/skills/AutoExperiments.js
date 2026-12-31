@@ -1,6 +1,6 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { DataComponents } from '../../utils/Constants';
-import { clickMenuSlot, clickSlot, closeInventory, openMenu, useItem } from '../../utils/player/Actions';
+import { clickMenuSlot, clickSlot, closeInventory, openMenu, recordMenuProgress, useItem } from '../../utils/player/Actions';
 
 const SLOTS = {
     CHRONOMATRON: 29,
@@ -162,6 +162,7 @@ class AutoExperiments extends ModuleBase {
             case STATES.ULTRASEQUENCER:
                 this.ultraPatternCaptured = false;
                 this.ultrasequencerOrder.clear();
+                this.pendingDyeSlot = null;
                 this.clicks = 0;
                 this.lastSlot49Item = null;
                 break;
@@ -172,6 +173,9 @@ class AutoExperiments extends ModuleBase {
                 break;
             case STATES.DECIDING:
                 this.lastSlot49Item = null;
+                break;
+            case STATES.BUYING_XP:
+                this.lastXpLevel = null;
                 break;
         }
     }
@@ -206,14 +210,24 @@ class AutoExperiments extends ModuleBase {
         if (control.isGlow && !this.ultraPatternCaptured && items[44]) {
             this.captureUltrasequencerOrder(items);
             this.ultraPatternCaptured = true;
+            this.pendingDyeSlot = null;
             this.clicks = 0;
             if (this.ultrasequencerOrder.size > maxDepth) {
                 openMenu(this, /^Experiment Over$/, closeInventory);
             }
         }
 
+        if (control.isClock && this.pendingDyeSlot !== null && this.isDye(items[this.pendingDyeSlot])) {
+            this.pendingDyeSlot = null;
+            recordMenuProgress(this);
+        }
         if (control.isClock && this.ultraPatternCaptured && this.canClick() && this.ultrasequencerOrder.has(this.clicks)) {
-            if (this._clickSlot(this.ultrasequencerOrder.get(this.clicks))) this.clicks++;
+            const slot = this.ultrasequencerOrder.get(this.clicks);
+            const hidden = !this.isDye(items[slot]);
+            if (this._clickSlot(slot)) {
+                this.pendingDyeSlot = hidden ? slot : null;
+                this.clicks++;
+            }
         }
 
         if (control.isGlow && control.wasClockLastFrame) this.ultraPatternCaptured = false;
@@ -292,6 +306,7 @@ class AutoExperiments extends ModuleBase {
             if (!powerup) this.superpairsCurrentKey = key;
             this.superpairsCards.set(this.superpairsPendingSlot, key);
             this.superpairsPendingSlot = null;
+            recordMenuProgress(this);
         }
 
         if (!this.canClick() || items.slice(9, 45).some((item) => ChatLib.removeFormatting(item?.getName() ?? '') === '?')) return;
@@ -349,6 +364,8 @@ class AutoExperiments extends ModuleBase {
         if (this.buyXpTargetLevel === 0) return;
 
         const currentLevel = this.extractXpLevel(items[SLOTS.GRAND_BOTTLE]);
+        if (this.boughtXP && this.lastXpLevel !== null && currentLevel > this.lastXpLevel) recordMenuProgress(this);
+        this.lastXpLevel = Math.max(this.lastXpLevel ?? 0, currentLevel);
         if (currentLevel >= this.buyXpTargetLevel) {
             this.buyXpTargetLevel = 0;
             if (this.boughtXP) {
@@ -400,12 +417,11 @@ class AutoExperiments extends ModuleBase {
         if (!item) return null;
 
         const name = ChatLib.removeFormatting(item.getName());
-        return {
-            name,
-            isGlow: name === 'Remember the pattern!',
-            isClock: name.startsWith('Timer:'),
-            wasClockLastFrame: this.lastSlot49Item?.startsWith('Timer:'),
-        };
+        const isGlow = name === 'Remember the pattern!';
+        const isClock = name.startsWith('Timer:');
+        const wasClockLastFrame = this.lastSlot49Item?.startsWith('Timer:');
+        if ((isGlow && wasClockLastFrame) || (isClock && this.lastSlot49Item === 'Remember the pattern!')) recordMenuProgress(this);
+        return { name, isGlow, isClock, wasClockLastFrame };
     }
 
     captureUltrasequencerOrder(items) {

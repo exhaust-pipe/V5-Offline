@@ -1,6 +1,6 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { manager } from '../../utils/SkyblockEvents';
-import { clickSlot, closeInventory, sendCommand } from '../../utils/player/Actions';
+import { clickSlot, clickTradeSlot, closeInventory, recordMenuProgress, sendCommand } from '../../utils/player/Actions';
 import { getGuiName } from '../../utils/player/Inventory';
 
 const BASE_BOOK_LEVELS = ['I', 'II', 'III', 'IV'];
@@ -34,7 +34,7 @@ class AutoCombine extends ModuleBase {
         this.state = this.STATES.OPEN_ANVIL;
         this.first = null;
         this.second = null;
-        this.claimPending = false;
+        this.pendingResultCount = 0;
         this.retryAt = 0;
         this.noPairCheckAt = 0;
         this.timeoutFlags = 0;
@@ -124,9 +124,10 @@ class AutoCombine extends ModuleBase {
         }
 
         const controlLore = items[22]?.getLore()?.join('') || '';
-        if (this.claimPending) {
+        if (this.pendingResultCount) {
             if (!controlLore.includes('left and right')) return this.timeout();
-            this.claimPending = false;
+            if (!controlLore.includes('Claim the result') || items[13]?.getStackSize() !== this.pendingResultCount) recordMenuProgress(this);
+            this.pendingResultCount = 0;
             this.stuckCount = 0;
         }
         if (controlLore.includes('Claim the result')) return this.setState(this.STATES.EXTRACT_BOOK);
@@ -154,7 +155,7 @@ class AutoCombine extends ModuleBase {
         const firstSlot = this.first?.slot;
         if (firstSlot === undefined || firstSlot === null) return this.timeout();
 
-        if (!clickSlot(firstSlot, true)) return this.timeout();
+        if (!clickTradeSlot(firstSlot, { spendSlot: true, shift: true })) return this.timeout();
         this.setState(this.STATES.SECOND_BOOK);
     }
 
@@ -164,7 +165,7 @@ class AutoCombine extends ModuleBase {
         const secondSlot = this.second?.slot;
         if (secondSlot === undefined || secondSlot === null) return this.timeout();
 
-        if (!clickSlot(secondSlot, true)) return this.timeout();
+        if (!clickTradeSlot(secondSlot, { spendSlot: true, shift: true })) return this.timeout();
         this.setState(this.STATES.COMBINE_BOOKS);
     }
 
@@ -187,10 +188,11 @@ class AutoCombine extends ModuleBase {
         if (!extractItem) return this.timeout();
         if (!items[22]?.getLore()?.join('')?.includes('Claim the result')) return this.timeout();
 
+        const resultCount = extractItem.getStackSize();
         if (!clickSlot(13, true)) return this.timeout();
         this.first = null;
         this.second = null;
-        this.claimPending = true;
+        this.pendingResultCount = resultCount;
         this.setState(this.STATES.SEARCH_PAIR);
     }
 
@@ -266,7 +268,7 @@ class AutoCombine extends ModuleBase {
     reset(close = false) {
         this.first = null;
         this.second = null;
-        this.claimPending = false;
+        this.pendingResultCount = 0;
         this.retryAt = 0;
         this.tickCounter = 0;
         this.setState(this.STATES.OPEN_ANVIL);

@@ -1,6 +1,6 @@
-import { clickItem } from '../../utils/player/Actions';
+import { clickItem, clickMenuSlot } from '../../utils/player/Actions';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { getGuiName } from '../../utils/player/Inventory';
+import { findFirstItem, getGuiName } from '../../utils/player/Inventory';
 
 class AuctionHelper extends ModuleBase {
     constructor() {
@@ -41,14 +41,16 @@ class AuctionHelper extends ModuleBase {
         if (this.auto2Day) {
             if (guiName === 'Create BIN Auction' && clickItem('Duration: 6 Hours', false, 'LEFT', true, true)) {
                 this.selectingDuration = true;
-            } else if (this.selectingDuration && clickItem('2 Days', false, 'LEFT', true, true)) {
-                this.selectingDuration = false;
+            } else if (this.selectingDuration && guiName) {
+                const slot = findFirstItem(Player.getContainer(), '2 Days', true);
+                if (slot >= 0 && clickMenuSlot(slot, () => this.auto2Day, /^Create BIN Auction$/)) this.selectingDuration = false;
             }
         }
 
         if (!this.quickCreate) return;
         if (guiName === 'Confirm BIN Auction') {
-            if (clickItem('Confirm BIN Auction', false, 'LEFT', true, true)) this.lastBinConfirmAt = Date.now();
+            const slot = findFirstItem(Player.getContainer(), 'Confirm BIN Auction', true);
+            if (slot >= 0 && clickMenuSlot(slot, () => this.quickCreate, /^BIN Auction View$/)) this.lastBinConfirmAt = Date.now();
         } else if (guiName === 'BIN Auction View' && Date.now() - this.lastBinConfirmAt < 1000) {
             clickItem('Go Back', false, 'LEFT', true, true);
         }

@@ -1,9 +1,10 @@
 import { Failsafe } from '../Failsafe';
+import { consumeExpectedRotation } from '../../utils/player/ExpectedActions';
 import { reportCorrection } from '../PlayerCorrection';
 
 class RotationFailsafe extends Failsafe {
     handleCorrection(correction) {
-        if (this.disabled) return;
+        if (this.disabled || consumeExpectedRotation(correction.to)) return;
         this.schedule(correction.settings, (runs) => {
             const { from, to, yawDiff, pitchDiff } = correction;
             const totalRotation = yawDiff + pitchDiff;

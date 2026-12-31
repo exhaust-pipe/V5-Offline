@@ -7,6 +7,7 @@ const BAZAAR_URL = 'https://api.hypixel.net/v2/skyblock/bazaar';
 class SkyblockItemUtil {
     constructor() {
         this.items = new Map();
+        this.duplicateIds = new Map();
         this.products = {};
         this.refreshing = false;
         this.lastAttempt = 0;
@@ -26,7 +27,31 @@ class SkyblockItemUtil {
 
     setItems(data) {
         if (!data || !Array.isArray(data.items)) return;
-        this.items = new Map(data.items.map((item) => [this.clean(item.name), item]));
+        const items = new Map();
+        const duplicateIds = new Map();
+        for (const item of data.items) {
+            const name = this.clean(item.name);
+            if (items.has(name)) {
+                if (!duplicateIds.has(name)) duplicateIds.set(name, [items.get(name).id]);
+                duplicateIds.get(name).push(item.id);
+            }
+            items.set(name, item);
+        }
+        this.duplicateIds = duplicateIds;
+        this.items = items;
+    }
+
+    // Builder variants can share a display name with a Bazaar product. Keep the existing price lookup independent.
+    getTradeIds(name, orderId) {
+        const key = this.clean(name);
+        const duplicates = this.duplicateIds.get(key);
+        if (duplicates) {
+            const products = duplicates.filter((id) => this.products[id]);
+            if (products.length) return products.includes(orderId) ? [orderId] : products;
+            if (duplicates.includes(orderId)) return [orderId];
+        }
+        const item = this.items.get(key);
+        return item ? [item.id] : null;
     }
 
     loadItems() {

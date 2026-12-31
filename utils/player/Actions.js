@@ -1,12 +1,12 @@
 import { MCHand } from '../Constants';
 import { ServerboundUseItemOnPacket, ServerboundUseItemPacket } from '../Packets';
-import { expectMenu, expectToolSync, isChestMenu, openMenu, recordBazaarProgress, recordMenuProgress } from './ExpectedActions';
+import { expectMenu, expectRotation, expectToolSync, isChestMenu, openMenu, recordBazaarProgress, recordMenuProgress } from './ExpectedActions';
 import { clickItem, clickItems, clickSlot, closeInventory, ensureHeldSlot, findPhoneSlot, openInventory, setItemSlot, swapInventoryStep } from './Inventory';
 import { clickOrderSlot, clickTradeSlot } from './TradeSync';
 
 export { clickItem, clickItems, clickSlot, closeInventory, ensureHeldSlot, findPhoneSlot, openInventory, setItemSlot, swapInventoryStep };
 export { clickOrderSlot, clickTradeSlot, recordBazaarProgress };
-export { expectMenu, expectToolSync, isChestMenu, openMenu, recordMenuProgress };
+export { expectMenu, expectRotation, expectToolSync, isChestMenu, openMenu, recordMenuProgress };
 
 const commandMenus = new Map([
     ['pets', /\bPets\b/i],

@@ -11,7 +11,18 @@ import { getArea, getPickaxeAbilityStatus } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
-import { clickSlot, closeInventory, ensureHeldSlot, expectMenu, holdUse, isChestMenu, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
+import {
+    clickSlot,
+    closeInventory,
+    ensureHeldSlot,
+    expectMenu,
+    holdUse,
+    isChestMenu,
+    recordMenuProgress,
+    sendCommand,
+    setItemSlot,
+    useItem,
+} from '../../utils/player/Actions';
 import { GuiStability } from '../../utils/player/GuiStability';
 import { getGuiName } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
@@ -1101,6 +1112,7 @@ class ScathaMacro extends ModuleBase {
                 request.phase = 'WAIT';
                 return;
             }
+            recordMenuProgress(this);
             request.phase = 'CLOSE';
             request.dueAt = now + this.delay(this.clickDelay);
             return;
@@ -1165,6 +1177,7 @@ class ScathaMacro extends ModuleBase {
         }
         if (!request.stability.update()) return;
         if (request.phase === 'WAIT') {
+            recordMenuProgress(this);
             request.phase = 'CHECK';
             request.dueAt = now + this.delay(this.clickDelay);
             return;
@@ -1174,6 +1187,7 @@ class ScathaMacro extends ModuleBase {
         if (request.phase === 'VERIFY') {
             const perk = perks[request.clickedName];
             if (perk?.enabled === request.enabled) {
+                recordMenuProgress(this);
                 request.phase = 'CHECK';
                 request.dueAt = now + this.delay(this.clickDelay);
             } else if (now - request.clickedAt >= HOTM_PERK_TIMEOUT_MS) {

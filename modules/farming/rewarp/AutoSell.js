@@ -1,4 +1,4 @@
-import { clickMenuSlot, clickTradeSlot, closeInventory, sendCommand } from '../../../utils/player/Actions';
+import { clickMenuSlot, clickTradeSlot, closeInventory, recordBazaarProgress, sendCommand } from '../../../utils/player/Actions';
 import { findFirstItem, getGuiName } from '../../../utils/player/Inventory';
 import { farmingDelays } from '../FarmingDelays';
 
@@ -34,6 +34,9 @@ class AutoSell {
         this.startedAt = Date.now();
         this.nextActionAt = 0;
         this.state = 'trades';
+        const trading = () => this.state === 'trades' && this.trading === trading;
+        this.trading = trading;
+        this.soldSlot = null;
     }
 
     stop() {
@@ -54,17 +57,19 @@ class AutoSell {
         switch (this.state) {
             case 'trades': {
                 if (getGuiName() !== 'Trades') {
-                    sendCommand('trades', () => this.state === 'trades');
+                    sendCommand('trades', this.trading);
                     this.nextActionAt = Date.now() + 1000;
                     return;
                 }
 
                 const items = Player.getContainer()?.getItems();
                 if (!items || items.length <= 54) return;
+                if (this.soldSlot !== null && !items[this.soldSlot]) recordBazaarProgress(this.trading, 'trades');
+                this.soldSlot = null;
                 for (let i = 54; i < items.length; i++) {
                     const item = items[i];
                     if (item && TARGETS.some((name) => ChatLib.removeFormatting(String(item.getName())).includes(name))) {
-                        clickTradeSlot(i, { sellSlot: true });
+                        if (clickTradeSlot(i, { sellSlot: true })) this.soldSlot = i;
                         this.nextActionAt = Date.now() + farmingDelays.random('visitorAutoSell');
                         return;
                     }

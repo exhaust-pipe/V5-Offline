@@ -2,7 +2,7 @@ import { chat } from '../Chat';
 import { DataComponents } from '../Constants';
 import { ServerboundContainerClosePacket } from '../Packets';
 import { guardWorldCallback, ScheduleTask } from '../ScheduleTask';
-import { openMenu, protectedHotbarSlots, recordInventoryClick, recordSelection } from './ExpectedActions';
+import { notifyHotbarTransfer, openMenu, protectedHotbarSlots, recordInventoryClick, recordSelection } from './ExpectedActions';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
 
@@ -167,8 +167,13 @@ export function swapInventoryStep(backpack, hotbar, step, restoring = false, nam
         }
         return clickSlot(target);
     }
-    if (step !== 2 || !matches(container.getStackInSlot(target))) return false;
-    return carried.isEmpty() || clickSlot(source);
+    if (step !== 2) return false;
+    const phone = container.getStackInSlot(target);
+    if (!matches(phone)) return false;
+    const returnedId = restoring && !carried.isEmpty() ? toolId(Item.fromMC(carried)) : null;
+    if (!carried.isEmpty() && !clickSlot(source)) return false;
+    if (restoring) notifyHotbarTransfer(hotbar - 36, toolId(phone), returnedId);
+    return true;
 }
 
 export function clickItem(name, shift, button, displayName = true, exact = false) {
@@ -212,21 +217,21 @@ export function closeInventory() {
     }
 }
 
-export function setItemSlot(slot, owner = null) {
+export function setItemSlot(slot, owner = null, sequence = null) {
     if (!(slot >= 0 && slot <= 8) || Player.getHeldItemIndex() === slot) return;
     const select = () => {
-        if (Player.getPlayer() && (typeof owner !== 'function' || owner())) ensureHeldSlot(slot);
+        if (Player.getPlayer() && (typeof owner !== 'function' || owner())) ensureHeldSlot(slot, sequence);
     };
     ScheduleTask(owner && typeof owner !== 'function' ? owner.guardCallback(select) : guardWorldCallback(select));
 }
 
 // Combat needs a full tick between selecting a slot and using it, without leaving queued swaps after a phase change.
-export function ensureHeldSlot(slot) {
+export function ensureHeldSlot(slot, sequence = null) {
     if (!Number.isInteger(slot) || slot < 0 || slot > 8) return false;
     const from = Player.getHeldItemIndex();
     if (from === slot) return true;
     Player.setHeldItemIndex(slot);
-    recordSelection(from, slot);
+    recordSelection(from, slot, sequence);
     return false;
 }
 
