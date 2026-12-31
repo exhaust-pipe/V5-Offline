@@ -145,7 +145,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         if (!ensureHeldSlot(this.config.combatSlot)) return pauseMelee();
         const waiting = this.meleeMovement?.retreat?.outOfReachSince != null;
         if (state === 'FIGHTING' && waiting) return this.swingDuringRetreat(now);
-        if (!aimed || state === 'BLOCKED' || !Player.getPlayer().isWithinEntityInteractionRange(target.toMC(), 0)) {
+        if (!aimed || state === 'BLOCKED' || CombatBot.getMeleeGap(target) > 0) {
             pauseMelee();
             return;
         }
@@ -325,7 +325,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         for (const [key, expiry] of this.failedGoals) {
             if (now >= expiry) this.failedGoals.delete(key);
         }
-        const radius = escape ? ESCAPE_SEARCH_RADIUS : Math.ceil(Math.min(CombatBot.attackRange, Player.getPlayer().entityInteractionRange())) + 1;
+        const radius = escape ? ESCAPE_SEARCH_RADIUS : Math.ceil(this.meleeGoalRange) + 1;
         for (let x = Math.floor(position.x) - radius; x <= Math.floor(position.x) + radius; x++) {
             for (let z = Math.floor(position.z) - radius; z <= Math.floor(position.z) + radius; z++) {
                 const dangerous = !this.movement && this.isDangerousColumn(x, z);

@@ -5,6 +5,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
 import { Rotations as PathRotations } from '../../utils/pathfinder/PathWalker/PathRotations';
+import { getItemStat } from '../../utils/player/Inventory';
 import { Movement } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { Raytrace } from '../../utils/Raytrace';
@@ -41,6 +42,8 @@ const BLACKHOLE_TEXTURES = new Set([
 // Rhino can dereference null even with optional chaining in an if condition.
 const EMPTY_TARGET_OPTIONS = Object.freeze({});
 const ATTACK_REACH = 4;
+const BASE_SWING_RANGE = 3;
+const MAX_SWING_RANGE = 15;
 const FOLLOW_DISTANCE = 2.8;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
@@ -145,7 +148,7 @@ class Combat extends ModuleBase {
         this.activeBlackholes = [];
         this.scanTicker = 0;
 
-        this.attackRange = ATTACK_REACH;
+        this.swingRange = null;
         this.pathfindingThreshold = 15;
         this.attackCPS = 10;
         this.rightClickChance = 0;
@@ -314,6 +317,9 @@ class Combat extends ModuleBase {
             this.pauseMovement();
             return;
         }
+
+        const bonus = getItemStat(player.getMainHandItem(), 'Swing Range');
+        this.swingRange = bonus > 0 && BASE_SWING_RANGE + bonus <= MAX_SWING_RANGE ? BASE_SWING_RANGE + bonus : null;
 
         this.scanBlackholes();
         this.expireTargetData();
@@ -508,9 +514,35 @@ class Combat extends ModuleBase {
         return progress.stalledMs >= PURSUIT_STALL_TIMEOUT_MS;
     }
 
+    get attackRange() {
+        return this.swingRange ?? ATTACK_REACH;
+    }
+
     getMeleeReach(useInteractionRange = this.externalTargetOptions.useInteractionRange) {
+        if (this.swingRange !== null) return this.swingRange;
         if (useInteractionRange) return Math.min(this.attackRange + 0.35, Player.getPlayer().entityInteractionRange());
         return this.attackRange + 0.5;
+    }
+
+    getAimedEntity() {
+        const aimed = Player.lookingAt();
+        if (aimed instanceof Entity) return aimed;
+        const player = Player.getPlayer();
+        if (!this.swingRange || this.swingRange <= player.entityInteractionRange()) return null;
+
+        // The vanilla crosshair can stop short of a SkyBlock longsword's reach.
+        const eye = player.getEyePosition();
+        const end = player.pick(this.swingRange, 1, false).getLocation();
+        const bounds = player.getBoundingBox().expandTowards(end.subtract(eye)).inflate(1);
+        const hit = net.minecraft.world.entity.projectile.ProjectileUtil.getEntityHitResult(
+            player,
+            eye,
+            end,
+            bounds,
+            net.minecraft.world.entity.EntitySelector.CAN_BE_PICKED,
+            eye.distanceToSqr(end)
+        );
+        return hit ? Entity.fromMC(hit.getEntity()) : null;
     }
 
     getMeleeGap(target) {
@@ -875,7 +907,7 @@ class Combat extends ModuleBase {
     }
 
     bestMeleeTarget(onlyTarget = null) {
-        const aimed = onlyTarget ? null : Player.lookingAt();
+        const aimed = onlyTarget ? null : this.getAimedEntity();
         const eyes = Player.getPlayer().getEyePosition();
         const reach = this.getMeleeReach(true);
         const inReach = (target, fromCrosshair = false) => {
@@ -890,7 +922,7 @@ class Combat extends ModuleBase {
             return { target, position, distance, hit };
         };
         if (onlyTarget) return inReach(onlyTarget);
-        if (aimed instanceof Entity && this.isTargetUsable(aimed)) {
+        if (aimed && this.isTargetUsable(aimed)) {
             const hit = inReach(aimed, true);
             if (hit) return hit;
         }

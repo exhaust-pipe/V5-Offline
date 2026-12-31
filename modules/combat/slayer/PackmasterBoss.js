@@ -147,16 +147,15 @@ export class PackmasterBoss extends GenericSlayerBoss {
 
     checkAim(target, reach) {
         const now = this.scanAt;
-        if (this.aim && (now < this.aim.until || now === this.aim.checkedAt)) return this.aim.allowed;
+        if (this.aim && this.aim.reach === reach && (now < this.aim.until || now === this.aim.checkedAt)) return this.aim.allowed;
 
-        const aimed = Player.lookingAt();
-        const wolf = aimed instanceof Entity && aimed.toMC();
+        const wolf = CombatBot.getAimedEntity()?.toMC();
         const matches = wolf instanceof WolfEntity && (CombatBot.sameTarget(wolf, target) || CombatBot.sameTarget(wolf, this.soul.boss));
         const allowed = matches && Raytrace.isLookingAtEntity(wolf, reach, true);
         const blocker = !matches && wolf instanceof WolfEntity && Raytrace.isLookingAtEntity(target, reach, true) ? wolf : null;
         const sidestep = blocker && blocker.getId() === this.aim?.blocker?.getId();
         const until = allowed ? now + this.config.clickDelay() : 0;
-        this.aim = { checkedAt: now, until, targetId: target.toMC().getId(), allowed, blocker, sidestep };
+        this.aim = { checkedAt: now, until, reach, targetId: target.toMC().getId(), allowed, blocker, sidestep };
         return allowed;
     }
 

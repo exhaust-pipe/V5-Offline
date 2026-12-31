@@ -81,14 +81,14 @@ export class GenericSlayerBoss {
         return true;
     }
 
+    get meleeGoalRange() {
+        return Math.min(CombatBot.attackRange, CombatBot.getMeleeReach(true));
+    }
+
     meleeHit(target, from = null) {
-        const player = Player.getPlayer();
-        if (from) {
-            const reach = Math.min(CombatBot.attackRange, player.entityInteractionRange()) - 0.15;
-            return this.terrain.hit(target, reach, this.terrain.eye(false, from));
-        }
+        if (from) return this.terrain.hit(target, this.meleeGoalRange - 0.15, this.terrain.eye(false, from));
         const reach = CombatBot.getMeleeReach();
-        const current = this.terrain.hit(target, reach, player.getEyePosition(), () => CombatBot.isAimedAt(target, reach));
+        const current = this.terrain.hit(target, reach, Player.getPlayer().getEyePosition(), () => CombatBot.isAimedAt(target, reach));
         if (!this.config.sneak) return current;
         const crouching = Player.isSneaking();
         const crouched = crouching ? current : this.terrain.hit(target, reach, this.terrain.eye(true));
