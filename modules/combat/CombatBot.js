@@ -44,7 +44,7 @@ const EMPTY_TARGET_OPTIONS = Object.freeze({});
 const ATTACK_REACH = 4;
 const BASE_SWING_RANGE = 3;
 const MAX_SWING_RANGE = 15;
-const FOLLOW_DISTANCE = 2.8;
+const FOLLOW_MARGIN = 0.2;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
 const REPATH_DISTANCE = 7;
@@ -421,7 +421,7 @@ class Combat extends ModuleBase {
     }
 
     needsDetour(position, distance) {
-        return distance.distanceFlat > FOLLOW_DISTANCE && this.crossesAvoidPoint(position);
+        return distance.distanceFlat > this.followDistance && this.crossesAvoidPoint(position);
     }
 
     needsPath(distance, checkSight = true) {
@@ -516,6 +516,10 @@ class Combat extends ModuleBase {
 
     get attackRange() {
         return this.swingRange ?? ATTACK_REACH;
+    }
+
+    get followDistance() {
+        return (this.swingRange ?? BASE_SWING_RANGE) - FOLLOW_MARGIN;
     }
 
     getMeleeReach(useInteractionRange = this.externalTargetOptions.useInteractionRange) {
@@ -614,7 +618,7 @@ class Combat extends ModuleBase {
         if (typeof move !== 'function' || !move(this.target, position, distance)) {
             if (this.crossesAvoidPoint(position)) this.terrain.hold();
             else if (hit) {
-                if (distance.distanceFlat <= FOLLOW_DISTANCE || !this.terrain.followOnFoot(position)) this.terrain.hold();
+                if (distance.distanceFlat <= this.followDistance || !this.terrain.followOnFoot(position)) this.terrain.hold();
             } else if (!this.terrain.approach(position, false, false, this.getMeleeGap(this.target))) return this.startPath(position, true);
         }
 
