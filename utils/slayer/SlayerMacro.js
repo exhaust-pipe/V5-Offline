@@ -102,7 +102,6 @@ export class SlayerMacro extends ModuleBase {
         const minimumTier = config.minTier ?? 1;
         this.tier = config.defaultTier ?? minimumTier;
         this.phone = 'Maddox Batphone';
-        this.weaponSlot = 1;
         this.clickDelay = { low: 200, high: 400 };
         this.actionDelay = { low: 1, high: 3 };
         this.phoneSwap = null;
@@ -138,14 +137,13 @@ export class SlayerMacro extends ModuleBase {
             'Moves the selected phone to the hotbar if needed. Abiphone requires the Maddox contact. /call sends /call maddox without using an item. Applies on the next start.',
             'Maddox Batphone'
         );
-        this.addSlider(
-            'Slayer Weapon Slot',
-            1,
-            8,
-            1,
-            (value) => (this.weaponSlot = Math.max(1, Math.min(8, Math.round(finiteNumber(value, 1))))),
-            'Hotbar slot to restore after calling Maddox. Applies on the next start.'
-        );
+        const slider = (title, field, min, max, initial, description) => {
+            this[field] = initial;
+            const update = (value) => (this[field] = Math.max(min, Math.min(max, Math.round(finiteNumber(value, initial)))));
+            this.addSlider(title, min, max, initial, update, description);
+        };
+        slider('Slayer Weapon Slot', 'weaponSlot', 1, 8, 1, 'Melee weapon for boss fights and the default for mobs. Applies on the next start.');
+        slider('Mob Weapon Slot', 'mobWeaponSlot', 0, 8, 0, 'Weapon for farming mobs. Set to 0 to use Slayer Weapon Slot. Applies on the next start.');
         this.addRangeSlider(
             'Slayer Click Delay (ms)',
             100,
@@ -178,11 +176,6 @@ export class SlayerMacro extends ModuleBase {
             'Use a healing wand or Zombie Sword when enough Vitality is visible. Wait half a random Click Delay after switching and again after use.'
         );
 
-        const slider = (title, field, min, max, initial, description) => {
-            this[field] = initial;
-            const update = (value) => (this[field] = Math.max(min, Math.min(max, Math.round(finiteNumber(value, initial)))));
-            this.addSlider(title, min, max, initial, update, description);
-        };
         slider(
             'Lobby Failsafe Threshold',
             'lobbyThreshold',
@@ -334,7 +327,9 @@ export class SlayerMacro extends ModuleBase {
         this.questName = `${this.config.boss} ${tierName}`;
         this.callMethod = this.phone;
         this.combatSlot = this.weaponSlot - 1;
-        this.combatToolId = null;
+        this.mobSlot = this.mobWeaponSlot === 0 ? this.combatSlot : this.mobWeaponSlot - 1;
+        this.weapons = [{ slot: this.combatSlot, name: 'Slayer Weapon Slot' }];
+        if (this.mobSlot !== this.combatSlot) this.weapons.push({ slot: this.mobSlot, name: 'Mob Weapon Slot' });
         this.bossModule = new BossModule({
             ...this.config,
             owner: this,
@@ -475,7 +470,17 @@ export class SlayerMacro extends ModuleBase {
     }
 
     getProtectedHotbarSlots() {
-        return this.combatSlot == null ? [] : [this.combatSlot];
+        return this.weapons ? this.weapons.map((weapon) => weapon.slot) : [];
+    }
+
+    checkWeaponChange() {
+        const inventory = Player.getInventory();
+        for (const { slot, id } of this.weapons) {
+            if (id && toolId(inventory && inventory.getStackInSlot(slot)) !== id) {
+                return this.checkFailsafeTool(false, `Slayer weapon changed in slot ${slot + 1}.`, slot);
+            }
+        }
+        return this.checkFailsafeTool(true);
     }
 
     onFailsafeTrigger(event) {
@@ -605,20 +610,24 @@ export class SlayerMacro extends ModuleBase {
         switch (this.state) {
             case STATES.STARTING: {
                 const inventory = Player.getInventory();
-                const weapon = inventory && inventory.getStackInSlot(this.combatSlot);
-                if (!weapon) {
-                    const reason = 'Select an occupied Slayer Weapon Slot.';
-                    if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot: this.combatSlot + 1 });
-                    return this.fail(reason);
-                }
-                this.combatToolId = toolId(weapon);
                 const gear = this.bossModule.gear;
-                const issue = gear.hotbarIssue && gear.hotbarIssue(weapon);
-                if (issue) return this.fail(issue);
+                for (const weapon of this.weapons) {
+                    const item = inventory && inventory.getStackInSlot(weapon.slot);
+                    if (!item) {
+                        const reason = `Select an occupied ${weapon.name}.`;
+                        if (this.isFailsafeEnabled('Item Change')) return this.emitFailsafe('Item Change', reason, { slot: weapon.slot + 1 });
+                        return this.fail(reason);
+                    }
+                    weapon.id = toolId(item);
+                    if (weapon.slot === this.combatSlot && gear.hotbarIssue) {
+                        const issue = gear.hotbarIssue(item);
+                        if (issue) return this.fail(issue);
+                    }
+                    if (this.callMethod !== '/call' && this.isPhone(item)) return this.fail(`The phone is occupying the ${weapon.name}.`);
+                }
                 if (this.callMethod !== '/call') {
                     const phoneSlot = findFirstItem(inventory, this.callMethod);
                     if (phoneSlot < 0 || phoneSlot >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
-                    if (this.isPhone(weapon)) return this.fail('The phone is occupying the Slayer Weapon Slot.');
                 }
                 this.transition(STATES.WARP);
                 break;
@@ -892,7 +901,12 @@ export class SlayerMacro extends ModuleBase {
             }
             const source = findFirstItem(inventory, this.callMethod);
             if (source < 9 || source >= 36) return this.fail(`${this.callMethod} is missing from the inventory.`);
-            const target = findPhoneSlot(inventory, [this.combatSlot, 8, findItemInHotbar('Aspect of the End'), findItemInHotbar('Aspect of the Void')]);
+            const target = findPhoneSlot(inventory, [
+                ...this.getProtectedHotbarSlots(),
+                8,
+                findItemInHotbar('Aspect of the End'),
+                findItemInHotbar('Aspect of the Void'),
+            ]);
             if (target === -1) return this.fail('No hotbar slot is available for the phone.');
             this.phoneSwap = { source, target: 36 + target, step: 0, openAttempts: 0 };
         }
@@ -1003,7 +1017,8 @@ export class SlayerMacro extends ModuleBase {
             this.transition(STATES.PREPARE_PHONE);
             return;
         }
-        if (slot === this.combatSlot) return this.fail('The phone is occupying the Slayer Weapon Slot.');
+        const weapon = this.weapons.find((entry) => entry.slot === slot);
+        if (weapon) return this.fail(`The phone is occupying the ${weapon.name}.`);
         if (!ensureHeldSlot(slot) || this.phoneReadySlot !== slot) {
             this.phoneReadySlot = slot;
             this.defer(0, true);
@@ -1225,7 +1240,7 @@ export class SlayerMacro extends ModuleBase {
         };
         if (phase === STATES.MOBS && !this.pendingFailsafe && !this.pendingLobbySwitch && this.checkPopulation('quest', newQuest)) return;
         if (phase === STATES.BOSS) this.bossModule.start(bossOrigin);
-        ensureHeldSlot(this.combatSlot);
+        ensureHeldSlot(phase === STATES.MOBS ? this.mobSlot : this.combatSlot);
         if (autoRestart || switchingToBoss || (phase === STATES.BOSS && this.config.resumeBossImmediately)) {
             this.setReadyAt(Date.now());
         } else this.defer();
@@ -1313,24 +1328,15 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         // A confirmed change already queued the exit. Keep the fight running until the boss phase ends.
-        if (
-            !this.pendingDirectExit &&
-            this.combatToolId &&
-            this.isFailsafeEnabled('Item Change') &&
-            this.checkFailsafeTool(
-                toolId(Player.getInventory()?.getStackInSlot(this.combatSlot)) === this.combatToolId,
-                `Slayer weapon changed in slot ${this.combatSlot + 1}.`,
-                this.combatSlot
-            )
-        ) {
+        if (!this.pendingDirectExit && this.isFailsafeEnabled('Item Change') && this.checkWeaponChange()) {
             if (!this.enabled) return;
             if (this.state === STATES.BOSS) this.bossModule.pause();
             else if (CombatBot.failsafeRun?.parent?.module === this) CombatBot.toggle(false, true);
             return;
         }
-        if (this.state === STATES.MOBS && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.combatSlot) {
+        if (this.state === STATES.MOBS && !Pathfinder.isPathing() && Player.getHeldItemIndex() !== this.mobSlot) {
             CombatBot.toggle(false, true);
-            ensureHeldSlot(this.combatSlot);
+            ensureHeldSlot(this.mobSlot);
             this.defer();
             return;
         }

@@ -18,7 +18,8 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 ## 开始前
 
 - 在 `Slayer Phone` 选择 Maddox Batphone、Abiphone 或 `/call`，下次启动时生效。Abiphone 需要提前添加 Maddox，模块会翻页查找联系人。选择 `/call` 会直接发送 `/call maddox`，无需携带电话，也不会为呼叫打开背包、换槽或使用物品。请先确认账号能使用该命令。
-- `Slayer Weapon Slot` 填快捷栏中近战武器的位置，范围为 1–8。
+- `Slayer Weapon Slot` 选择 Boss 战使用的近战武器槽位，范围为 1–8。
+- `Mob Weapon Slot` 选择刷小怪时使用的武器槽位。默认值 `0` 表示两个阶段共用 `Slayer Weapon Slot`。设为 1–8 后，进入 Boss 战时会切回原武器，下一轮刷怪时再切回刷怪武器。两项设置均在下次启动时生效。
 - Combat Bot 和 Slayer 会读取主手武器说明里的 [Swing Range](https://hypixelskyblock.minecraft.wiki/w/Swing_Range) 加成。基础距离为 3 格，Dark Claymore 的 `+2` 对应 5 格，括号里的数值不会重复计算。换回没有这项加成的物品后恢复原有近战判定。短弓和技能距离不变。
 - 确保已解锁相应任务和区域，有足够的任务费用，并能看到英文的 Slayer 计分板和 Boss 名牌。模块会自动领取奖励和续接任务。**如果已有其他种类或等级的任务，会按原有流程取消并重接。**
 - 每次启动时，模块会从首次打开的 Slayer 菜单读取 `Auto-Slayer` 陶瓦的颜色。黄绿色（`lime`）在成功和失败后都自动续接，黄色（`yellow`）仅在成功后自动续接，红色（`red`）不自动续接。运行中修改此设置后，需重启模块才能生效。
