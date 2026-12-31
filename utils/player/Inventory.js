@@ -13,18 +13,73 @@ export function toolId(item) {
     return String(data?.copyTag()?.getStringOr('id', '') || item.getType().getRegistryName());
 }
 
+const normalizeStatText = (text) =>
+    String(text)
+        .trim()
+        .replace(/^[\u2600-\u27BF\uE000-\uF8FF]\s*/, '')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+
+export function parseLoreStats(lines) {
+    const stats = new Map();
+    for (const line of lines || []) {
+        // CT's getString() returns only the first part, so a color change can hide the value.
+        const text = stripItemFormatting(String(line?.getUnformattedText?.() ?? line?.getString?.() ?? line));
+        const match = normalizeStatText(text).match(/^(?:([^:]+):\s*|costs )([+-]?\d+(?:,\d{3})*(?:\.\d+)?)([^(]*)/);
+        if (!match) continue;
+        const suffix = match[3].trim();
+        let key = match[1]?.trim();
+        if (!key) {
+            // In an unlabeled "Costs" line the suffix is the only resource identifier.
+            if (/^% of max mana\.?$/.test(suffix)) key = 'mana cost';
+            else if (suffix === '\uE028') key = 'vitality cost';
+            else continue;
+        }
+        const value = Number(match[2].replace(/,/g, ''));
+        if (!stats.has(key) && Number.isFinite(value)) stats.set(key, { value, percent: suffix.startsWith('%') });
+    }
+    return stats;
+}
+
+const ITEM_STAT_CACHE_LIMIT = 16;
+const itemStatCache = [];
+const emptyStats = new Map();
+
+register('worldUnload', () => {
+    itemStatCache.length = 0;
+});
+
+function getCachedItemStats(item) {
+    const stack = item?.toMC ? item.toMC() : item;
+    const lore = stack?.get(DataComponents.LORE);
+    if (!lore) return emptyStats;
+
+    // The server can replace a stack without changing its lore, even in the same slot.
+    const index = itemStatCache.findIndex((entry) => entry.lore === lore || lore.equals(entry.lore));
+    if (index === 0) return itemStatCache[0].stats;
+    const entry = index < 0 ? { lore, stats: parseLoreStats(lore.lines()) } : itemStatCache.splice(index, 1)[0];
+    itemStatCache.unshift(entry);
+    if (itemStatCache.length > ITEM_STAT_CACHE_LIMIT) itemStatCache.pop();
+    return entry.stats;
+}
+
+export function getItemStat(item, name) {
+    return getCachedItemStats(item).get(normalizeStatText(name))?.value ?? null;
+}
+
 export function getAbilityCosts(item) {
-    const lore = (item?.getLore() || [])
-        .map((line) => stripItemFormatting(String(line)))
-        .join('\n')
-        .replace(/,/g, '');
-    const mana = lore.match(/^\s*Mana\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
-    const vitality = lore.match(/^\s*Vitality\s+Cost\s*:\s*(\d+(?:\.\d+)?)\s*(%?)/im);
+    const stats = getCachedItemStats(item);
+    const cost = (name) => {
+        const stat = stats.get(name);
+        return stat && stat.value >= 0 ? stat : null;
+    };
+    const mana = cost('mana cost');
+    const vitality = cost('vitality cost');
     return {
-        mana: mana ? Number(mana[1]) : null,
-        manaPercent: mana?.[2] === '%',
-        vitality: vitality ? Number(vitality[1]) : null,
-        vitalityPercent: vitality?.[2] === '%',
+        mana: mana?.value ?? null,
+        manaPercent: mana?.percent ?? false,
+        vitality: vitality?.value ?? null,
+        vitalityPercent: vitality?.percent ?? false,
     };
 }
 

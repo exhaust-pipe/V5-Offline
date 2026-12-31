@@ -87,7 +87,9 @@ Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 先执行 `/warp h
 
 各模块从状态栏读取 Vitality 当前值和上限，识别方式参考 Skyblocker 的 [StatusBarTracker](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/skyblock/StatusBarTracker.java#L37-L44) 和 [图标定义](https://github.com/SkyblockerMod/Skyblocker/blob/6549062cd4427d9ceef6fecc7010c6296c14f295/src/main/java/de/hysky/skyblocker/utils/SkyBlockIcons.java#L5-L17)。如果账号从未显示过 Vitality，请先手动使用一次消耗它的技能来[解锁显示](https://hypixel.net/threads/hypixel-skyblock-0-26-1-new-player-improvements-harvest-feast-changes-healing-revamp-and-more.6127383/)。
 
-切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。百分比法力消耗按法力上限计算，溢出法力计入可用余额。
+切槽前和右键前都会核对物品说明中的 `Vitality Cost` 和 `Mana Cost`。只标注 25 Vitality 的剑或治疗杖在没有法力时也能使用。Power Orb 和 Flare 需要同时满足两项消耗。
+
+物品说明写明 `Mana Cost` 或 `Vitality Cost` 时，只读取数值和紧随其后的 `%`，无需校验图标。[Mana Flux Power Orb](https://hypixelskyblock.minecraft.wiki/w/Mana_Flux_Power_Orb#Usage) 的 `Mana Cost: 50% of max` 按法力上限计算，溢出法力计入可用余额。只有以 `Costs` 开头且省略资源名的行才需要根据后面的文字或图标区分消耗类型。
 
 资源不足、必要的消耗信息缺失或所需资源的读数已过期（3 秒）时，跳过该物品，继续战斗。使用消耗 Vitality 的物品后，等新的状态栏读数再安排下一次消耗。收到 Vitality 不足提示时，至少暂停这类物品 1.5 秒。
 
