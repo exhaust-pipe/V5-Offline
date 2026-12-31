@@ -1091,6 +1091,10 @@ class Combat extends ModuleBase {
         }
     }
 
+    nametagCandidates(entities, entityClass) {
+        return entities.filter((entity) => (!entityClass || entity.toMC() instanceof entityClass) && this.isCombatTargetCandidate(entity, true));
+    }
+
     findMob(config, whitelist = null) {
         if (!config?.entityClass && !Array.isArray(config?.names)) return [];
 
@@ -1104,9 +1108,7 @@ class Combat extends ModuleBase {
 
         const isExcluded = createMobExclusionCheck(whitelist);
         const entities = names ? config.entities || World.getAllEntities() : World.getAllEntitiesOfType(config.entityClass);
-        const nametagMobs = names
-            ? entities.filter((entity) => (!config.entityClass || entity.toMC() instanceof config.entityClass) && this.isCombatTargetCandidate(entity, true))
-            : [];
+        const nametagMobs = names ? (config.nametagMobs ?? this.nametagCandidates(entities, config.entityClass)) : [];
         const mobs = entities.filter((entity) => {
             try {
                 if (isExcluded && isExcluded(entity.getUUID())) return false;
@@ -1138,7 +1140,7 @@ class Combat extends ModuleBase {
                 const raw = entity.toMC();
                 let target =
                     raw instanceof ArmorStandEntity || raw instanceof TextDisplay
-                        ? this.resolveNametagTarget(entity, nametagMobs, config.labelRange ?? NAMETAG_MOB_RANGE)
+                        ? this.resolveNametagTarget(entity, nametagMobs, config.labelRange ?? NAMETAG_MOB_RANGE, config.labelDistanceSq)
                         : entity;
                 if (target && config.labelTarget) target = config.labelTarget(name, target);
                 if (!target) continue;
@@ -1178,8 +1180,8 @@ class Combat extends ModuleBase {
         }
     }
 
-    resolveNametagTarget(namedEntity, mobs, maxDistance = NAMETAG_MOB_RANGE) {
-        const mcEntity = namedEntity.toMC();
+    resolveNametagTarget(namedEntity, mobs, maxDistance = NAMETAG_MOB_RANGE, labelDistanceSq = null) {
+        const mcEntity = namedEntity.toMC ? namedEntity.toMC() : namedEntity;
         if (mcEntity.isRemoved?.() || namedEntity.isDead?.()) return null;
 
         const point = mcEntity.position();
@@ -1190,8 +1192,11 @@ class Combat extends ModuleBase {
 
         for (const mob of mobs) {
             try {
-                const distanceSq = mob.toMC().getBoundingBox().distanceToSqr(point);
-                if (distanceSq <= maxDistanceSq && distanceSq < closestDistanceSq) {
+                const entity = mob.toMC ? mob.toMC() : mob;
+                const gapSq = entity.getBoundingBox().distanceToSqr(point);
+                if (gapSq > maxDistanceSq) continue;
+                const distanceSq = labelDistanceSq ? labelDistanceSq(entity, point) : gapSq;
+                if (distanceSq < closestDistanceSq) {
                     closest = mob;
                     closestDistanceSq = distanceSq;
                 }

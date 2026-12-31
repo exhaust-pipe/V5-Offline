@@ -1,4 +1,4 @@
-import { ArmorStandEntity, Blocks, BP, TextDisplay } from '../../../utils/Constants';
+import { ArmorStandEntity, Blocks, BP, EndermanEntity, TextDisplay } from '../../../utils/Constants';
 import { getHeadTexture } from '../../../utils/HeadTexture';
 import { angleToPlayer } from '../../../utils/Math';
 import { Raytrace } from '../../../utils/Raytrace';
@@ -29,6 +29,11 @@ export function isSeraphLabel(text, tierName) {
     return (SERAPH.test(text) && !differentTier(text, tierName)) || SHIELD_LABEL.test(text);
 }
 
+// A buried Seraph's nametag can be closer to a neighbouring Enderman's torso than to its own hitbox.
+export function seraphLabelDistanceSq(boss, point) {
+    return point.distanceToSqr(boss.getX(), boss.getBoundingBox().maxY, boss.getZ());
+}
+
 export class VoidgloomTracker {
     constructor(tierName) {
         this.tierName = tierName;
@@ -53,6 +58,20 @@ export class VoidgloomTracker {
         this.foreign = [];
         let ownLabel = false;
         let otherOwner = false;
+        let nearby;
+        const matchesBoss = (label, range) => {
+            if (label === boss) return true;
+            if (!nearby) {
+                const area = boss.getBoundingBox().inflate(4, 6, 4);
+                nearby = [boss];
+                for (const entity of World.getWorld().getEntitiesOfClass(EndermanEntity, area)) {
+                    if (entity !== boss && entity.isAlive()) nearby.push(entity);
+                }
+            }
+            if (nearby.length === 1) return true;
+            const target = CombatBot.resolveNametagTarget(label, nearby, range, seraphLabelDistanceSq);
+            return !target || target === boss;
+        };
         let hits = 0;
         let standalone = 0;
         let hp = null;
@@ -64,9 +83,9 @@ export class VoidgloomTracker {
             const offset = flat(point, position);
             const seraph = SERAPH.test(text);
             const owner = slayerOwner(text);
-            if (owner === player && offset <= 1.8) ownLabel = true;
-            if ((seraph && (offset > 1.5 || differentTier(text, this.tierName))) || (owner && owner !== player)) {
-                if (owner && owner !== player && offset < 0.85 && Math.abs(point.y - position.y) <= 5.5) otherOwner = true;
+            if (owner === player && offset <= 1.8 && matchesBoss(label, 2.4)) ownLabel = true;
+            if ((seraph && (offset > 1.5 || differentTier(text, this.tierName) || !matchesBoss(label, 1.8))) || (owner && owner !== player)) {
+                if (owner && owner !== player && offset < 0.85 && Math.abs(point.y - position.y) <= 5.5 && matchesBoss(label, 2.4)) otherOwner = true;
                 this.foreign.push(point);
                 return;
             }

@@ -256,12 +256,17 @@ export class GenericSlayerBoss {
         const previousOwner = this.pendingOwner;
         this.pendingOwner = null;
         const entities = World.getAllEntities();
+        // Match both label rows against the same bodies, even if a neighbour's boss label has not arrived yet.
+        const { bossLabelDistanceSq } = this.config;
+        const nametagMobs = bossLabelDistanceSq ? CombatBot.nametagCandidates(entities, this.config.bossClass) : null;
         let bosses = CombatBot.findMob({
+            nametagMobs,
             names: this.config.bossNames || [this.config.boss],
             entities,
             entityClass: this.config.bossClass,
             labelCheck: this.config.bossLabelCheck,
             labelRange: this.config.bossLabelRange,
+            labelDistanceSq: bossLabelDistanceSq,
             allowInvisible: true,
             checkVisibility: false,
         });
@@ -271,8 +276,8 @@ export class GenericSlayerBoss {
         for (const entity of entities) {
             const owner = slayerOwner(CombatBot.getCleanEntityName(entity));
             if (!owner) continue;
-            const boss = CombatBot.resolveNametagTarget(entity, bosses, this.config.requireOwner ? 2.4 : 1);
-            if (!boss) continue;
+            const boss = CombatBot.resolveNametagTarget(entity, nametagMobs ?? bosses, this.config.requireOwner ? 2.4 : 1, bossLabelDistanceSq);
+            if (!boss || (nametagMobs && !bosses.includes(boss))) continue;
             if (owner === player) this.target = boss;
             else otherBosses.add(CombatBot.getTargetUuid(boss));
         }

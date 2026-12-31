@@ -13,7 +13,7 @@ import { LaserMovement, protectLaserLanding } from './LaserMovement';
 import { VoidgloomGear } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
-import { isSeraphLabel, VoidgloomTracker } from './VoidgloomTracker';
+import { isSeraphLabel, seraphLabelDistanceSq, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
 
@@ -46,7 +46,12 @@ function bowAim(boss, offset) {
 
 export class VoidgloomBoss extends GenericSlayerBoss {
     constructor(config) {
-        super({ ...config, gearClass: VoidgloomGear, bossLabelCheck: (text) => isSeraphLabel(text, config.tierName) });
+        super({
+            ...config,
+            gearClass: VoidgloomGear,
+            bossLabelCheck: (text) => isSeraphLabel(text, config.tierName),
+            bossLabelDistanceSq: seraphLabelDistanceSq,
+        });
         this.mechanic = null;
         if (config.shortbow) {
             this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isSpacingStepSafe(point));
