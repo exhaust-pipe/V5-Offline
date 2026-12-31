@@ -36,6 +36,18 @@ export const ClientboundLevelChunkWithLightPacket = net.minecraft.network.protoc
 
 export const createSwingPacket = () => (IS_MC_26_3 ? ServerboundSwingPacket.INSTANCE : new ServerboundSwingPacket(MCHand.MAIN_HAND));
 
+export function swingMainHand() {
+    const player = Player.getPlayer();
+    const hand = MCHand.MAIN_HAND;
+    if (IS_MC_26_3) {
+        player.swing(hand, player.getItemInHand(hand).getAttackAnimation(), false);
+        // In 26.3 the client sends the punch separately from the local swing.
+        Client.sendPacket(createSwingPacket());
+    } else {
+        player.swing(hand);
+    }
+}
+
 export const getLevelParticleData = (packet) => {
     if (IS_MC_26_3) {
         return {

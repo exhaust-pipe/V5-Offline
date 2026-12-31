@@ -1230,6 +1230,7 @@ export class SlayerMacro extends ModuleBase {
             rotation: this.mobRotation,
             roam: true,
             preferMelee: true,
+            smoothApproach: true,
             findMobExit,
             keepTargetAirborne: true,
             allowWarpStarts: false,

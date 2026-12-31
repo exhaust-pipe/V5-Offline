@@ -51,7 +51,7 @@ export class SlayerTerrain {
         const box = boss.getBoundingBox();
         const distance = Math.sqrt(box.distanceToSqr(eye));
         if (distance > reach) return null;
-        if (checkAim && checkAim()) return { distance };
+        if (checkAim && checkAim()) return { distance, aimed: true };
         const player = Player.getPlayer();
         const world = World.getWorld();
         const head = boss.getEyePosition();
@@ -117,17 +117,27 @@ export class SlayerTerrain {
         return false;
     }
 
-    followOnFoot(position) {
+    followOnFoot(position, followDistance, turning) {
         const player = Player.getPlayer();
         if (!player.onGround()) return false;
         const dx = position.x - player.getX();
         const dz = position.z - player.getZ();
+        const distance = Math.hypot(dx, dz);
+        const stopDistance = turning ? followDistance / 2 : followDistance;
+        if (distance <= stopDistance) return false;
+        if (turning) {
+            // One more tick of input plus the coast after releasing the keys can carry us past the limit.
+            const friction = World.getWorld().getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
+            const closing = (Player.getMotionX() * dx + Player.getMotionZ() * dz) / distance;
+            const input = player.getSpeed() * (0.6 / friction) ** 3 * 0.98;
+            if (distance - stopDistance < (closing + input) / (1 - 0.91 * friction)) return false;
+        }
         const toward = (dir) => dir.x * dx + dir.z * dz;
         const [dir] = movementDirections().sort((a, b) => toward(b) - toward(a));
         // Once we can hit, only follow along a clear stride. Never jump or detour to close the last gap.
         if (stride(player, dir.x, dir.z, 1.2, 0.65, false, this.safeStep) !== WALK) return false;
         Movement.setKeysForStraightLine(dir.turn, false, false);
-        Client.setKey('sprint', true);
+        Client.setKey('sprint', distance > followDistance);
         return true;
     }
 

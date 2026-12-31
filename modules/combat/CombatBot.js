@@ -2,13 +2,14 @@ import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntit
 import { MathUtils } from '../../utils/Math';
 import { isDirectExit } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { swingMainHand } from '../../utils/Packets';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
 import { Rotations as PathRotations } from '../../utils/pathfinder/PathWalker/PathRotations';
 import { getItemStat } from '../../utils/player/Inventory';
 import { Movement } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
-import { Raytrace } from '../../utils/Raytrace';
+import { getMeleeAngles, Raytrace } from '../../utils/Raytrace';
 import { findWalkExit, stride, WALK } from '../../utils/slayer/SlayerMovement';
 import { SlayerTerrain } from '../../utils/slayer/SlayerTerrain';
 import { isLoadedEntity, sameEntityInstance } from '../../utils/Utils';
@@ -45,8 +46,10 @@ const ATTACK_REACH = 4;
 const BASE_SWING_RANGE = 3;
 const MAX_SWING_RANGE = 15;
 const FOLLOW_MARGIN = 0.2;
+const PRE_SWING_RANGE = 6;
 const NAMETAG_MOB_RANGE = 1;
 const PATH_HANDOFF_DISTANCE = 6;
+const EARLY_HANDOFF_DISTANCE = 8;
 const REPATH_DISTANCE = 7;
 const REPATH_DELAY_MS = 1200;
 const PATH_FAILURE_BLACKLIST_MS = [5000, 20000, 60000];
@@ -186,7 +189,7 @@ class Combat extends ModuleBase {
             100,
             0,
             (value) => (this.rightClickChance = value),
-            'Chance per click: 0% always left, 100% always right. Applies to combat and travel clicks.'
+            'Right-click chance for attacks and travel clicks. Early swings while turning never use an item.'
         );
 
         this.addSlider(
@@ -373,8 +376,14 @@ class Combat extends ModuleBase {
 
         const pathing = this.state === STATES.PATHING;
         const close = !pathing && canApproach && distance.distance <= this.attackRange + 0.35;
-        if (!detour && !recover && (close || preferMelee)) {
-            if (this.canWalkIntoReach(position, distance)) {
+        const earlyHandoff =
+            (pathing || (acquiring && preferMelee)) &&
+            canApproach &&
+            this.smoothApproach &&
+            distance.distanceFlat <= EARLY_HANDOFF_DISTANCE &&
+            this.canSeeTarget(this.target);
+        if (!detour && !recover && (close || preferMelee || earlyHandoff)) {
+            if (this.canWalkIntoReach(position, distance, earlyHandoff ? EARLY_HANDOFF_DISTANCE : PATH_HANDOFF_DISTANCE)) {
                 if (pathing) this.cancelPath();
                 return this.engage(position, distance);
             }
@@ -396,6 +405,7 @@ class Combat extends ModuleBase {
                 this.canSeeTarget(this.target)
             ) {
                 this.cancelPath();
+                if (this.smoothApproach) return this.engage(position, distance);
                 this.setState(STATES.FIGHTING);
                 this.trackTarget();
                 return;
@@ -404,7 +414,7 @@ class Combat extends ModuleBase {
                 this.startPath(position);
                 return;
             }
-            this.tryTravelClicks(distance.distance);
+            this.tryApproachClicks(distance.distance);
             if (
                 Date.now() - this.pathStartedAt >= REPATH_DELAY_MS &&
                 this.pathTargetPosition &&
@@ -482,7 +492,7 @@ class Combat extends ModuleBase {
         this.trackedTarget = null;
         this.target = target;
         this.pursuitProgress = null;
-        this.nextAttackAt = 0;
+        if (!this.smoothApproach) this.nextAttackAt = 0;
         this.resetTravelClicks();
         this.setState(STATES.IDLE);
 
@@ -518,6 +528,10 @@ class Combat extends ModuleBase {
         return this.swingRange ?? ATTACK_REACH;
     }
 
+    get smoothApproach() {
+        return this.externalTargets === null || this.externalTargetOptions.smoothApproach === true;
+    }
+
     get followDistance() {
         return (this.swingRange ?? BASE_SWING_RANGE) - FOLLOW_MARGIN;
     }
@@ -549,14 +563,18 @@ class Combat extends ModuleBase {
         return hit ? Entity.fromMC(hit.getEntity()) : null;
     }
 
-    getMeleeGap(target) {
+    getHitboxDistance(target) {
         const entity = target.toMC ? target.toMC() : target;
-        return Math.sqrt(entity.getBoundingBox().distanceToSqr(Player.getPlayer().getEyePosition())) - this.getMeleeReach(true);
+        return Math.sqrt(entity.getBoundingBox().distanceToSqr(Player.getPlayer().getEyePosition()));
     }
 
-    canWalkIntoReach(position, distance) {
+    getMeleeGap(target) {
+        return this.getHitboxDistance(target) - this.getMeleeReach(true);
+    }
+
+    canWalkIntoReach(position, distance, maxDistance = PATH_HANDOFF_DISTANCE) {
         const flat = distance.distanceFlat;
-        if (!flat || flat > PATH_HANDOFF_DISTANCE || this.mobExit || Aote.originalSlot !== -1) return false;
+        if (!flat || flat > maxDistance || this.mobExit || Aote.originalSlot !== -1) return false;
         if (this.state === STATES.PATHING && this.blockedApproach) return false;
         const player = Player.getPlayer();
         // A low wall can hide a spider's eyes while leaving a hit visible from the end of the stride.
@@ -618,16 +636,40 @@ class Combat extends ModuleBase {
         if (typeof move !== 'function' || !move(this.target, position, distance)) {
             if (this.crossesAvoidPoint(position)) this.terrain.hold();
             else if (hit) {
-                if (distance.distanceFlat <= this.followDistance || !this.terrain.followOnFoot(position)) this.terrain.hold();
+                const turning = this.smoothApproach && !hit.aimed && Rotations.isTurningToEntity(this.target);
+                if (!this.terrain.followOnFoot(position, this.followDistance, turning)) this.terrain.hold();
             } else if (!this.terrain.approach(position, false, false, this.getMeleeGap(this.target))) return this.startPath(position, true);
         }
 
-        const attackDistance = hit ? hit.distance : distance.distance;
-        if (attackDistance > this.attackRange + 0.35) this.tryTravelClicks(attackDistance);
-        else {
-            this.resetTravelClicks();
-            this.tryAttack(attackDistance);
+        this.tryApproachClicks(hit ? hit.distance : distance.distance, hit);
+    }
+
+    tryApproachClicks(distance, hit = null) {
+        if (distance > this.attackRange + 0.35 && (!this.smoothApproach || this.getHitboxDistance(this.target) > PRE_SWING_RANGE)) {
+            return this.tryTravelClicks(distance);
         }
+
+        this.resetTravelClicks();
+        const now = Date.now();
+        if (now < this.nextAttackAt) return;
+        const pathing = this.state === STATES.PATHING;
+        if (!pathing && this.tryAttack(distance, now)) return;
+        if (!this.smoothApproach || Aote.originalSlot !== -1 || this.externalTargetOptions.recover) return;
+        if (pathing && (!PathRotations.rotationActive || this.blockedApproach)) return;
+
+        const player = Player.getPlayer();
+        if (player.isUsingItem()) return;
+        const visible = hit || this.terrain.hit(this.target, PRE_SWING_RANGE, player.getEyePosition());
+        if (!visible || visible.distance > PRE_SWING_RANGE) return;
+        const aim = getMeleeAngles(this.target, PRE_SWING_RANGE, visible.aim);
+        if (!aim) return;
+        const turn = Math.hypot(MathUtils.getAngleDifference(Player.getYaw(), aim.yaw), Player.getPitch() - aim.pitch);
+        const maxTurn = visible.distance <= 3 ? 60 : visible.distance <= 4 ? 35 : 20;
+        if (turn > maxTurn) return;
+
+        // A real click while turning could hit a bystander or start mining a block.
+        swingMainHand();
+        this.scheduleNextAttack(now);
     }
 
     isAimedAt(target, reach) {
@@ -635,18 +677,22 @@ class Combat extends ModuleBase {
         return checkAim ? checkAim(target, reach) : Raytrace.isLookingAtEntity(target, reach, true);
     }
 
-    tryAttack(distance) {
-        const now = Date.now();
-        if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return;
-        if (!this.isAimedAt(this.target, this.getMeleeReach())) return;
+    tryAttack(distance, now = Date.now()) {
+        if (distance > this.attackRange + 0.35 || now < this.nextAttackAt) return false;
+        if (!this.isAimedAt(this.target, this.getMeleeReach())) return false;
 
         this.clickMouse(now);
+        return true;
     }
 
     clickMouse(now, overrideChance) {
         const rightClickChance = overrideChance ?? this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
         if (Math.random() * 100 < rightClickChance) Client.rightClick();
         else Client.leftClick();
+        this.scheduleNextAttack(now);
+    }
+
+    scheduleNextAttack(now) {
         const jitter = 0.82 + Math.random() * 0.36;
         this.nextAttackAt = Math.max(now - 50, this.nextAttackAt) + (1000 / this.attackCPS) * jitter;
     }
@@ -732,7 +778,7 @@ class Combat extends ModuleBase {
                     this.target = selected;
                     this.trackedTarget = null;
                     this.pursuitProgress = null;
-                    this.nextAttackAt = 0;
+                    if (!this.smoothApproach) this.nextAttackAt = 0;
                     this.resetTravelClicks();
                     this.trackTarget();
                 }
@@ -740,7 +786,7 @@ class Combat extends ModuleBase {
                 return { target: selected, goals: this.buildPathGoals(selectedPosition) };
             },
             // Turning to a visible mob too early cuts across the turn around a fence.
-            entityTrackDistance: followPath ? 3 : 8,
+            entityTrackDistance: followPath ? 3 : EARLY_HANDOFF_DISTANCE,
             pitchJitter: () => this.pathPitchJitter,
             walkArrivalRadius: followPath ? 2.5 : PATH_HANDOFF_DISTANCE,
             avoidPoints: this.activeBlackholes,
