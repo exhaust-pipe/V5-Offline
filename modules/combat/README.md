@@ -13,7 +13,7 @@
 
 Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均仅在 Hub 生效。区域人数限制适用于 Crypts 和 Ruins。选择 Moonglade Marsh 时，两项设置都会隐藏，模块不会因人数超限而换厅。
 
-浮窗中的 `Bosses Slain` 和 `Killed by Boss` 分别统计击杀 Boss 和被 Boss 击杀的次数。只有死亡消息或伤害来源能确认是当前 Boss 击杀时，才计入后者。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
+浮窗中的 `Quests Completed` 和 `Quests Failed` 分别统计当前模块完成和失败的 Slayer 任务数。聊天或任务计分板确认完成时，完成数加一。收到 `SLAYER QUEST FAILED!` 时，失败数加一。每个任务只计一次，玩家死亡、脚本超时或主动取消本身都不计数。两个计数随各模块的 `Uptime` 一起暂停，关闭后 5 分钟内重开会继续累计，超过 5 分钟再开启则从零开始。
 
 ## 开始前
 
@@ -109,7 +109,7 @@ Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 先执行 `/warp h
 
 V 级也使用通用的 `Auto Healing`，与 `T5 Survival` 分开设置。治疗期间继续避险，切回近战武器后再攻击。
 
-诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。原有 `Killed by Boss` 仍只统计能确认来源的死亡。
+诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。诊断中的死亡统计与浮窗的任务计数相互独立。
 
 T5 战斗机制参考 [tiger3123/AutoRevenant-Hypixel-Skyblock](https://github.com/tiger3123/AutoRevenant-Hypixel-Skyblock/tree/f8a99625d30e14f7349b78b858dcbacce4e2889d)。[上游 MIT 许可](slayer/AutoRevenant.LICENSE) 随包保留。
 
@@ -143,7 +143,7 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 - 若卵囊的名牌和头颅标记暂时都无法识别，但同一实体仍在原位，模块会保留目标最多 2 秒，等标记恢复后再射击。卵囊消失或血量归零时会停止瞄准它。
 - 切弓时会停止近战追击和绕障。普通弓拉不开时，模块会松开右键并稍后重试。若反复出现 `Cannot draw bow (check arrows)`，请检查是否还有可用的箭。
 - `Bat Barrage` 仅在 IV–V 级显示，默认 `Ignore`。选择 `Bow` 会在等待卵囊时射击附近可见的蝙蝠。选择 `Giant's Sword + Bow` 时，若快捷栏有 [Giant's Sword](https://hypixelskyblock.minecraft.wiki/w/Giant%27s_Sword)，会先朝范围内的蝙蝠群尝试使用 Giant's Slam，再用弓射击。技能按 30 秒冷却处理。卵囊出现后优先射卵。
-- V 级第一形态倒下后继续寻找自己的 Conjoined Brood。第二形态恢复近战，收到任务完成消息或计分板结算后才计入一次击杀。
+- V 级第一形态倒下后继续寻找自己的 Conjoined Brood。第二形态恢复近战，收到任务完成消息或计分板结算后才计为完成一次任务。
 
 刷怪目标、机制与传送点见社区 Wiki 的 [Spider Slayer](https://hypixelskyblock.minecraft.wiki/w/Spider_Slayer)、[Tarantula Broodfather](https://hypixelskyblock.minecraft.wiki/w/Tarantula_Broodfather) 和 [Fast Travel](https://hypixelskyblock.minecraft.wiki/w/Fast_Travel)。路线与阶段识别参考 OpenNebula 的 [刷怪区](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/core/SlayerAreaRegistry.java#L525-L545)、[蜘蛛战斗流程](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/TarantulaSlayerFeature.java) 和 [卵囊识别](https://github.com/foamcage/OpenNebula/blob/04605010914fdfda51a0314522fef0cd87865516/src/main/java/zip/nebula/client/feature/slayer/tarantula/TarantulaEggScanner.java)。
 

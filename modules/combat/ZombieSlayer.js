@@ -58,10 +58,10 @@ class ZombieSlayer extends HubSlayerMacro {
         else if (newQuest) this.stats.finish('interrupted');
     }
 
-    onPlayerDeath(message) {
+    onPlayerDeath() {
         if (this.stats && this.questVerified && this.inBossPhase()) this.stats.begin();
         this.stats?.finish('death');
-        super.onPlayerDeath(message);
+        super.onPlayerDeath();
     }
 
     recoverSlayer(reason, questFailed = false) {
