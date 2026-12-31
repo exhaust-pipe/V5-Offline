@@ -59,14 +59,28 @@ export class SlayerTerrain {
             const block = world.clip(new ClipContext(eye, head, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
             if (String(block.getType()) === 'MISS') return world.noBlockCollision(boss, box) ? { distance } : { distance, aim: head };
         }
-        const x = clamp(eye.x(), box.minX + 0.06, box.maxX - 0.06);
-        const z = clamp(eye.z(), box.minZ + 0.06, box.maxZ - 0.06);
-        // The feet and even the eyes can be inside blocks while part of the near face is still exposed.
-        for (let y = box.maxY - 0.06; y > box.minY; y -= 0.3) {
-            const point = new Vec3d(x, y, z);
-            if (eye.distanceTo(point) > reach) continue;
-            const hit = world.clip(new ClipContext(eye, point, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-            if (String(hit.getType()) === 'MISS') return { distance, aim: point };
+        const { minX, maxX, minZ, maxZ } = box.deflate(0.06, 0, 0.06);
+        const nearX = clamp(eye.x(), minX, maxX);
+        const nearZ = clamp(eye.z(), minZ, maxZ);
+        // A wall can hide the nearest column while leaving either edge of a facing side exposed.
+        const columns = [[nearX, nearZ]];
+        if (nearZ === minZ || nearZ === maxZ) {
+            if (nearX !== minX) columns.push([minX, nearZ]);
+            if (nearX !== maxX) columns.push([maxX, nearZ]);
+        }
+        if (nearX === minX || nearX === maxX) {
+            if (nearZ !== minZ) columns.push([nearX, minZ]);
+            if (nearZ !== maxZ) columns.push([nearX, maxZ]);
+        }
+        for (const [x, z] of columns) {
+            for (let y = box.maxY - 0.06; y > box.minY; y -= 0.3) {
+                const point = new Vec3d(x, y, z);
+                // Aim inside the box for stable rotation, but only the ray up to first contact must be clear.
+                const entry = box.clip(eye, point).orElse(point);
+                if (eye.distanceTo(entry) > reach) continue;
+                const hit = world.clip(new ClipContext(eye, entry, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+                if (String(hit.getType()) === 'MISS') return { distance, aim: point };
+            }
         }
         return null;
     }
