@@ -3,8 +3,7 @@ import { getModuleElapsedMs } from '../../utils/MacroState';
 import { fastDistance, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory } from '../../utils/player/Inventory';
+import { clickMenuSlot, clickSlot, closeInventory, useItem } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { writeConfigFile } from '../../utils/Utils';
 import { v5Command } from '../../utils/V5Commands';
@@ -347,7 +346,7 @@ class WynnProfessionMacro extends ModuleBase {
             this.guardCallback(() => {
                 if (this.state !== STATES.ROTATING) return;
 
-                if (point.click === 'RIGHT') Client.rightClick();
+                if (point.click === 'RIGHT') useItem();
                 else Client.leftClick();
 
                 this.state = STATES.WAITING_BREAK_SOUND;
@@ -409,8 +408,7 @@ class WynnProfessionMacro extends ModuleBase {
             this.guardCallback(() => {
                 if (this.state !== STATES.REPAIR_ROTATING) return;
 
-                expectGui(/\bBlacksmith\b/i, this);
-                Client.rightClick();
+                useItem(this, /\bBlacksmith\b/i);
                 this.state = STATES.REPAIR_OPENING;
                 this.lastRepairActionAt = Date.now();
             })
@@ -430,8 +428,7 @@ class WynnProfessionMacro extends ModuleBase {
             const slot = this.findSlotByName(container, 'Repair Items');
             if (slot < 0) return;
 
-            if (clickSlot(slot, false, 'LEFT')) {
-                expectGui(/\bRepair Items\b/i, this);
+            if (clickMenuSlot(slot, this, /\bRepair Items\b/i)) {
                 this.state = STATES.REPAIR_SELECTING_ITEM;
                 this.lastRepairActionAt = now;
             }

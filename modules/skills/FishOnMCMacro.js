@@ -1,9 +1,7 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundSetTitleTextPacket } from '../../utils/Packets';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickTradeSlot } from '../../utils/player/TradeSync';
-import { clickSlot, closeInventory } from '../../utils/player/Inventory';
+import { clickMenuSlot, clickTradeSlot, closeInventory, sendCommand, useItem } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
@@ -84,7 +82,7 @@ class FishOnMCMacro extends ModuleBase {
             if (this.state !== STATES.FISHING) return;
 
             const title = String(packet.text().getString());
-            if (title === 'BITE!') Client.rightClick();
+            if (title === 'BITE!') useItem();
         }).setFilteredClass(ClientboundSetTitleTextPacket);
 
         registerSkyblockEvent('fishquestready', () => {
@@ -241,8 +239,7 @@ class FishOnMCMacro extends ModuleBase {
                 if (Client.isInGui() || !isLoadedEntity(merchant) || !isFishMerchant(merchant)) return this.cancelMerchant();
                 this.merchantClicked = true;
                 this.merchantDeadline = Date.now() + MERCHANT_TIMEOUT_MS;
-                expectGui(/Fish Merchant|ꜰɪsʜ ᴍᴇʀᴄʜᴀɴᴛ/i, this);
-                Client.rightClick();
+                useItem(this, /Fish Merchant|ꜰɪsʜ ᴍᴇʀᴄʜᴀɴᴛ/i);
             })
         );
     }
@@ -313,11 +310,10 @@ class FishOnMCMacro extends ModuleBase {
         this.state = STATES.QUEST_OPENING;
         this.lastQuestActionAt = 0;
         this.message('&eOpening quests...');
-        if (this.hasFishingHook()) Client.rightClick();
+        if (this.hasFishingHook()) useItem();
         this.scheduleTask(3, () => {
             if (this.state !== STATES.QUEST_OPENING) return;
-            expectGui(QUEST_MENU, this);
-            ChatLib.command('quests');
+            sendCommand('quests', this, QUEST_MENU);
         });
     }
 
@@ -372,8 +368,7 @@ class FishOnMCMacro extends ModuleBase {
     }
 
     clickQuestSlot(slot) {
-        if (clickSlot(slot, false, 'LEFT')) {
-            expectGui(QUEST_MENU, this);
+        if (clickMenuSlot(slot, this, QUEST_MENU)) {
             this.lastQuestActionAt = Date.now();
         }
     }
@@ -386,16 +381,16 @@ class FishOnMCMacro extends ModuleBase {
 
         this.lastCastAt = Date.now();
         if (!this.hasFishingHook()) {
-            Client.rightClick();
+            useItem();
             return;
         }
 
-        Client.rightClick();
+        useItem();
         const token = ++this.castToken;
         ScheduleTask(4, () => {
             if (this.enabled && token === this.castToken && this.state === STATES.FISHING) {
                 this.lastCastAt = Date.now();
-                Client.rightClick();
+                useItem();
             }
         });
     }

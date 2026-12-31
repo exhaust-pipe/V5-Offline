@@ -2,8 +2,8 @@ import { Vec3d } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { area, isLoadedEntity } from '../../utils/Utils';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, findFirstItem, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { clickSlot, sendCommand, setItemSlot, useAbiphone } from '../../utils/player/Actions';
+import { findFirstItem, getGuiName } from '../../utils/player/Inventory';
 
 const NAMES = new Set(['Cow', 'Pig', 'Sheep', 'Chicken', 'Rabbit', 'Horse', 'Mooshroom', 'Dinnerbone']);
 const HP = new Set([100, 200, 500, 1000, 2000, 5000, 10000, 1024, 20000, 30000, 60000]);
@@ -124,11 +124,11 @@ class PeltQOL extends ModuleBase {
         if (delay > 0) {
             const token = this.actionToken;
             ScheduleTask(delay, () => {
-                if (this.enabled && token === this.actionToken) ChatLib.command(command);
+                if (this.enabled && token === this.actionToken) sendCommand(command);
             });
             return;
         }
-        ChatLib.command(command);
+        sendCommand(command);
     }
 
     findStart(message) {
@@ -193,9 +193,7 @@ class PeltQOL extends ModuleBase {
                 break;
             }
             case ABIPHONE.RIGHT_CLICK: {
-                if (Player.getHeldItemIndex() !== this.abiphoneSlot || !Player.getHeldItem()?.getName()?.includes('Abiphone')) return this.cancelTrevorCall();
-                expectGui(/\bAbiphone\b/i, this);
-                Client.rightClick();
+                if (!useAbiphone(this, this.abiphoneSlot)) return this.cancelTrevorCall();
                 this.abiphoneWait = 10;
                 this.abiphoneState = ABIPHONE.FIND_TREVOR;
                 break;

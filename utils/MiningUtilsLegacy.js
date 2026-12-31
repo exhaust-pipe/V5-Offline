@@ -6,8 +6,20 @@ import { guardWorldCallback } from './ScheduleTask';
 import { Utils } from './Utils';
 import { v5Command } from './V5Commands';
 import Pathfinder from './pathfinder/PathFinder';
-import { expectGui, expectToolSync, protectedHotbarSlots } from './player/ExpectedActions';
-import { findPhoneSlot, Guis, openInventory, toolId } from './player/Inventory';
+import {
+    clickMenuSlot,
+    clickSlot,
+    closeInventory,
+    expectToolSync,
+    findPhoneSlot,
+    openInventory,
+    sendCommand,
+    setItemSlot,
+    swapInventoryStep,
+    useAbiphone,
+    useItem,
+} from './player/Actions';
+import { findFirstItem, getGuiName, toolId } from './player/Inventory';
 import { GuiStability } from './player/GuiStability';
 import { Rotations } from './player/Rotations';
 import { TabListUtils } from './TabListUtils';
@@ -101,12 +113,11 @@ class MiningStatsCollector {
         if (!current()) return false;
         this.activeCollection = current;
         try {
-            Guis.setItemSlot(toolData.slot, () => this.activeCollection === current && current());
+            setItemSlot(toolData.slot, () => this.activeCollection === current && current());
             Thread.sleep(500);
             if (!current()) return false;
 
-            expectGui(/Stats & Equipment/i, current);
-            ChatLib.command('stats');
+            sendCommand('stats', current);
             if (!this.waitForGui('Stats & Equipment', current)) return this.timeout(current);
             if (!this.waitForItem('Mining Stats', current)) return this.timeout(current);
             Thread.sleep(100);
@@ -116,13 +127,12 @@ class MiningStatsCollector {
             data.speed = this.extractNumericFromSlot(15, /Mining\s+Speed[:\s]*([\d,]+)/i);
 
             if (!current()) return false;
-            expectGui(/Heart of the Mountain/i, current);
-            ChatLib.command('hotm');
+            sendCommand('hotm', current);
             if (!this.waitForGui('Heart of the Mountain', current)) return this.timeout(current);
             let hotmPage = this.waitForItem(['Tier 5', 'Tier 10'], current);
             if (!hotmPage || !current()) return this.timeout(current);
             if (hotmPage === 'Tier 10') {
-                Guis.clickSlot(53, false, 'RIGHT');
+                clickSlot(53, false, 'RIGHT');
                 if (!this.waitForItem('Tier 5', current)) return this.timeout(current);
             }
             Thread.sleep(100);
@@ -138,7 +148,7 @@ class MiningStatsCollector {
             else if (this.checkSlotForBlock(container, 33, activeMarker)) ability = 'Pickobulus';
 
             if (!current()) return false;
-            Guis.clickSlot(8, false, 'RIGHT');
+            clickSlot(8, false, 'RIGHT');
             if (!this.waitForItem('Tier 10', current)) return this.timeout(current);
             if (ability === 'None') {
                 container = Player.getContainer();
@@ -156,7 +166,7 @@ class MiningStatsCollector {
             data.maxge = Number.parseInt(explorerLevel) >= 96;
 
             if (!current()) return false;
-            Guis.closeInv();
+            closeInventory();
             this.finishCollection(data, current);
             return true;
         } catch (e) {
@@ -172,7 +182,7 @@ class MiningStatsCollector {
     waitForGui(name, current, timeoutMs = 4000) {
         let waited = 0;
         while (waited < timeoutMs && current()) {
-            const gui = Guis.guiName();
+            const gui = getGuiName();
             if (gui && gui.includes(name)) return true;
             Thread.sleep(50);
             waited += 50;
@@ -185,7 +195,7 @@ class MiningStatsCollector {
         let waited = 0;
         while (waited < timeoutMs && current()) {
             let inventory = Player.getContainer();
-            let found = itemNames.find((name) => Guis.findFirst(inventory, name) != -1);
+            let found = itemNames.find((name) => findFirstItem(inventory, name) != -1);
             if (found) return found;
             Thread.sleep(50);
             waited += 50;
@@ -196,7 +206,7 @@ class MiningStatsCollector {
     timeout(current) {
         if (!current()) return false;
         Chat.message('Failed to get mining stats.');
-        if (['Stats & Equipment', 'Heart of the Mountain'].includes(Guis.guiName())) Guis.closeInv();
+        if (['Stats & Equipment', 'Heart of the Mountain'].includes(getGuiName())) closeInventory();
         return false;
     }
 
@@ -484,9 +494,7 @@ class RefuelService {
 
             OPEN_PLAYER_INV_SWAP: 2,
             WAIT_PLAYER_INV_SWAP: 3,
-            SWAP_ABIPHONE_1: 4,
-            SWAP_ABIPHONE_2: 5,
-            SWAP_ABIPHONE_3: 6,
+            SWAP_ABIPHONE: 4,
             CLOSE_PLAYER_INV_SWAP: 7,
 
             OPEN_ABIPHONE: 8,
@@ -504,9 +512,7 @@ class RefuelService {
 
             OPEN_PLAYER_INV_RESTORE: 20,
             WAIT_PLAYER_INV_RESTORE: 21,
-            RESTORE_ABIPHONE_1: 22,
-            RESTORE_ABIPHONE_2: 23,
-            RESTORE_ABIPHONE_3: 24,
+            RESTORE_ABIPHONE: 22,
             CLOSE_PLAYER_INV_RESTORE: 25,
             RETURN_TOOL: 26,
             WAIT_TOOL_SYNC: 27,
@@ -628,15 +634,11 @@ class RefuelService {
             Chat.message('The inventory closed or changed while moving the Abiphone.');
             return this.finalCallback(false);
         }
-        if ([this.STATES.SWAP_ABIPHONE_1, this.STATES.SWAP_ABIPHONE_2].includes(this.state) && protectedHotbarSlots().has(this.targetHotbarSlot)) {
-            this.originalAbiphoneSlot = -1;
-            return this.fail('Another macro needs the selected Abiphone slot.');
-        }
         if (
             [this.STATES.WAIT_ANVIL_READY, this.STATES.ADD_FUEL, this.STATES.CONFIRM_FUEL, this.STATES.TAKE_TOOL, this.STATES.RETURN_TOOL].includes(
                 this.state
             ) &&
-            Guis.guiName() !== 'Drill Anvil'
+            getGuiName() !== 'Drill Anvil'
         ) {
             if (this.state === this.STATES.WAIT_ANVIL_READY) {
                 this.setState(this.STATES.WAIT_FOR_ANVIL);
@@ -665,7 +667,7 @@ class RefuelService {
 
                 if (hotbarSlot !== -1) {
                     this.abiphoneSlot = hotbarSlot;
-                    Guis.setItemSlot(hotbarSlot, this.currentRequest);
+                    setItemSlot(hotbarSlot, this.currentRequest);
                     this.setState(this.STATES.OPEN_ABIPHONE, 5);
                     return;
                 }
@@ -700,31 +702,29 @@ class RefuelService {
 
             case this.STATES.WAIT_PLAYER_INV_SWAP:
                 if (Client.isInGui()) {
-                    this.setState(this.STATES.SWAP_ABIPHONE_1, 5);
+                    this.swapStep = 0;
+                    this.setState(this.STATES.SWAP_ABIPHONE, 5);
                 } else {
                     this.setState(this.STATES.OPEN_PLAYER_INV_SWAP, 5);
                 }
                 break;
 
-            case this.STATES.SWAP_ABIPHONE_1:
-                Guis.clickSlot(this.originalAbiphoneSlot);
-                this.setState(this.STATES.SWAP_ABIPHONE_2, 5);
+            case this.STATES.SWAP_ABIPHONE:
+            case this.STATES.RESTORE_ABIPHONE: {
+                const restoring = this.state === this.STATES.RESTORE_ABIPHONE;
+                if (!swapInventoryStep(this.originalAbiphoneSlot, 36 + this.targetHotbarSlot, this.swapStep, restoring)) {
+                    this.originalAbiphoneSlot = -1;
+                    return this.fail('Could not move the Abiphone safely. Check your inventory before continuing.');
+                }
+                if (++this.swapStep === 3) this.setState(restoring ? this.STATES.CLOSE_PLAYER_INV_RESTORE : this.STATES.CLOSE_PLAYER_INV_SWAP, 5);
+                else this.waitTicks = 5;
                 break;
-
-            case this.STATES.SWAP_ABIPHONE_2:
-                Guis.clickSlot(36 + this.targetHotbarSlot);
-                this.setState(this.STATES.SWAP_ABIPHONE_3, 5);
-                break;
-
-            case this.STATES.SWAP_ABIPHONE_3:
-                Guis.clickSlot(this.originalAbiphoneSlot);
-                this.setState(this.STATES.CLOSE_PLAYER_INV_SWAP, 5);
-                break;
+            }
 
             case this.STATES.CLOSE_PLAYER_INV_SWAP:
                 this.swapScreen = null;
                 if (!this.closeMenu()) return this.finalCallback(false);
-                Guis.setItemSlot(this.targetHotbarSlot, this.currentRequest);
+                setItemSlot(this.targetHotbarSlot, this.currentRequest);
                 this.setState(this.STATES.OPEN_ABIPHONE, 10);
                 break;
 
@@ -740,18 +740,17 @@ class RefuelService {
                     return;
                 }
                 if (Player.getHeldItemIndex() !== this.abiphoneSlot) {
-                    Guis.setItemSlot(this.abiphoneSlot, this.currentRequest);
+                    setItemSlot(this.abiphoneSlot, this.currentRequest);
                     this.waitTicks = 3;
                     break;
                 }
-                expectGui(/\bAbiphone\b/i, this.currentRequest);
-                Client.rightClick();
+                if (!useAbiphone(this.currentRequest, this.abiphoneSlot)) return this.fail('Abiphone moved out of the selected slot.');
                 this.registerUiOpenAttempt('abiphone');
                 this.setState(this.STATES.SELECT_CONTACT);
                 break;
 
             case this.STATES.SELECT_CONTACT:
-                if (!Guis.guiName()?.includes('Abiphone')) {
+                if (!getGuiName()?.includes('Abiphone')) {
                     if (Date.now() < this.abiphoneOpenRetryReadyAt) break;
 
                     if (this.abiphoneOpenAttempts >= 4) {
@@ -763,7 +762,7 @@ class RefuelService {
                     break;
                 }
 
-                this.contactSlot = Guis.findFirst(Player.getContainer(), 'Jotraeline Greatforge');
+                this.contactSlot = findFirstItem(Player.getContainer(), 'Jotraeline Greatforge');
                 if (this.contactSlot === -1 || !Player.getContainer()?.getStackInSlot(this.contactSlot)) {
                     if (Date.now() < this.abiphoneOpenRetryReadyAt) break;
                     if (!this.allowNpc) {
@@ -782,19 +781,18 @@ class RefuelService {
                 break;
 
             case this.STATES.CLICK_CONTACT:
-                if (!Guis.guiName()?.includes('Abiphone')) {
+                if (!getGuiName()?.includes('Abiphone')) {
                     this.setState(this.STATES.SELECT_CONTACT);
                     break;
                 }
 
-                this.contactSlot = Guis.findFirst(Player.getContainer(), 'Jotraeline Greatforge');
+                this.contactSlot = findFirstItem(Player.getContainer(), 'Jotraeline Greatforge');
                 if (this.contactSlot === -1 || !Player.getContainer()?.getStackInSlot(this.contactSlot)) {
                     this.setState(this.STATES.SELECT_CONTACT);
                     break;
                 }
 
-                expectGui(/^Drill Anvil$/i, this.currentRequest);
-                if (!Guis.clickSlot(this.contactSlot, false, 'LEFT')) break;
+                if (!clickMenuSlot(this.contactSlot, this.currentRequest, /^Drill Anvil$/i)) break;
                 this.resetUiOpenRetry('abiphone');
                 this.anvilOpenSource = 'abiphone';
                 this.registerUiOpenAttempt('anvil');
@@ -802,7 +800,7 @@ class RefuelService {
                 break;
 
             case this.STATES.WAIT_FOR_ANVIL:
-                if (Guis.guiName() === 'Drill Anvil') {
+                if (getGuiName() === 'Drill Anvil') {
                     this.setState(this.STATES.WAIT_ANVIL_READY, 20);
                     break;
                 }
@@ -814,7 +812,7 @@ class RefuelService {
                 }
 
                 if (this.anvilOpenSource === 'abiphone') {
-                    if (!Guis.guiName()?.includes('Abiphone')) {
+                    if (!getGuiName()?.includes('Abiphone')) {
                         this.setState(this.STATES.OPEN_ABIPHONE, 5);
                     } else {
                         this.setState(this.STATES.CLICK_CONTACT, 5);
@@ -830,7 +828,7 @@ class RefuelService {
                 if (!tool) return this.fail('No drill found!');
                 if (!Player.getPlayer().containerMenu.getCarried().isEmpty()) return this.finish(false);
                 if (this.findFuelSlot() < 0) return this.fail('No fuel detected!');
-                if (!Guis.clickSlot(Player.getContainer().getSize() - 9 + tool.slot, true)) return this.fail('Could not insert the drill.');
+                if (!clickSlot(Player.getContainer().getSize() - 9 + tool.slot, true)) return this.fail('Could not insert the drill.');
                 this.resetUiOpenRetry('anvil');
                 this.guiStability.reset();
                 this.setState(this.STATES.ADD_FUEL, 10);
@@ -838,7 +836,7 @@ class RefuelService {
 
             case this.STATES.ADD_FUEL:
                 const fuelSlot = this.findFuelSlot();
-                if (fuelSlot < 0 || !Guis.clickSlot(fuelSlot, true)) {
+                if (fuelSlot < 0 || !clickSlot(fuelSlot, true)) {
                     Chat.message('No fuel detected!');
                     this.setState(this.STATES.FAIL_CLEANUP, 10);
                     return;
@@ -848,14 +846,14 @@ class RefuelService {
                 break;
 
             case this.STATES.CONFIRM_FUEL:
-                Guis.clickSlot(22, false);
+                clickSlot(22, false);
                 this.guiStability.reset();
                 this.setState(this.STATES.TAKE_TOOL, 10);
                 break;
 
             case this.STATES.TAKE_TOOL:
                 if (!Player.getPlayer().containerMenu.getCarried().isEmpty()) return this.finish(false);
-                if (!Guis.clickSlot(13)) return this.fail('Could not take the refueled tool.');
+                if (!clickSlot(13)) return this.fail('Could not take the refueled tool.');
                 this.toolSyncUntil = Date.now() + REFUEL_TOOL_SYNC_MS;
                 this.guiStability.reset();
                 this.setState(this.STATES.RETURN_TOOL, 10);
@@ -864,7 +862,7 @@ class RefuelService {
             case this.STATES.RETURN_TOOL:
                 const carried = Player.getPlayer().containerMenu.getCarried();
                 if (!carried.isEmpty() && toolId(Item.fromMC(carried)) === this.expectedToolId && !Player.getInventory().getStackInSlot(this.toolSlot)) {
-                    if (!Guis.clickSlot(Player.getContainer().getSize() - 9 + this.toolSlot)) return this.fail('Could not return the refueled tool.');
+                    if (!clickSlot(Player.getContainer().getSize() - 9 + this.toolSlot)) return this.fail('Could not return the refueled tool.');
                     this.toolSyncUntil = Date.now() + REFUEL_TOOL_SYNC_MS;
                 } else if (!carried.isEmpty() || !this.getTool()) {
                     if (Date.now() < this.toolSyncUntil) return;
@@ -940,8 +938,7 @@ class RefuelService {
                         if (!this.npcRotationPending || this.npcRotationToken !== token || !this.currentRequest()) return;
                         this.npcRotationPending = false;
                         if (this.state !== this.STATES.ROTATE_TO_MECHANIC || !this.guiStability.update() || Client.isInGui()) return;
-                        expectGui(/^Drill Anvil$/i, this.currentRequest);
-                        Client.rightClick();
+                        useItem(this.currentRequest, /^Drill Anvil$/i);
                         this.anvilOpenSource = 'npc';
                         this.registerUiOpenAttempt('anvil');
                         this.setState(this.STATES.WAIT_FOR_ANVIL, 10);
@@ -956,25 +953,11 @@ class RefuelService {
 
             case this.STATES.WAIT_PLAYER_INV_RESTORE:
                 if (Client.isInGui()) {
-                    this.setState(this.STATES.RESTORE_ABIPHONE_1, 5);
+                    this.swapStep = 0;
+                    this.setState(this.STATES.RESTORE_ABIPHONE, 5);
                 } else {
                     this.setState(this.STATES.OPEN_PLAYER_INV_RESTORE, 5);
                 }
-                break;
-
-            case this.STATES.RESTORE_ABIPHONE_1:
-                Guis.clickSlot(this.originalAbiphoneSlot);
-                this.setState(this.STATES.RESTORE_ABIPHONE_2, 5);
-                break;
-
-            case this.STATES.RESTORE_ABIPHONE_2:
-                Guis.clickSlot(36 + this.targetHotbarSlot);
-                this.setState(this.STATES.RESTORE_ABIPHONE_3, 5);
-                break;
-
-            case this.STATES.RESTORE_ABIPHONE_3:
-                Guis.clickSlot(this.originalAbiphoneSlot);
-                this.setState(this.STATES.CLOSE_PLAYER_INV_RESTORE, 5);
                 break;
 
             case this.STATES.CLOSE_PLAYER_INV_RESTORE:
@@ -1022,7 +1005,7 @@ class RefuelService {
             Chat.message('Refueling stopped. Place the item on your cursor in a free slot before closing the menu.');
             return false;
         }
-        Guis.closeInv();
+        closeInventory();
         return true;
     }
 
@@ -1094,22 +1077,21 @@ class ExplorerUpgrade {
                 });
 
                 if (!current()) return;
-                expectGui(/Heart of the Mountain/i, current);
-                ChatLib.command('hotm');
+                sendCommand('hotm', current);
                 Thread.sleep(1000);
                 if (!current()) return;
 
-                if (Guis.guiName() !== 'Heart of the Mountain') {
+                if (getGuiName() !== 'Heart of the Mountain') {
                     Chat.message('HOTM failed to open!');
                     return callback(false);
                 }
 
-                if (!failure) Guis.clickSlot(8, false, 'RIGHT');
+                if (!failure) clickSlot(8, false, 'RIGHT');
                 Thread.sleep(1000);
 
-                while (current() && !failure && Guis.guiName() === 'Heart of the Mountain') {
+                while (current() && !failure && getGuiName() === 'Heart of the Mountain') {
                     Thread.sleep(500);
-                    if (!current() || failure || Guis.guiName() !== 'Heart of the Mountain') break;
+                    if (!current() || failure || getGuiName() !== 'Heart of the Mountain') break;
 
                     let slot = Player.getContainer()?.getStackInSlot(42);
                     if (!slot) continue;
@@ -1117,9 +1099,9 @@ class ExplorerUpgrade {
                     let nbtString = slot.getNBT().toString();
 
                     if (nbtString.includes('item.minecraft.coal')) {
-                        Guis.clickSlot(42, false);
+                        clickSlot(42, false);
                     } else if (nbtString.includes('item.minecraft.emerald')) {
-                        Guis.clickSlot(42, true);
+                        clickSlot(42, true);
                     } else {
                         break;
                     }
@@ -1128,7 +1110,7 @@ class ExplorerUpgrade {
                 if (!current()) return;
                 if (failure) {
                     Chat.message(failure);
-                    if (Guis.guiName() === 'Heart of the Mountain') Guis.closeInv();
+                    if (getGuiName() === 'Heart of the Mountain') closeInventory();
                 }
                 callback(!failure);
             } finally {

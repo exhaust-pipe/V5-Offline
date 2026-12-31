@@ -4,8 +4,7 @@ import { fastDistance } from '../../utils/Math';
 import { getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
 import { randomInt } from '../../utils/Utils';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory } from '../../utils/player/Inventory';
+import { clickMenuSlot, closeInventory, useItem } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 
 const FORGE_SLOTS = [10, 11, 12, 13, 14, 15, 16];
@@ -287,8 +286,7 @@ class AutoForge extends ModuleBase {
 
     openForge() {
         if (!this.canAct()) return;
-        expectGui(/\bForge\b/i, this);
-        Client.rightClick();
+        useItem(this, /\bForge\b/i);
         this.setState(this.waitForGui);
     }
 
@@ -377,10 +375,10 @@ class AutoForge extends ModuleBase {
     }
 
     click(slot, state) {
-        if (state === this.item) expectGui((title) => normalize(title).includes(normalize(this.activeProcess)), this);
-        else if (state === this.confirm) expectGui(/\bConfirm(?:ation)?\b/i, this);
-        else expectGui(/\bForge\b/i, this);
-        clickSlot(slot);
+        let menu = /\bForge\b/i;
+        if (state === this.item) menu = (title) => normalize(title).includes(normalize(this.activeProcess));
+        else if (state === this.confirm) menu = /\bConfirm(?:ation)?\b/i;
+        clickMenuSlot(slot, this, menu);
         if (state) this.setState(state, true);
         else this.delay();
     }

@@ -7,6 +7,7 @@ import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { getModule } from '../../utils/MacroState';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
@@ -260,7 +261,7 @@ class GlowingMushroomMacro extends ModuleBase {
         }
 
         if (!this.warpStartedAt || Date.now() - this.warpStartedAt >= 10000) {
-            ChatLib.command('warp glowing');
+            sendCommand('warp glowing');
             this.warpStartedAt = Date.now();
         }
 

@@ -1,3 +1,4 @@
+import { sendCommand } from './player/Actions';
 import { notificationManager } from '../gui/NotificationManager';
 import { OverlayManager } from '../gui/OverlayUtils';
 import { Categories } from '../gui/categories/CategorySystem';
@@ -35,7 +36,7 @@ const restartTick = register('tick', () => {
     }
     request.attempts++;
     request.at = Date.now() + restartDelay();
-    ChatLib.command(request.command);
+    sendCommand(request.command, owner);
 }).unregister();
 
 function clearRestart() {
@@ -117,6 +118,7 @@ export class ModuleBase {
         this.isParentManaged = false;
 
         this.ignoreFailsafes = opts.ignoreFailsafes === true;
+        this.protectedHotbarSlots = opts.protectedHotbarSlots ?? [];
 
         MacroState.registerModule(this);
 
@@ -649,7 +651,8 @@ export class ModuleBase {
     onFailsafeTrigger(event) {}
 
     getProtectedHotbarSlots() {
-        return [];
+        const slots = typeof this.protectedHotbarSlots === 'function' ? this.protectedHotbarSlots(this) : this.protectedHotbarSlots;
+        return [...new Set(slots.filter((slot) => Number.isInteger(slot) && slot >= 0 && slot < 9))];
     }
 
     isFailsafeEnabled(type) {

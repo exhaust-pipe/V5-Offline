@@ -3,8 +3,8 @@ import { ArmorStandEntity } from '../../utils/Constants';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getAreaOrDimension } from '../../utils/TabListUtils';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, setItemSlot, toolId } from '../../utils/player/Inventory';
+import { clickSlot, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
+import { toolId } from '../../utils/player/Inventory';
 
 class FishingMacro extends ModuleBase {
     constructor() {
@@ -93,14 +93,14 @@ class FishingMacro extends ModuleBase {
                 this.step++;
                 break;
             case -1:
-                Client.rightClick();
+                useItem();
                 this.step++;
                 break;
             case 0: // detect fish bobber pull ready thing
                 const stand = World.getAllEntitiesOfType(ArmorStandEntity);
                 const target = stand.find((element) => element.getName() === '!!!');
                 if (!target) return;
-                Client.rightClick();
+                useItem();
                 this.step++;
                 break;
             case 1: // swap to hype
@@ -110,7 +110,7 @@ class FishingMacro extends ModuleBase {
                 break;
             case 2: // use hype x times
                 if (this.hypeClicksRemaining > 0) {
-                    Client.rightClick();
+                    useItem();
                     this.hypeClicksRemaining--;
                 } else {
                     if (this.thunderSpawn) {
@@ -130,7 +130,7 @@ class FishingMacro extends ModuleBase {
                 this.step++;
                 break;
             case 4:
-                Client.rightClick();
+                useItem();
                 this.deployableUsageTime = Date.now();
                 this.step++;
                 break;
@@ -143,7 +143,7 @@ class FishingMacro extends ModuleBase {
                     this.eelSpawn = false;
                     return;
                 }
-                Client.rightClick();
+                useItem();
                 if (this.petSwap) {
                     this.step = 7;
                 } else {
@@ -151,8 +151,7 @@ class FishingMacro extends ModuleBase {
                 }
                 break;
             case 7:
-                expectGui(/\bPets\b/i, this);
-                ChatLib.command('pets');
+                sendCommand('pets', this);
                 this.tickDelay = Math.round((this.cooldown + this.randomCooldown * Math.random()) * 2);
                 this.step++;
                 break;

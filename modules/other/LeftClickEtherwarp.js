@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { useItem } from '../../utils/player/Actions';
 
 class LeftClickEtherwarp extends ModuleBase {
     constructor() {
@@ -21,7 +22,7 @@ class LeftClickEtherwarp extends ModuleBase {
         if (this.clickStart === Infinity) return;
         if (Client.isInGui() || !this.hasAspectHeld()) return this.cancelClick();
         if (Date.now() - this.clickStart <= this.waitDuration) return;
-        Client.rightClick();
+        useItem();
         this.cancelClick();
     }
 

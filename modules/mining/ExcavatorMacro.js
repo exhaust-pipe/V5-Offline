@@ -1,8 +1,8 @@
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { fastDistance } from '../../utils/Math';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickItem, clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { clickItem, clickSlot, closeInventory, sendCommand, useItem } from '../../utils/player/Actions';
+import { getGuiName } from '../../utils/player/Inventory';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Rotations } from '../../utils/player/Rotations';
 import { area } from '../../utils/Utils';
@@ -86,8 +86,7 @@ class ExcavatorMacro extends ModuleBase {
             switch (this.state) {
                 case this.STATES.OPENING:
                     if (Player.lookingAt() instanceof Entity && !this.inExcavator) {
-                        expectGui(/^Fossil Excavator$/, this);
-                        Client.rightClick();
+                        useItem(this, /^Fossil Excavator$/);
                         this.state = this.STATES.SETUP;
                     } else {
                         if (Rotations.active) return;
@@ -176,7 +175,7 @@ class ExcavatorMacro extends ModuleBase {
                 return true;
             }
 
-            ChatLib.command('warp camp');
+            sendCommand('warp camp');
             this.warpCooldownTicks = 70;
             return true;
         }

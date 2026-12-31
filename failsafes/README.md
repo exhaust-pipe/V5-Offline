@@ -62,14 +62,26 @@ The shared mining, crop and missing-bobber counters reset during unstable networ
 
 ### Module actions
 
-Use `setItemSlot`, `ensureHeldSlot`, `clickSlot` and `openInventory` from `utils/player/Inventory` for module actions. The shared checks track the protected runs active when each action starts. Restarting a macro gives it a new run. Unloading the world clears the records.
+Import module operations from `utils/player/Actions`. Read item data and menu titles from `utils/player/Inventory`. Each action records the protected runs active when it starts. Restarting a macro gives it a new run. Unloading the world clears the records.
+
+| Operation             | Entry point                                                                                                                                                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Select or edit a slot | `setItemSlot(slot, this)` schedules a guarded change. `ensureHeldSlot(slot)` returns true once the item is already selected. Use `clickSlot`, `clickItem` or `clickItems` for ordinary container clicks.                                         |
+| Use an item           | `useItem()`, `holdUse(pressed)`, `useItemAt(yaw, pitch)` or `useItemOn(hit, this, menu)`. Use `useAbiphone(this, slot)` to check the selected item before calling.                                                                               |
+| Open a known menu     | `sendCommand('bz apple', this)` recognizes Bazaar. The other built-in commands are `managebazaarorders`, `trades`, `pets`, `anvil`, `stats`, `hotm` and `loadouts`.                                                                              |
+| Open a custom menu    | Supply a matcher in `sendCommand(command, this, menu)`, `useItem(this, menu)` or `clickMenuSlot(slot, this, menu, shift, button)`. Use `openMenu(this, menu, action)` for a custom interaction and `expectMenu(this, menu)` for a passive event. |
+| Manage the inventory  | `openInventory(this)` and `closeInventory()` handle the player inventory. Use `closeScreen()` to dismiss a screen such as a sign editor.                                                                                                         |
+
+A regular expression or predicate matches the container title with formatting removed. A string matches a screen class such as `SignEditScreen`. A helper can pass a function that checks whether the request is current in place of the module. Unknown commands and ordinary item use do not predict a screen. An exception or a false result cancels a pending menu request.
 
 - **Slot Change** checks whether the server reversed a module selection made in the last second. At the configured reaction time, the detector skips a matching correction only if the intended slot has been restored or a later module selection has taken effect. A correction that sticks or selects an unrelated slot still counts.
 - **Item Change** pauses work immediately on a mismatch. A selected or edited hotbar slot gets one second to synchronize before the three-tick check starts. Closing the container renews this window for its edited slots. Pass a zero-based slot as the third argument to `checkFailsafeTool` when checking equipment outside the selected slot. After refueling, the mining macros wait up to three seconds for the original tool ID in the original slot. An occupied slot with a tool on the cursor requires manual placement.
-- **GUI Open** tracks a request for four seconds. Call `expectGui(/^Trades$/i, this)` from `utils/player/ExpectedActions` immediately before the action that opens a menu. A regular expression or predicate matches the container title with formatting removed. A string matches a screen class such as `SignEditScreen`. A helper can supply a function that checks whether the request is current in place of the module. The first matching screen consumes matching retries. While that screen remains open, paused runs skip the two-second warning and retain the configured timeout. A manual reopen needs a new request to qualify.
-- **Phone swaps** use `findPhoneSlot` to skip the zero-based slots returned by each active macro's `getProtectedHotbarSlots()`. The caller checks the destination again before moving the phone. When all slots are reserved, the commission macro can use an emissary. Refueling and Slayer stop the swap.
-- **Bazaar progress** pauses the GUI timer for parallel runs on the same requested screen. The owner or a managed collector calls `recordBazaarProgress` on an order poll, a confirmed claim or a bounded wait. On the Trades screen, Bazaar to NPC renews the timer only after confirming a stack decreased. After three seconds without progress, or when the reporting run ends, the normal GUI timer starts again. The transaction's own timeouts still apply.
-- **Trade synchronization** uses `clickOrderSlot` and `clickTradeSlot` from `utils/player/TradeSync`. For three seconds after a click, only matching arrivals and targeted removals qualify for the hotbar sync window. Bulk sales use the cached Bazaar product list. An independent Nuker can update its empty or non-mining slot after a matching transfer. A replaced stack or missing required tool still goes through the normal checks.
+- **GUI Open** tracks a request for four seconds. The first matching screen consumes matching retries. Paused runs skip the two-second warning and retain the configured timeout. A manual reopen needs a new request to qualify.
+- **Phone swaps** use `findPhoneSlot` to skip reserved hotbar slots. Declare zero-based slots in the ModuleBase options, for example `protectedHotbarSlots: (module) => [module.drill?.slot]`. A fixed array also works. Call `swapInventoryStep(backpack, hotbar, step, restoring)` for steps 0–2 using screen slots 9–35 and 36–44. The helper rechecks the cursor, phone and destination as the swap proceeds. When all slots are reserved, the commission macro can use an emissary. Refueling and Slayer stop the swap.
+- **Menu progress** pauses the GUI timer for parallel runs on the same requested screen. Only the owner or a related managed run can report progress with `recordMenuProgress(this)`. Bazaar uses `recordBazaarProgress` on an order poll, a confirmed claim or a bounded wait. On the Trades screen, Bazaar to NPC renews the timer only after confirming a stack decreased. After three seconds without progress, or when the reporting run ends, the normal GUI timer starts again. The transaction's own timeouts still apply.
+- **Trade synchronization** uses `clickBazaarOrderSlot` from `utils/BazaarOrders` for order navigation and claims. Use `clickTradeSlot` from `utils/player/Actions` for purchases, sales and exchanges. For three seconds after a click, only matching arrivals and targeted removals qualify for the hotbar sync window. Bulk sales use the cached Bazaar product list. An independent Nuker can update its empty or non-mining slot after a matching transfer. A replaced stack or missing required tool still goes through the normal checks.
+
+Run `python3 .github/scripts/check-actions.py` from the repository root to find direct client calls in modules and utilities. The check covers common call forms. Review custom callbacks and menu matchers when adding a new flow.
 
 ### Managed macros
 
@@ -101,6 +113,10 @@ Limbo recovery shares one pending command sequence across affected macros. Toggl
 - `/v5failsafes [page]` displays the 50 most recent detections and actions in memory, five per page. History omits chat contents and player identifiers. Live callbacks still receive the original details.
 
 ## TP and Rotation intensity
+
+Local chat and `/v5failsafes` show the starting and ending XYZ coordinates for TP and the starting and ending yaw and pitch for Rotation, even with **Failsafe Debug** off. These values come from the moment the correction arrived. The overlay shows the same values. When no overlay appears, the notification includes them instead.
+
+The chat summary shows the distance or total angle, the points added after any rollback adjustment and the recent total. A null TP shows only its destination and the no-action notice.
 
 Adjust these controls in **Settings → Failsafes**. Changes apply to new corrections after you close the settings screen.
 

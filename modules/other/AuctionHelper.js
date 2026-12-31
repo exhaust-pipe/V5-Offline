@@ -1,5 +1,6 @@
+import { clickItem } from '../../utils/player/Actions';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickItem, getGuiName } from '../../utils/player/Inventory';
+import { getGuiName } from '../../utils/player/Inventory';
 
 class AuctionHelper extends ModuleBase {
     constructor() {

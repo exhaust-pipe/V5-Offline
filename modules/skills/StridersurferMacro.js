@@ -3,8 +3,7 @@ import { ArmorStandEntity } from '../../utils/Constants';
 import { getModuleActiveHours } from '../../utils/MacroState';
 import { formatRoundedNumber, wrapTo180 } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickItem, closeInventory, setItemSlot } from '../../utils/player/Inventory';
+import { clickItem, closeInventory, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { getLoadedEntity, isLoadedEntity } from '../../utils/Utils';
@@ -122,7 +121,7 @@ class StridersurferMacro extends ModuleBase {
                 }
 
                 this.biteWaitStartedAt = 0;
-                Client.rightClick();
+                useItem();
                 this.transitionTo(STEPS.POST_REEL_DECISION);
                 break;
             case STEPS.POST_REEL_DECISION:
@@ -150,7 +149,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.RECOVERY_RECAST_ROD, 1 + this.randomTickDelay());
                 break;
             case STEPS.RECOVERY_RECAST_ROD:
-                Client.rightClick();
+                useItem();
                 this.biteWaitStartedAt = Date.now();
                 this.transitionTo(STEPS.WAITING_FOR_BITE, 1 + this.randomTickDelay());
                 break;
@@ -166,7 +165,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.START_KILL_COMBO);
                 break;
             case STEPS.START_KILL_COMBO:
-                Client.rightClick();
+                useItem();
                 Client.setKey('shift', true);
                 this.transitionTo(STEPS.EQUIP_AXE_AFTER_OPEN, 1);
                 break;
@@ -181,7 +180,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.FINISH_KILL_COMBO);
                 break;
             case STEPS.FINISH_KILL_COMBO:
-                Client.rightClick();
+                useItem();
                 Client.setKey('shift', true);
                 this.transitionTo(STEPS.RESET_STANCE, 0);
                 break;
@@ -195,7 +194,7 @@ class StridersurferMacro extends ModuleBase {
                 this.transitionTo(STEPS.CAST_ROD, 1 + this.randomTickDelay());
                 break;
             case STEPS.CAST_ROD:
-                Client.rightClick();
+                useItem();
                 this.biteWaitStartedAt = Date.now();
 
                 if (this.shouldSwapPet(this.petNameRecast)) {
@@ -206,8 +205,7 @@ class StridersurferMacro extends ModuleBase {
                 this.restartWaitingForBite();
                 break;
             case STEPS.OPEN_PETS:
-                expectGui(/\bPets\b/i, this);
-                ChatLib.command('pets');
+                sendCommand('pets', this);
                 this.transitionTo(STEPS.CLICK_PET_SLOT, 4 + this.randomTickDelay());
                 break;
             case STEPS.CLICK_PET_SLOT:

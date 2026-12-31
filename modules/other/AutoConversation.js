@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 
 class AutoConversation extends ModuleBase {
     constructor() {
@@ -46,7 +47,7 @@ class AutoConversation extends ModuleBase {
 
             if (commands.length === 1 || this.autoSelect) {
                 this.scheduleTask(() => {
-                    if (commands.length === 1 || this.autoSelect) ChatLib.command(commands[0].replace(/^\//, ''));
+                    if (commands.length === 1 || this.autoSelect) sendCommand(commands[0].replace(/^\//, ''));
                 });
             }
         });

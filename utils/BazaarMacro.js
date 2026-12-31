@@ -4,11 +4,9 @@ import requestV2 from './Request';
 import { Promise } from './Promise';
 import { randomInt } from './Utils';
 import { setSignLine } from './Sign';
-import { BAZAAR_URL, BUY_PRICE_MENU, ITEMS_URL, clean, expectBazaarCommand, expectOrderClick, findBazaarSlot, readBazaarOrders } from './BazaarOrders';
-import { expectGui, recordBazaarProgress } from './player/ExpectedActions';
+import { BAZAAR_URL, BUY_PRICE_MENU, ITEMS_URL, clickBazaarOrderSlot, findBazaarSlot, readBazaarOrders } from './BazaarOrders';
+import { closeInventory, closeScreen, openMenu, recordBazaarProgress, sendCommand } from './player/Actions';
 import { GuiStability } from './player/GuiStability';
-import { closeInventory } from './player/Inventory';
-import { clickOrderSlot } from './player/TradeSync';
 
 const MARKET_TIMEOUT = 25_000;
 const MARKET_RETRY_DELAY = { low: 30_000, high: 60_000 };
@@ -123,9 +121,7 @@ export class BazaarMacro extends ModuleBase {
     }
 
     clickAndWait(slot, action, status, delay = this.clickDelay, button = 'LEFT', shift = false) {
-        const container = Player.getContainer();
-        if (slot >= 0 && slot < container?.getSize()) expectOrderClick(clean(container.getStackInSlot(slot)?.getName?.()), this);
-        if (!clickOrderSlot(slot, shift, button)) return this.fail(`Could not click while ${status.toLowerCase()}.`);
+        if (!clickBazaarOrderSlot(slot, this, { shift, button })) return this.fail(`Could not click while ${status.toLowerCase()}.`);
         this.setAction(action, status, delay);
     }
 
@@ -170,8 +166,7 @@ export class BazaarMacro extends ModuleBase {
                 this.orderGuiStability.reset();
                 this.orderSnapshot = null;
                 nextCommandAt = Date.now() + 1_050;
-                expectBazaarCommand(command, this);
-                ChatLib.command(command);
+                sendCommand(command, this);
                 this.setAction(action, status);
             },
             status,
@@ -185,8 +180,7 @@ export class BazaarMacro extends ModuleBase {
             () => {
                 if (!Client.currentGui?.getClassName?.().includes('Sign')) return;
                 setSignLine(1, value);
-                expectGui(BUY_PRICE_MENU, this);
-                Client.currentGui.close();
+                openMenu(this, BUY_PRICE_MENU, closeScreen);
                 this.setAction(action, status);
             },
             'Entering sign',

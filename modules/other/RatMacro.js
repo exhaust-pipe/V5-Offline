@@ -2,14 +2,11 @@
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { chatDebug } from '../../utils/Chat';
-import { MCHand } from '../../utils/Constants';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { finiteNumber, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ServerboundUseItemPacket } from '../../utils/Packets';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory, setItemSlot } from '../../utils/player/Inventory';
+import { clickSlot, closeInventory, sendCommand, setItemSlot, useItem, useItemAt } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -383,7 +380,7 @@ class RatMacro extends ModuleBase {
                 const yaw = Player.getYaw();
                 const pitch = Player.getPitch();
                 this.debug(`firing at rat &e${this.formatRatRef()}&f with yaw &e${yaw.toFixed(2)}&f pitch &e${pitch.toFixed(2)}`);
-                Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
+                useItemAt(yaw, pitch);
                 this.markRatAssumedDead(target);
                 this.finishCurrentTargetKilled();
             }, 'rat_macro_attack');
@@ -867,7 +864,7 @@ class RatMacro extends ModuleBase {
             this.lastSwapActionAt = Date.now();
             this.debug('hub already loaded, returning to island before next hub warp');
             this.setState('Changing Lobby', 'returning to island for lobby swap');
-            ChatLib.command('is');
+            sendCommand('is');
             return;
         }
 
@@ -875,7 +872,7 @@ class RatMacro extends ModuleBase {
         this.swapUntil = this.swapMode === SWAP_MODES.VIP ? 0 : Date.now() + LOBBY_SWAP_WAIT_MS;
         this.lastSwapActionAt = 0;
         this.setState('Warping Hub', 'starting lobby swap cycle');
-        ChatLib.command('warp hub');
+        sendCommand('warp hub');
     }
 
     resumeNormalModeIfRatsExist(reason) {
@@ -929,7 +926,7 @@ class RatMacro extends ModuleBase {
             this.lastSwapActionAt = Date.now();
             this.debug('hub scan empty, returning to island before next hub warp');
             this.setState('Changing Lobby', 'returning to island for lobby swap');
-            ChatLib.command('is');
+            sendCommand('is');
             return true;
         }
 
@@ -941,7 +938,7 @@ class RatMacro extends ModuleBase {
             this.lastSwapActionAt = Date.now();
             this.debug('island wait finished, warping back to hub');
             this.setState('Warping Hub', 'returning to hub after island swap');
-            ChatLib.command('warp hub');
+            sendCommand('warp hub');
             return true;
         }
 
@@ -1063,8 +1060,7 @@ class RatMacro extends ModuleBase {
             this.vipRotationPending = false;
             if (!this.enabled || this.swapStage !== SWAP_STAGES.WAIT_VIP_MENU || Client.isInGui()) return;
             this.debug('right clicking VIP NPC to open selector');
-            expectGui(/\bHub Selector\b/i, this);
-            Client.rightClick();
+            useItem(this, /\bHub Selector\b/i);
         }, 'rat_macro_vip');
 
         return true;

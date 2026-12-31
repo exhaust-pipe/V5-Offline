@@ -6,6 +6,7 @@ import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { executeAsync } from '../../utils/ThreadExecutor';
 import { getCurrentMana } from '../../utils/Utils';
+import { sendCommand } from '../../utils/player/Actions';
 
 const TARGET_TYPE = new BlockType('minecraft:flowering_azalea');
 const TARGET_BLACKLIST_MS = 5000;
@@ -178,12 +179,12 @@ class LushLilacEtherwarpNuker extends ModuleBase {
             if (remainingMs > 0) return this.scheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
 
             this.waitingForHubWorld = true;
-            ChatLib.command('warp hub');
+            sendCommand('warp hub');
             ScheduleTask(100, () => {
                 if (!this.enabled || token !== this.rewarpToken) return;
                 this.waitingForHubWorld = false;
                 this.lastGalateaWarpAt = Date.now();
-                ChatLib.command('warp galatea');
+                sendCommand('warp galatea');
             });
         };
         runHubWarp();

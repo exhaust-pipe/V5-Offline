@@ -1,6 +1,6 @@
 import { ArmorStandEntity } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { setItemSlot } from '../../utils/player/Inventory';
+import { setItemSlot, useItem } from '../../utils/player/Actions';
 import { slayerOwner } from '../../utils/slayer/GenericSlayerBoss';
 import { isSlayerRunning } from '../../utils/slayer/SlayerMacro';
 import { findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/SlayerItems';
@@ -166,7 +166,7 @@ class VoidgloomHelper extends ModuleBase {
                 if (this.currentFeature === FEATURE.SOULCRY) this.lastSoulcry = Date.now();
                 if (this.currentFeature === FEATURE.DEPLOY) this.pendingDeploy = false;
 
-                Client.rightClick();
+                useItem();
                 this.actionPhase = ACTION.RETURN;
                 break;
             case ACTION.RETURN:

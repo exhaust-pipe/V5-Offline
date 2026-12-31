@@ -1,3 +1,4 @@
+import { sendClientCommand, sendCommand } from './player/Actions';
 import { Chat } from './Chat';
 import { File } from './Constants';
 import { isDeveloperModeEnabled, setDeveloperModeEnabled } from './DeveloperModeState';
@@ -153,21 +154,21 @@ v5Command(
     'mining gemstone',
     (...args) => {
         if (!args.length) return Chat.message('&cUsage: &7/v5 mining gemstone <args>');
-        ChatLib.command(`gemstone ${args.join(' ')}`);
+        sendCommand(`gemstone ${args.join(' ')}`);
     },
     ['greedyString']
 );
 
-v5Command('visuals gif list', () => ChatLib.command('gif list'));
+v5Command('visuals gif list', () => sendCommand('gif list'));
 v5Command(
     'visuals gif pick',
     (index) => {
         if (index === undefined) return Chat.message('&cUsage: &7/v5 visuals gif pick <index>');
-        ChatLib.command(`gif pick ${index}`);
+        sendCommand(`gif pick ${index}`);
     },
     ['integer']
 );
-v5Command('visuals gif toggle', () => ChatLib.command('gif toggle'));
+v5Command('visuals gif toggle', () => sendCommand('gif toggle'));
 
 const setDeveloperMode = (enabled) => {
     if (!enabled) {
@@ -176,7 +177,7 @@ const setDeveloperMode = (enabled) => {
 
         setDeveloperModeEnabled(false);
         Chat.message('&aDeveloper Mode disabled.');
-        ChatLib.command('ct load', true);
+        sendClientCommand('ct load');
         return;
     }
 
@@ -194,7 +195,7 @@ const setDeveloperMode = (enabled) => {
     developerModeEnableConfirmationPending = false;
     setDeveloperModeEnabled(true);
     Chat.message('&cDeveloper Mode enabled. Auto updates are disabled and WIP modules are unlocked.');
-    ChatLib.command('ct load', true);
+    sendClientCommand('ct load');
 };
 
 v5Command('developerMode true', () => setDeveloperMode(true));

@@ -1,5 +1,5 @@
 import { DataComponents } from './Constants';
-import { expectGui } from './player/ExpectedActions';
+import { clickOrderSlot, openMenu } from './player/Actions';
 import { getGuiName } from './player/Inventory';
 
 export const BAZAAR_URL = 'https://api.hypixel.net/v2/skyblock/bazaar';
@@ -12,19 +12,22 @@ export const clean = (value) =>
         .replace(/^[^a-z0-9]+/i, '')
         .toLowerCase();
 
-export function expectBazaarCommand(command, owner) {
-    if (command === 'managebazaarorders') expectGui(/\bBazaar Orders\b/i, owner);
-    else if (command === 'trades') expectGui(/^Trades$/i, owner);
-    else if (/^bz\b/i.test(command)) expectGui(/\bBazaar\b/i, owner);
+function orderMenu(slot, owner) {
+    const container = Player.getContainer();
+    if (!container || slot == null || slot < 0 || slot >= container.getSize()) return;
+    const item = clean(container.getStackInSlot(slot)?.getName?.());
+    if (item === 'create buy order') return /\b(?:Buy Order|Order Amount|How many do you want)\b/i;
+    if (item === 'custom amount') return 'SignEditScreen';
+    if (item === 'top order +0.1') return /\bConfirm Buy Order\b/i;
+    if (item === 'cancel order') return /\bBazaar Orders\b/i;
+    if (item && item === clean(owner.target?.name)) return (title) => clean(title).includes(item);
+    if (item.startsWith('buy ') && clean(getGuiName()).includes('bazaar orders')) return /\b(?:Order Options|Bazaar Orders)\b/i;
 }
 
-export function expectOrderClick(item, owner) {
-    if (item === 'create buy order') expectGui(/\b(?:Buy Order|Order Amount|How many do you want)\b/i, owner);
-    else if (item === 'custom amount') expectGui('SignEditScreen', owner);
-    else if (item === 'top order +0.1') expectGui(/\bConfirm Buy Order\b/i, owner);
-    else if (item === 'cancel order') expectGui(/\bBazaar Orders\b/i, owner);
-    else if (item && item === clean(owner.target?.name)) expectGui((title) => clean(title).includes(item), owner);
-    else if (item.startsWith('buy ') && clean(getGuiName()).includes('bazaar orders')) expectGui(/\b(?:Order Options|Bazaar Orders)\b/i, owner);
+export function clickBazaarOrderSlot(slot, owner, { shift = false, button = 'LEFT', menu } = {}) {
+    const nextMenu = menu ?? orderMenu(slot, owner);
+    const click = () => clickOrderSlot(slot, shift, button);
+    return nextMenu ? openMenu(owner, nextMenu, click) : click();
 }
 
 export const BUY_PRICE_MENU = /\b(?:Buy Order|Order Price|How much do you want to pay)\b/i;

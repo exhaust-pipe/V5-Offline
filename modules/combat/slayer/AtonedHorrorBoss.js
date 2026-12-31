@@ -1,7 +1,7 @@
+import { ensureHeldSlot, holdUse } from '../../../utils/player/Actions';
 import { BP, System, ZombieEntity } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Aote } from '../../../utils/pathfinder/PathWalker/PathAote';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { CombatBot } from '../CombatBot';
 import { GenericSlayerBoss, OUT_OF_REACH_GRACE_MS } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
@@ -84,7 +84,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         Client.stopMovement();
         if (this.movement) Client.setKey('sprint', false);
         Client.setKey('leftclick', false);
-        Client.setKey('rightclick', false);
+        holdUse(false);
     }
 
     fightTarget(target) {

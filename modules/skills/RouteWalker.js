@@ -3,7 +3,8 @@ import { Vec3d } from '../../utils/Constants';
 import { isAtEtherwarpLanding } from '../../utils/Etherwarp';
 import { calculateAbsoluteAngles, getDistanceToPlayer } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { setItemSlot, useItem } from '../../utils/player/Actions';
+import { findItemInHotbar } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { getVisiblePoint } from '../../utils/Raytrace';
@@ -239,7 +240,7 @@ class RouteWalkerer extends ModuleBase {
                             Rotations.onComplete(() => {
                                 ScheduleTask(7, () => {
                                     if (this.enabled && clickToken === this.etherwarpClickToken && this.etherwarpReady && this.currentIndex === expectedIndex)
-                                        Client.rightClick();
+                                        useItem();
                                 });
                             });
                             this.etherwarpReady = true;

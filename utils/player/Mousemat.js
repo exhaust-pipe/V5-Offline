@@ -1,7 +1,7 @@
+import { closeScreen, ensureHeldSlot, setItemSlot, useItem } from './Actions';
 import { ScheduleTask } from '../ScheduleTask';
 import { setSignLine } from '../Sign';
-import { expectGui } from './ExpectedActions';
-import { ensureHeldSlot, findItemInHotbar, setItemSlot } from './Inventory';
+import { findItemInHotbar } from './Inventory';
 import { farmingDelays } from '../../modules/farming/FarmingDelays';
 
 const CLICK_COOLDOWN_MS = 3_050;
@@ -71,8 +71,7 @@ class MousematController {
             if (this.rotation !== rotation) return;
 
             rotation.waitingForSign = true;
-            expectGui('SignEditScreen', () => this.rotation === rotation);
-            Client.rightClick();
+            useItem(() => this.rotation === rotation, 'SignEditScreen');
         });
         return true;
     }
@@ -138,7 +137,7 @@ class MousematController {
         rotation.waitingForClose = true;
         setSignLine(1, rotation.yaw);
         setSignLine(4, rotation.pitch);
-        Client.currentGui.close();
+        closeScreen();
     }
 
     snap(rotation, delay = 0) {

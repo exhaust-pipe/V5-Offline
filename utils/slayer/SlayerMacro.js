@@ -1,22 +1,25 @@
+import {
+    ABIPHONE_MENU,
+    clickMenuSlot,
+    clickSlot,
+    closeInventory,
+    ensureHeldSlot,
+    findPhoneSlot,
+    holdUse,
+    openInventory,
+    sendCommand,
+    swapInventoryStep,
+    useAbiphone,
+    useItem,
+} from '../player/Actions';
 import { OverlayManager } from '../../gui/OverlayUtils';
 import { isDirectExit, resetMacroIntensity, updateMacroIntensity } from '../MacroIntensity';
 import { ModuleBase } from '../ModuleBase';
 import { finiteNumber } from '../NumberUtils';
 import { ClientboundBlockUpdatePacket, ClientboundSectionBlocksUpdatePacket, ClientboundSetActionBarTextPacket } from '../Packets';
 import Pathfinder from '../pathfinder/PathFinder';
-import { expectGui, protectedHotbarSlots } from '../player/ExpectedActions';
 import { GuiStability } from '../player/GuiStability';
-import {
-    clickSlot,
-    closeInventory,
-    ensureHeldSlot,
-    findFirstItem,
-    findItemInHotbar,
-    findPhoneSlot,
-    getGuiName,
-    openInventory,
-    toolId,
-} from '../player/Inventory';
+import { findFirstItem, findItemInHotbar, getGuiName, toolId } from '../player/Inventory';
 import { Rotations } from '../player/Rotations';
 import { getLobbyId } from '../player/ServerInfo';
 import { getArea, resetAreaCache } from '../TabListUtils';
@@ -78,7 +81,6 @@ const cleanLabel = (value) =>
 const InventoryScreen = net.minecraft.client.gui.screens.inventory.InventoryScreen;
 const SLAYER_MENU = /^(?:slayer|maddox(?: the slayer)?)$/i;
 const isSlayerMenu = (title) => SLAYER_MENU.test(cleanLabel(title));
-const ABIPHONE_MENU = /\babiphone\b/i;
 const MADDOX_CONTACT = /^maddox(?: the slayer)?(?:\s*\[[^\]]+\])?[^a-z0-9]*$/i;
 const PLAYER_PROFILE = /^(\w{1,16})'s Profile$/;
 
@@ -96,6 +98,7 @@ export class SlayerMacro extends ModuleBase {
             tooltip: config.tooltip || 'Start with the module keybind. Select a weapon slot and a way to call Maddox.',
             autoDisableOnWorldUnload: false,
             isMacro: true,
+            protectedHotbarSlots: (module) => module.weapons?.map((weapon) => weapon.slot) ?? [],
         });
         this.bindToggleKey();
         this.config = config;
@@ -465,12 +468,8 @@ export class SlayerMacro extends ModuleBase {
         Client.stopMovement();
         Client.setKey('sprint', false);
         Client.setKey('leftclick', false);
-        Client.setKey('rightclick', false);
+        holdUse(false);
         Rotations.stop();
-    }
-
-    getProtectedHotbarSlots() {
-        return this.weapons ? this.weapons.map((weapon) => weapon.slot) : [];
     }
 
     checkWeaponChange() {
@@ -705,7 +704,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     warpTo(command) {
-        ChatLib.command(command);
+        sendCommand(command);
         this.transition(STATES.ISLAND, 3000);
     }
 
@@ -865,11 +864,12 @@ export class SlayerMacro extends ModuleBase {
     }
 
     click(entry, nextState, button = 'LEFT') {
-        if (nextState === STATES.PHONE) expectGui(ABIPHONE_MENU, this);
-        else if (nextState === STATES.SLAYER || nextState === STATES.CLAIM) expectGui(isSlayerMenu, this);
-        else if (nextState === STATES.TIERS) expectGui((title) => cleanLabel(title) === this.config.boss, this);
-        else if (nextState === STATES.CANCEL || nextState === STATES.CONFIRM) expectGui((title) => cleanLabel(title) === 'Confirm', this);
-        if (clickSlot(entry.slot, false, button)) this.transition(nextState, 0, true);
+        let menu = null;
+        if (nextState === STATES.PHONE) menu = ABIPHONE_MENU;
+        else if (nextState === STATES.SLAYER || nextState === STATES.CLAIM) menu = isSlayerMenu;
+        else if (nextState === STATES.TIERS) menu = (title) => cleanLabel(title) === this.config.boss;
+        else if (nextState === STATES.CANCEL || nextState === STATES.CONFIRM) menu = (title) => cleanLabel(title) === 'Confirm';
+        if (clickMenuSlot(entry.slot, this, menu, false, button)) this.transition(nextState, 0, true);
     }
 
     beginMenu(click = false) {
@@ -927,7 +927,8 @@ export class SlayerMacro extends ModuleBase {
         const container = Player.getContainer();
         if (!container) return;
         const carried = mc.player.containerMenu.getCarried();
-        if (!swap.phase && swap.step < 2 && protectedHotbarSlots().has(swap.target - 36)) return this.fail('Another macro needs the selected phone slot.');
+        const backpack = swap.phase ? swap.target : swap.source;
+        const hotbar = swap.phase ? swap.source : swap.target;
         if (swap.step === 0) {
             if (!carried.isEmpty()) return this.fail('Clear the inventory cursor before moving the phone.');
             if (!this.isPhone(container.getStackInSlot(swap.source))) return this.fail('The phone moved out of its inventory slot.');
@@ -935,28 +936,18 @@ export class SlayerMacro extends ModuleBase {
             const itemName = displaced && clean(displaced.getName());
             if (swap.phase && itemName !== swap.itemName) return this.fail('The item swapped with the phone moved. Check your hotbar.');
             swap.itemName = itemName;
-            if (clickSlot(swap.source)) {
-                swap.step = 1;
-                this.defer(0, true);
-            }
-            return;
-        }
-        if (swap.step === 1) {
+        } else if (swap.step === 1) {
             if (!this.isPhone(Item.fromMC(carried))) return;
-            if (clickSlot(swap.target)) {
-                swap.step = 2;
-                this.defer(0, true);
-            }
-            return;
+        } else {
+            if (!this.isPhone(container.getStackInSlot(swap.target))) return;
+            if (swap.step === 3 && !carried.isEmpty()) return;
         }
-        if (!this.isPhone(container.getStackInSlot(swap.target))) return;
-        if (!carried.isEmpty()) {
-            if (swap.step === 3) return;
-            if (container.getStackInSlot(swap.source)) return this.fail('The original phone slot is occupied; cannot finish the swap.');
-            if (clickSlot(swap.source)) {
-                swap.step = 3;
-                this.defer(0, true);
+        if (swap.step < 2 || !carried.isEmpty()) {
+            if (!swapInventoryStep(backpack, hotbar, swap.step, !!swap.phase, this.callMethod)) {
+                return this.fail('Could not move the phone safely. Check your inventory before continuing.');
             }
+            swap.step++;
+            this.defer(0, true);
             return;
         }
 
@@ -1006,8 +997,7 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         if (this.callMethod === '/call') {
-            expectGui(isSlayerMenu, this);
-            ChatLib.command('call maddox');
+            sendCommand('call maddox', this, isSlayerMenu);
             this.transition(STATES.SLAYER, 0, true);
             return;
         }
@@ -1024,8 +1014,9 @@ export class SlayerMacro extends ModuleBase {
             this.defer(0, true);
             return;
         }
-        expectGui(this.callMethod === 'Abiphone' ? ABIPHONE_MENU : isSlayerMenu, this);
-        Client.rightClick();
+        if (this.callMethod === 'Abiphone') {
+            if (!useAbiphone(this, slot)) return this.fail('Abiphone moved out of the selected slot.');
+        } else useItem(this, isSlayerMenu);
         this.transition(this.callMethod === 'Abiphone' ? STATES.PHONE : STATES.SLAYER, 0, true);
     }
 

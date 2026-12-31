@@ -1,6 +1,5 @@
-import { expectGui } from './player/ExpectedActions';
-import { clickSlot, closeInventory, getGuiName } from './player/Inventory';
-import { clickTradeSlot } from './player/TradeSync';
+import { clickMenuSlot, clickTradeSlot, closeInventory, closeScreen, openMenu, sendCommand } from './player/Actions';
+import { getGuiName } from './player/Inventory';
 import { setSignLine } from './Sign';
 import { farmingDelays } from '../modules/farming/FarmingDelays';
 
@@ -29,8 +28,7 @@ class BazaarUtil {
         this.maxPrice = Number(maxPrice);
         this.callback = callback;
         this.isBuying = () => this.callback === callback && this.state !== 'idle';
-        expectGui(/\bBazaar\b/i, this.isBuying);
-        ChatLib.command(`bz ${itemName}`);
+        sendCommand(`bz ${itemName}`, this.isBuying);
         this.setState('bazaar');
         return true;
     }
@@ -48,8 +46,7 @@ class BazaarUtil {
                 if (!this.clean(getGuiName()).includes('bazaar')) return;
                 const slot = this.findSlot(this.itemName, 10, 42);
                 if (slot === -1) return;
-                expectGui((title) => this.clean(title).includes(this.itemName), this.isBuying);
-                if (!clickSlot(slot)) return this.finish(false);
+                if (!clickMenuSlot(slot, this.isBuying, (title) => this.clean(title).includes(this.itemName))) return this.finish(false);
                 this.setState('buy instantly');
                 return;
             }
@@ -60,8 +57,7 @@ class BazaarUtil {
             case 'sign':
                 if (!this.isSignOpen()) return;
                 setSignLine(1, this.amount);
-                expectGui(/\b(?:Confirm Instant Buy|Buy Instantly|Instant Buy)\b/i, this.isBuying);
-                Client.currentGui.close();
+                openMenu(this.isBuying, /\b(?:Confirm Instant Buy|Buy Instantly|Instant Buy)\b/i, closeScreen);
                 this.setState('confirm amount');
                 return;
             case 'confirm amount': {
@@ -92,8 +88,7 @@ class BazaarUtil {
     clickNamed(name, nextState, menu) {
         const slot = this.findSlot(name);
         if (slot === -1) return false;
-        expectGui(menu, this.isBuying);
-        if (!clickSlot(slot)) return false;
+        if (!clickMenuSlot(slot, this.isBuying, menu)) return false;
         this.setState(nextState);
         return true;
     }

@@ -5,6 +5,7 @@ import { getDebuff } from '../../utils/MiningUtils';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Veins } from './GlaciteData';
@@ -175,7 +176,7 @@ class TunnelsMiner extends ModuleBase {
         this.waitingForCold = true;
         this.stopAll();
         this.message(`&eCold exceeded ${this.coldThreshold}, warping to camp...`);
-        ChatLib.command('warp camp');
+        sendCommand('warp camp');
         return true;
     }
 

@@ -2,8 +2,8 @@ import { ArmorStandEntity, MCHand, Vec3d } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { area, getLoadedEntity } from '../../utils/Utils';
 import { ServerboundInteractPacket } from '../../utils/Packets';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { clickSlot, closeInventory, openMenu } from '../../utils/player/Actions';
+import { getGuiName } from '../../utils/player/Inventory';
 
 class MinionCollector extends ModuleBase {
     constructor() {
@@ -67,8 +67,7 @@ class MinionCollector extends ModuleBase {
             if (!key) continue;
 
             this.pendingMinion = { uuid, key, at: Date.now() };
-            expectGui(/\bMinion\b/i, this);
-            this.rightClickMinion(entity);
+            openMenu(this, /\bMinion\b/i, () => this.rightClickMinion(entity));
             return;
         }
     }

@@ -1,6 +1,5 @@
-import { expectGui } from '../../../utils/player/ExpectedActions';
-import { clickTradeSlot } from '../../../utils/player/TradeSync';
-import { clickSlot, closeInventory, findFirstItem, getGuiName } from '../../../utils/player/Inventory';
+import { clickMenuSlot, clickTradeSlot, closeInventory, sendCommand } from '../../../utils/player/Actions';
+import { findFirstItem, getGuiName } from '../../../utils/player/Inventory';
 import { farmingDelays } from '../FarmingDelays';
 
 const TARGETS = [
@@ -55,8 +54,7 @@ class AutoSell {
         switch (this.state) {
             case 'trades': {
                 if (getGuiName() !== 'Trades') {
-                    expectGui(/^Trades$/i, () => this.state === 'trades');
-                    ChatLib.command('trades');
+                    sendCommand('trades', () => this.state === 'trades');
                     this.nextActionAt = Date.now() + 1000;
                     return;
                 }
@@ -87,16 +85,14 @@ class AutoSell {
                         .toLowerCase()
                         .includes('bazaar')
                 ) {
-                    expectGui(/\bBazaar\b/i, () => this.state === 'bazaar');
-                    ChatLib.command('bz');
+                    sendCommand('bz', () => this.state === 'bazaar');
                     this.nextActionAt = Date.now() + 1000;
                     return;
                 }
 
                 const slot = findFirstItem(Player.getContainer(), 'Sell Inventory Now');
                 if (slot < 0) return;
-                expectGui(/\b(?:Confirm (?:Instant )?Sell|Sell Inventory|Selling whole inventory)\b/i, () => !!this.state);
-                if (!clickSlot(slot)) return;
+                if (!clickMenuSlot(slot, () => !!this.state, /\b(?:Confirm (?:Instant )?Sell|Sell Inventory|Selling whole inventory)\b/i)) return;
                 this.state = 'selling whole inventory';
                 this.nextActionAt = Date.now() + farmingDelays.random('bazaarAction');
                 return;

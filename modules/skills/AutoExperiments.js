@@ -1,7 +1,6 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { DataComponents } from '../../utils/Constants';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory } from '../../utils/player/Inventory';
+import { clickMenuSlot, clickSlot, closeInventory, openMenu, useItem } from '../../utils/player/Actions';
 
 const SLOTS = {
     CHRONOMATRON: 29,
@@ -209,8 +208,7 @@ class AutoExperiments extends ModuleBase {
             this.ultraPatternCaptured = true;
             this.clicks = 0;
             if (this.ultrasequencerOrder.size > maxDepth) {
-                expectGui(/^Experiment Over$/, this);
-                closeInventory();
+                openMenu(this, /^Experiment Over$/, closeInventory);
             }
         }
 
@@ -232,8 +230,7 @@ class AutoExperiments extends ModuleBase {
         const expectedLen = Math.min(maxDepth, guiRound || this.chronomatronOrder.length + 1);
 
         if (guiRound && guiRound - 1 === maxDepth) {
-            expectGui(/^Experiment Over$/, this);
-            closeInventory();
+            openMenu(this, /^Experiment Over$/, closeInventory);
         }
 
         if (control.isClock && this.chronomatronOrder.length < expectedLen) {
@@ -261,8 +258,7 @@ class AutoExperiments extends ModuleBase {
 
     handleSuperpairs(items) {
         if (ChatLib.removeFormatting(items[4]?.getName() ?? '') === 'Remaining Clicks: 0') {
-            expectGui(/^Superpairs Rewards$/, this);
-            return closeInventory();
+            return openMenu(this, /^Superpairs Rewards$/, closeInventory);
         }
 
         // Read the backing inventory: SkyHanni replaces getItem() results with remembered cards.
@@ -277,9 +273,7 @@ class AutoExperiments extends ModuleBase {
             (item, slot) => slot >= 9 && slot <= 44 && this.getLoreLines(item).some((line) => line.includes('Click any to proceed!'))
         );
         if (proceedSlot !== -1) {
-            if (Date.now() - this.lastClickTime >= Math.max(this.actionDelay, 1000) && this._clickSlot(proceedSlot)) {
-                expectGui(/^Superpairs Rewards$/, this);
-            }
+            if (Date.now() - this.lastClickTime >= Math.max(this.actionDelay, 1000)) this._clickSlot(proceedSlot, 'MIDDLE', /^Superpairs Rewards$/);
             return;
         }
 
@@ -387,8 +381,7 @@ class AutoExperiments extends ModuleBase {
             this.lastClickTime = Date.now();
         } else {
             this.message('&aReopening Experimentation Table...');
-            expectGui(/^Experimentation Table$/, this);
-            Client.rightClick();
+            useItem(this, /^Experimentation Table$/);
             this.ultrasequencerOrder.clear();
             this.chronomatronOrder = [];
             this.ultraPatternCaptured = false;
@@ -445,7 +438,7 @@ class AutoExperiments extends ModuleBase {
             const lastLine = loreLines[loreLines.length - 1];
 
             if (lastLine && lastLine.includes('Click to play!')) {
-                return this._clickSlot(slot);
+                return this._clickSlot(slot, 'MIDDLE', /^Superpairs \(/);
             }
 
             if (lastLine && lastLine.includes('Not enough experience!')) {
@@ -508,15 +501,13 @@ class AutoExperiments extends ModuleBase {
         this.message(message);
     }
 
-    _clickSlot(slot, clickType = 'MIDDLE') {
-        if (clickSlot(slot, false, clickType)) {
-            if (this.state === STATES.DECIDING && slot !== SLOTS.RENEW) {
-                expectGui(slot === SLOTS.BOTTLE_MENU ? /^Bottles of Enchanting$/ : /^(?:Chronomatron|Ultrasequencer|Superpairs) (?:Stakes$|\()/, this);
-            }
-            this.lastClickTime = Date.now();
-            return true;
+    _clickSlot(slot, clickType = 'MIDDLE', menu = null) {
+        if (!menu && this.state === STATES.DECIDING && slot !== SLOTS.RENEW) {
+            menu = slot === SLOTS.BOTTLE_MENU ? /^Bottles of Enchanting$/ : /^(?:Chronomatron|Ultrasequencer|Superpairs) (?:Stakes$|\()/;
         }
-        return false;
+        const clicked = menu ? clickMenuSlot(slot, this, menu, false, clickType) : clickSlot(slot, false, clickType);
+        if (clicked) this.lastClickTime = Date.now();
+        return clicked;
     }
 
     canClick() {

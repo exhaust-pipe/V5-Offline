@@ -84,7 +84,7 @@ class TeleportFailsafe extends Failsafe {
                 FailsafeUtils.reportTrigger({
                     runs,
                     type: 'TP',
-                    reason: 'Null teleport packet received. No action required.',
+                    reason: `Null teleport packet received at ${toX}, ${toY}, ${toZ}. No action required.`,
                     infoOnly: true,
                     details: { isNullPacket: true, toX, toY, toZ },
                 })

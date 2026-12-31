@@ -1,12 +1,13 @@
 import { FastEtherwarp } from './FastEtherwarp';
 import { distanceToPlayerPoint, fastDistance } from './Math';
 import Pathfinder from './pathfinder/PathFinder';
-import { expectGui, protectedHotbarSlots } from './player/ExpectedActions';
-import { clickSlot, closeInventory, findFirstItem, findItemInHotbar, findPhoneSlot, getGuiName, openInventory, setItemSlot } from './player/Inventory';
+import { clickMenuSlot, closeInventory, findPhoneSlot, openInventory, openMenu, setItemSlot, swapInventoryStep, useAbiphone, useItem } from './player/Actions';
+import { findFirstItem, findItemInHotbar, getGuiName } from './player/Inventory';
 import { GuiStability } from './player/GuiStability';
 import { Rotations } from './player/Rotations';
 
 const NPC_INTERACTION_RETRY_DELAYS_MS = [3000, 5000, 10000];
+const COMMISSIONS_MENU = /^Commissions$/;
 const NPC_INTERACTION_FINAL_TIMEOUT_MS = 10000;
 const NPC_INTERACTION_DISTANCE = 3;
 const GUI_LOAD_TIMEOUT_MS = 10000;
@@ -113,10 +114,6 @@ export class CommissionClaimer {
             return this.onClaimFailed('The inventory closed or changed while moving the Abiphone.');
         }
 
-        if (['SWAP_ABIPHONE_1', 'SWAP_ABIPHONE_2'].includes(this.setupState) && protectedHotbarSlots().has(this.setupTargetHotbarSlot)) {
-            return this.onClaimFailed('Another macro needs the selected Abiphone slot. Check your inventory before continuing.');
-        }
-
         switch (this.setupState) {
             case 'FIND_METHOD': {
                 const pigeonSlot = findItemInHotbar('Royal Pigeon');
@@ -165,7 +162,8 @@ export class CommissionClaimer {
 
             case 'WAIT_PLAYER_INV_SWAP':
                 if (Client.isInGui()) {
-                    this.setupState = 'SWAP_ABIPHONE_1';
+                    this.swapStep = 0;
+                    this.setupState = 'SWAP_ABIPHONE';
                     this.setupWaitTicks = 5;
                 } else {
                     this.setupState = 'OPEN_PLAYER_INV_SWAP';
@@ -173,23 +171,16 @@ export class CommissionClaimer {
                 }
                 return;
 
-            case 'SWAP_ABIPHONE_1':
-                clickSlot(this.setupOriginalAbiphoneSlot);
-                this.setupState = 'SWAP_ABIPHONE_2';
+            case 'SWAP_ABIPHONE':
+            case 'RESTORE_ABIPHONE': {
+                const restoring = this.setupState === 'RESTORE_ABIPHONE';
+                if (!swapInventoryStep(this.setupOriginalAbiphoneSlot, 36 + this.setupTargetHotbarSlot, this.swapStep, restoring)) {
+                    return this.onClaimFailed('Could not move the Abiphone safely. Check your inventory before continuing.');
+                }
+                if (++this.swapStep === 3) this.setupState = restoring ? 'CLOSE_PLAYER_INV_RESTORE' : 'CLOSE_PLAYER_INV_SWAP';
                 this.setupWaitTicks = 5;
                 return;
-
-            case 'SWAP_ABIPHONE_2':
-                clickSlot(36 + this.setupTargetHotbarSlot);
-                this.setupState = 'SWAP_ABIPHONE_3';
-                this.setupWaitTicks = 5;
-                return;
-
-            case 'SWAP_ABIPHONE_3':
-                clickSlot(this.setupOriginalAbiphoneSlot);
-                this.setupState = 'CLOSE_PLAYER_INV_SWAP';
-                this.setupWaitTicks = 5;
-                return;
+            }
 
             case 'CLOSE_PLAYER_INV_SWAP':
                 this.swapScreen = null;
@@ -211,8 +202,7 @@ export class CommissionClaimer {
                     this.setupWaitTicks = 3;
                     return;
                 }
-                expectGui(/\bAbiphone\b/i, this.owner);
-                Client.rightClick();
+                if (!useAbiphone(this.owner, this.abiphoneSlot)) return this.onClaimFailed('Abiphone moved out of the selected slot.');
                 this.registerSetupAbiphoneOpenAttempt();
                 this.setupState = 'SELECT_CONTACT';
                 return;
@@ -252,30 +242,13 @@ export class CommissionClaimer {
 
             case 'WAIT_PLAYER_INV_RESTORE':
                 if (Client.isInGui()) {
-                    this.setupState = 'RESTORE_ABIPHONE_1';
+                    this.swapStep = 0;
+                    this.setupState = 'RESTORE_ABIPHONE';
                     this.setupWaitTicks = 5;
                 } else {
                     this.setupState = 'OPEN_PLAYER_INV_RESTORE';
                     this.setupWaitTicks = 5;
                 }
-                return;
-
-            case 'RESTORE_ABIPHONE_1':
-                clickSlot(this.setupOriginalAbiphoneSlot);
-                this.setupState = 'RESTORE_ABIPHONE_2';
-                this.setupWaitTicks = 5;
-                return;
-
-            case 'RESTORE_ABIPHONE_2':
-                clickSlot(36 + this.setupTargetHotbarSlot);
-                this.setupState = 'RESTORE_ABIPHONE_3';
-                this.setupWaitTicks = 5;
-                return;
-
-            case 'RESTORE_ABIPHONE_3':
-                clickSlot(this.setupOriginalAbiphoneSlot);
-                this.setupState = 'CLOSE_PLAYER_INV_RESTORE';
-                this.setupWaitTicks = 5;
                 return;
 
             case 'CLOSE_PLAYER_INV_RESTORE': {
@@ -423,8 +396,7 @@ export class CommissionClaimer {
             return;
         }
 
-        expectGui(/^Commissions$/, this.owner);
-        Client.rightClick();
+        useItem(this.owner, COMMISSIONS_MENU);
         this.registerPigeonOpenAttempt();
     }
 
@@ -486,8 +458,7 @@ export class CommissionClaimer {
                     return;
                 }
 
-                expectGui(/\bAbiphone\b/i, this.owner);
-                Client.rightClick();
+                if (!useAbiphone(this.owner, this.abiphoneSlot)) return this.onClaimFailed('Abiphone moved out of the selected slot.');
                 this.registerAbiphoneOpenAttempt();
                 return;
             }
@@ -503,10 +474,7 @@ export class CommissionClaimer {
 
             this.resetAbiphoneOpenRetry();
 
-            if (clickSlot(contactSlot, false, 'LEFT')) {
-                expectGui(/^Commissions$/, this.owner);
-                this.registerAbiphoneContactAttempt();
-            }
+            if (clickMenuSlot(contactSlot, this.owner, COMMISSIONS_MENU)) this.registerAbiphoneContactAttempt();
             return;
         }
 
@@ -532,8 +500,7 @@ export class CommissionClaimer {
             return;
         }
 
-        expectGui(/\bAbiphone\b/i, this.owner);
-        Client.rightClick();
+        if (!useAbiphone(this.owner, this.abiphoneSlot)) return this.onClaimFailed('Abiphone moved out of the selected slot.');
         this.registerAbiphoneOpenAttempt();
     }
 
@@ -598,8 +565,7 @@ export class CommissionClaimer {
                     return;
                 }
 
-                expectGui(/^Commissions$/, this.owner);
-                Client.leftClick();
+                openMenu(this.owner, COMMISSIONS_MENU, () => Client.leftClick());
                 this.registerNpcClickAttempt();
             });
         }
@@ -656,7 +622,7 @@ export class CommissionClaimer {
 
                 const nextCompletedSlot = findCompletedCommissionSlot(container);
                 if (nextCompletedSlot !== -1) {
-                    if (clickSlot(nextCompletedSlot, false)) this.registerCommissionClaimAttempt(nextCompletedSlot);
+                    this.claimCommission(nextCompletedSlot);
                     return;
                 }
 
@@ -680,13 +646,13 @@ export class CommissionClaimer {
                 return;
             }
 
-            if (clickSlot(this.commissionClaimSlot, false)) this.registerCommissionClaimAttempt(this.commissionClaimSlot);
+            this.claimCommission(this.commissionClaimSlot);
             return;
         }
 
         const completedSlot = findCompletedCommissionSlot(container);
         if (completedSlot !== -1) {
-            if (clickSlot(completedSlot, false)) this.registerCommissionClaimAttempt(completedSlot);
+            this.claimCommission(completedSlot);
             return;
         }
 
@@ -708,8 +674,8 @@ export class CommissionClaimer {
         this.npcRetryReadyAt = Date.now() + retryDelay;
     }
 
-    registerCommissionClaimAttempt(slot) {
-        expectGui(/^Commissions$/, this.owner);
+    claimCommission(slot) {
+        if (!clickMenuSlot(slot, this.owner, COMMISSIONS_MENU)) return;
         this.guiStability.reset();
         const now = Date.now();
         this.commissionClaimSlot = slot;

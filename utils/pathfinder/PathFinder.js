@@ -1,3 +1,4 @@
+import { sendCommand } from '../player/Actions';
 import { showNotification } from '../../gui/NotificationManager';
 import { Chat } from '../Chat';
 import { BP, Vec3d } from '../Constants';
@@ -943,7 +944,7 @@ class Finder {
         if (!this.warpCommandIssued) {
             this.warpCommandIssued = true;
             this.warpLastAttemptAt = Date.now();
-            ChatLib.command(`warp ${warpName}`);
+            sendCommand(`warp ${warpName}`);
             return;
         }
 
@@ -960,7 +961,7 @@ class Finder {
         this.warpRetryCount++;
         this.warpCommandIssued = true;
         this.warpLastAttemptAt = now;
-        ChatLib.command(`warp ${warpName}`);
+        sendCommand(`warp ${warpName}`);
         return;
     }
 

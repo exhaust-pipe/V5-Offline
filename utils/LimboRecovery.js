@@ -1,3 +1,4 @@
+import { sendCommand } from './player/Actions';
 import { Chat } from './Chat';
 import { GameState } from './GameState';
 import { MacroState } from './MacroState';
@@ -51,10 +52,10 @@ registerSkyblockEvent('limbo', () => {
 
     ScheduleTask(Utils.randomInt(100, 200), () => {
         if (!ready()) return;
-        if (!Utils.isSkyblock()) ChatLib.command('leave');
+        if (!Utils.isSkyblock()) sendCommand('leave');
         ScheduleTask(Utils.randomInt(1000, 1200), () => {
             if (!ready()) return;
-            if (!Utils.isSkyblock()) ChatLib.command('play skyblock');
+            if (!Utils.isSkyblock()) sendCommand('play skyblock');
             ScheduleTask(200, () => {
                 if (!ready()) return;
                 recovery = null;

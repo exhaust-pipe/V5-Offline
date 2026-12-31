@@ -1,5 +1,6 @@
+import { clickSlot } from '../../utils/player/Actions';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickSlot, getGuiName } from '../../utils/player/Inventory';
+import { getGuiName } from '../../utils/player/Inventory';
 
 const TERMINALS = [
     ['RED', -69, 65, -63],

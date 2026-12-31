@@ -2,6 +2,7 @@ import { OverlayManager } from '../../gui/OverlayUtils';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getModuleElapsedMs } from '../../utils/MacroState';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
+import { sendCommand } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 
@@ -289,13 +290,13 @@ class MudwormMacro extends ModuleBase {
             if (remainingMs > 0) return this.scheduleTask(Math.ceil(remainingMs / 50), runHubWarp);
 
             this.waitingForHubWorld = true;
-            ChatLib.command('warp hub');
+            sendCommand('warp hub');
             ScheduleTask(100, () => {
                 if (!this.enabled || token !== this.rewarpToken) return;
                 this.waitingForHubWorld = false;
                 this.waitingForGalateaWorld = true;
                 this.lastGalateaWarpAt = Date.now();
-                ChatLib.command(`warp ${destination}`);
+                sendCommand(`warp ${destination}`);
             });
         };
         runHubWarp();

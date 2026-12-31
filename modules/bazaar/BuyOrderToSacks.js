@@ -2,8 +2,8 @@ import { BazaarMacro } from '../../utils/BazaarMacro';
 import { CANCEL_REQUIRES_CLAIM, clean, findBazaarSlot, lore, marketItem, number, sacksFull, sameOrder, skyblockItemId } from '../../utils/BazaarOrders';
 import { MacroState } from '../../utils/MacroState';
 import { regrab, ungrab } from '../../utils/Ungrab';
-import { recordBazaarProgress } from '../../utils/player/ExpectedActions';
-import { closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { closeInventory, recordBazaarProgress } from '../../utils/player/Actions';
+import { getGuiName } from '../../utils/player/Inventory';
 
 const CLAIM_RECHECK_DELAY = 2_000;
 const MAX_STALLED_CLAIMS = 3;

@@ -1,7 +1,7 @@
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { chat } from '../../../utils/Chat';
-import { expectGui } from '../../../utils/player/ExpectedActions';
-import { clickItem, closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../../utils/player/Inventory';
+import { clickItem, closeInventory, openMenu, sendCommand, setItemSlot, useAbiphone } from '../../../utils/player/Actions';
+import { findItemInHotbar, getGuiName } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
 import { isLoadedEntity } from '../../../utils/Utils';
@@ -43,6 +43,7 @@ class PhilipMacro {
                 this.stop();
                 return false;
             }
+            this.phoneSlot = slot;
             this.transition(STATES.USING_ABIPHONE, 250);
             setItemSlot(
                 slot,
@@ -55,9 +56,12 @@ class PhilipMacro {
     }
 
     callPhilip() {
-        expectGui(PHILIP_MENU, () => this.running);
-        ChatLib.command('call Philip');
+        sendCommand('call Philip', () => this.running, PHILIP_MENU);
         this.transition(STATES.OPENING, 2500);
+    }
+
+    openPhilip(action) {
+        return openMenu(() => this.running, PHILIP_MENU, action);
     }
 
     tick() {
@@ -79,15 +83,12 @@ class PhilipMacro {
                 this.approach();
                 break;
             case STATES.USING_ABIPHONE:
-                expectGui(/\bAbiphone\b/i, () => this.running);
-                Client.rightClick();
+                if (!useAbiphone(() => this.running, this.phoneSlot)) return this.stop();
                 this.transition(STATES.SELECTING_PHILIP, 2500);
                 break;
             case STATES.SELECTING_PHILIP:
-                if (getGuiName()?.includes('Abiphone')) {
-                    expectGui(PHILIP_MENU, () => this.running);
-                    if (clickItem('Philip', false, 'LEFT')) return this.transition(STATES.OPENING, 2500);
-                }
+                if (getGuiName()?.includes('Abiphone') && this.openPhilip(() => clickItem('Philip', false, 'LEFT')))
+                    return this.transition(STATES.OPENING, 2500);
                 this.retry();
                 break;
             case STATES.EMPTYING:
@@ -155,8 +156,7 @@ class PhilipMacro {
             this.guardStep(() => {
                 if (Client.isInGui()) return;
                 if (!isLoadedEntity(philip) || philip.distanceTo(Player.getX(), Player.getY(), Player.getZ()) > INTERACT_DISTANCE) return this.retry();
-                expectGui(PHILIP_MENU, () => this.running);
-                Client.leftClick();
+                this.openPhilip(() => Client.leftClick());
             })
         );
     }

@@ -1,6 +1,6 @@
 import { ModuleBase } from '../../utils/ModuleBase';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { clickSlot, closeScreen, setItemSlot, useItem } from '../../utils/player/Actions';
+import { findItemInHotbar, getGuiName } from '../../utils/player/Inventory';
 import { regrab, ungrab } from '../../utils/Ungrab';
 class JerryBoxMacro extends ModuleBase {
     constructor() {
@@ -66,12 +66,11 @@ class JerryBoxMacro extends ModuleBase {
                             return this.setState(this.STATES.CLICK_BUTTON);
                         }
                         // Not Jerry Box GUI – close and retry
-                        Client.currentGui?.close();
+                        closeScreen();
                         this.setState(this.STATES.RIGHT_CLICK);
                         return;
                     }
-                    expectGui(/Open a Jerry Box/i, this);
-                    Client.rightClick();
+                    useItem(this, /Open a Jerry Box/i);
                     this.waitLeft = this.guiWaitMax;
                     this.setState(this.STATES.CLICK_BUTTON);
                     break;
@@ -95,7 +94,7 @@ class JerryBoxMacro extends ModuleBase {
 
                 case this.STATES.CLOSE_GUI:
                     if (Client.isInGui() && !Client.isInChat()) {
-                        Client.currentGui?.close();
+                        closeScreen();
                     }
                     this.setState(this.STATES.RIGHT_CLICK);
                     break;

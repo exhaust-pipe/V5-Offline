@@ -1,4 +1,5 @@
 // vibecoded slop! but it works okay.
+import { ensureHeldSlot } from '../../utils/player/Actions';
 import { BP, Direction } from '../../utils/Constants';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
@@ -9,7 +10,7 @@ import { getArea } from '../../utils/TabListUtils';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { Nuker } from './Nuker';
 import { refuel, reportMissingRefuelTool, hasMaxGreatExplorer } from '../../utils/MiningUtils';
-import { ensureHeldSlot, toolId } from '../../utils/player/Inventory';
+import { toolId } from '../../utils/player/Inventory';
 import { observeBlockUpdates } from '../../failsafes/BlockUpdates';
 import { ServerboundPlayerActionPacket, ServerboundPlayerActionPacket$Action } from '../../utils/Packets';
 
@@ -28,6 +29,7 @@ class PowderNuker extends ModuleBase {
             subcategory: 'Mining',
             description: 'Nukes hardstone along bounded rows, detouring around gemstones.',
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.refueling?.toolSlot ?? Nuker.requiredTool?.slot],
             autoDisableOnWorldUnload: true,
         });
         this.bindToggleKey();
@@ -101,11 +103,6 @@ class PowderNuker extends ModuleBase {
             z <= maxZ - margin &&
             !(x >= 472 - margin && x <= 554 + margin && z >= 472 - margin && z <= 554 + margin)
         );
-    }
-
-    getProtectedHotbarSlots() {
-        const slot = this.refueling?.toolSlot ?? Nuker.requiredTool?.slot;
-        return slot == null ? [] : [slot];
     }
 
     onFailsafeTrigger(event) {

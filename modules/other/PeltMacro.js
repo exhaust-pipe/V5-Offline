@@ -1,16 +1,16 @@
 import { OverlayManager } from '../../gui/OverlayUtils';
-import { ClipContext, MCHand, Vec3d } from '../../utils/Constants';
+import { ClipContext, Vec3d } from '../../utils/Constants';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { getModuleActiveHours } from '../../utils/MacroState';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ServerboundUseItemPacket } from '../../utils/Packets';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { destroyPathExecutor } from '../../utils/pathfinder/PathExecutor';
 import { angleToPlayer, fastDistance, formatRoundedNumber } from '../../utils/Math';
 import { area, isLoadedEntity } from '../../utils/Utils';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { sendCommand, setItemSlot, useItem, useItemAt } from '../../utils/player/Actions';
+import { findItemInHotbar } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { applyToPlayer } from '../../utils/player/RotationGCD';
 import { PeltQOLModule } from './PeltQOL';
@@ -640,7 +640,7 @@ class PeltMacro extends ModuleBase {
 
         this.status = `Warp Trap -> ${target.name}`;
         this.stopMovement();
-        ChatLib.command('warp trap');
+        sendCommand('warp trap');
     }
 
     handleTravelTick() {
@@ -683,7 +683,7 @@ class PeltMacro extends ModuleBase {
             const pitch = Player.getPitch();
             if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
 
-            Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
+            useItemAt(yaw, pitch);
             if (isLast && this.travelState?.sequenceToken === token) {
                 this.travelState.routeCompletedAt = Date.now();
             }
@@ -975,11 +975,11 @@ class PeltMacro extends ModuleBase {
         this.resetMobTracking();
         this.lastShotAt = 0;
         this.status = 'Restarting Hunt';
-        if (viaHub) ChatLib.command('warp hub');
+        if (viaHub) sendCommand('warp hub');
 
         const returnToTrapper = () => {
             if (!this.enabled || token !== this.restartToken) return;
-            ChatLib.command('warp trapper');
+            sendCommand('warp trapper');
             const deadline = Date.now() + 10000;
             const callTrevor = () => {
                 if (!this.enabled || token !== this.restartToken) return;
@@ -993,7 +993,7 @@ class PeltMacro extends ModuleBase {
         ScheduleTask(120, () => {
             if (!this.enabled || token !== this.restartToken) return;
             if (area() !== 'unknown') return returnToTrapper();
-            ChatLib.command('play skyblock');
+            sendCommand('play skyblock');
             ScheduleTask(120, returnToTrapper);
         });
     }
@@ -1087,7 +1087,7 @@ class PeltMacro extends ModuleBase {
         if (Date.now() - this.lastShotAt < SHOOT_COOLDOWN_MS) return;
         if (!this.isAimedAt(aimPoint)) return;
 
-        Client.rightClick();
+        useItem();
         this.lastShotAt = Date.now();
         this.mobShots++;
     }

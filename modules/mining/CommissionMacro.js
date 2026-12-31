@@ -9,9 +9,8 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickTradeSlot } from '../../utils/player/TradeSync';
-import { Guis, toolId } from '../../utils/player/Inventory';
+import { clickTradeSlot, closeInventory, sendCommand, setItemSlot } from '../../utils/player/Actions';
+import { getGuiName, toolId } from '../../utils/player/Inventory';
 import { manager } from '../../utils/SkyblockEvents';
 import { TabListUtils } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
@@ -44,6 +43,7 @@ class CommissionMacro extends ModuleBase {
             theme: '#4cdfd2',
             autoDisableOnWorldUnload: false,
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.drill?.slot, module.pickaxe?.slot, module.weapon?.slot],
         });
         this.bindToggleKey();
 
@@ -94,7 +94,7 @@ class CommissionMacro extends ModuleBase {
             delay: (ticks) => this.delay(ticks),
             onClaimsExhausted: (container) => {
                 this.updateCommissionsFromGui(container);
-                Guis.closeInv();
+                closeInventory();
                 this.setState(STATES.WAITING_GUI_CLOSE);
             },
             onPathStart: () => {
@@ -369,10 +369,6 @@ class CommissionMacro extends ModuleBase {
         this.beginClaimMethodSetup();
     }
 
-    getProtectedHotbarSlots() {
-        return [...new Set([this.drill?.slot, this.pickaxe?.slot, this.weapon?.slot])].filter((slot) => slot != null && slot >= 0 && slot <= 8);
-    }
-
     beginClaimMethodSetup() {
         this.claimMethodReady = false;
         this.claimMethod = null;
@@ -580,12 +576,12 @@ class CommissionMacro extends ModuleBase {
         if (area !== 'Dwarven Mines') {
             if (!this.areaCheckTime) {
                 this.message('&eNot in Dwarven Mines, warping...');
-                ChatLib.command('warpforge');
+                sendCommand('warpforge');
                 this.areaCheckTime = now;
                 return;
             }
             if (now - this.areaCheckTime > 10000) {
-                ChatLib.command('warpforge');
+                sendCommand('warpforge');
                 this.areaCheckTime = now;
             }
             return;
@@ -793,7 +789,7 @@ class CommissionMacro extends ModuleBase {
         if (this.lobbySwitch || this.currentState === STATES.REFUELING) return;
         this.message(`&e${reason}`);
         this.resetState();
-        Guis.closeInv();
+        closeInventory();
         this.pendingLobbySwitch = null;
         this.lobbySwitch = { phase: 'TO_HUB', lastCommandAt: null };
         this.setState(STATES.SWITCHING, null, !restart);
@@ -819,7 +815,7 @@ class CommissionMacro extends ModuleBase {
         }
         if (switching.lastCommandAt !== null && now - switching.lastCommandAt < 10000) return;
         switching.lastCommandAt = now;
-        ChatLib.command(switching.phase === 'TO_HUB' ? 'hub' : 'warpforge');
+        sendCommand(switching.phase === 'TO_HUB' ? 'hub' : 'warpforge');
     }
 
     handleMining() {
@@ -868,9 +864,8 @@ class CommissionMacro extends ModuleBase {
 
     handleSelling() {
         // COMPLETELY UNTESTED :)
-        if (Guis.guiName() !== 'Trades') {
-            expectGui(/^Trades$/i, this);
-            ChatLib.command('trades');
+        if (getGuiName() !== 'Trades') {
+            sendCommand('trades', this);
             this.delay(10);
             return;
         }
@@ -879,7 +874,7 @@ class CommissionMacro extends ModuleBase {
         if (soldItem) return;
 
         // No more items to sell
-        Guis.closeInv();
+        closeInventory();
         this.restoreStateAfterSelling();
     }
 
@@ -928,7 +923,7 @@ class CommissionMacro extends ModuleBase {
         if (!this.drill) return true;
 
         if (Player.getHeldItemIndex() !== this.drill.slot) {
-            Guis.setItemSlot(this.drill.slot, this);
+            setItemSlot(this.drill.slot, this);
             this.delay(3);
             return false;
         }
@@ -974,7 +969,7 @@ class CommissionMacro extends ModuleBase {
         if (this.drill) {
             const itemName = ChatLib.removeFormatting(this.drill.item.getName());
             this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
-            Guis.setItemSlot(this.drill.slot, this);
+            setItemSlot(this.drill.slot, this);
         }
     }
 
@@ -1138,7 +1133,7 @@ class CommissionMacro extends ModuleBase {
         const itemName = ChatLib.removeFormatting(this.drill.item.getName());
         this.isActualDrill = itemName.includes('Drill') || itemName.includes('Gauntlet');
 
-        Guis.setItemSlot(this.drill.slot, this);
+        setItemSlot(this.drill.slot, this);
 
         const isTitaniumCommission = this.currentCommission.name.includes('Titanium');
         MiningBot.setPrioritizeTitanium(isTitaniumCommission);
@@ -1156,10 +1151,10 @@ class CommissionMacro extends ModuleBase {
 
         if (this.isWeaponSlayerCommission(name)) {
             mobType = name === 'Goblin Slayer' ? 'goblin' : 'treasure';
-            Guis.setItemSlot(this.weapon.slot, this);
+            setItemSlot(this.weapon.slot, this);
         } else if (name === 'Glacite Walker Slayer' || name === 'Mines Slayer') {
             mobType = 'icewalker';
-            Guis.setItemSlot(this.pickaxe.slot, this);
+            setItemSlot(this.pickaxe.slot, this);
         } else {
             this.toggle(false);
             return;

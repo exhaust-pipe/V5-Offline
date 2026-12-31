@@ -1,7 +1,7 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { manager } from '../../utils/SkyblockEvents';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { clickSlot, closeInventory, sendCommand } from '../../utils/player/Actions';
+import { getGuiName } from '../../utils/player/Inventory';
 
 const BASE_BOOK_LEVELS = ['I', 'II', 'III', 'IV'];
 const EXTENDED_BOOK_LEVELS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -102,8 +102,7 @@ class AutoCombine extends ModuleBase {
 
         this.setState(this.STATES.WAIT_ANVIL);
         if (this.useAnvilCommand) {
-            expectGui(/^Anvil$/i, this);
-            ChatLib.command('anvil');
+            sendCommand('anvil', this);
         } else this.message('&eOpen an anvil manually to continue.');
     }
 

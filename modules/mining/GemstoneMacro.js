@@ -1,15 +1,15 @@
+import { setItemSlot, useItemAt } from '../../utils/player/Actions';
 import { isDeveloperModeEnabled } from '../../utils/DeveloperModeState';
-import { MCHand, Vec3d } from '../../utils/Constants';
+import { Vec3d } from '../../utils/Constants';
 import { distanceToPlayerFeet, getDistanceToPlayer } from '../../utils/Math';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ServerboundUseItemPacket } from '../../utils/Packets';
 import { isLineClear } from '../../utils/Raytrace';
 import { getFileFromCallback, getFilesInDir, loadRouteFromFile } from '../../utils/Router';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { area } from '../../utils/Utils';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { findItemInHotbar } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 import { getTPS } from '../../utils/player/ServerInfo';
 import { MiningBot } from './MiningBot';
@@ -431,7 +431,7 @@ class GemstoneMacro extends ModuleBase {
             dz = targetVec.z - eye.z();
         const yaw = Math.atan2(-dx, dz) * (180 / Math.PI);
         const pitch = Math.atan2(-dy, Math.hypot(dx, dz)) * (180 / Math.PI);
-        Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
+        useItemAt(yaw, pitch);
     }
 
     onFailsafeTrigger(event) {

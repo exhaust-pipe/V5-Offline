@@ -1,0 +1,28 @@
+name: Check Player Actions
+
+on:
+    push:
+        branches:
+            - '**'
+        paths: &action-paths
+            - 'modules/**/*.js'
+            - 'utils/**/*.js'
+            - '.github/scripts/check-actions.py'
+            - '.github/workflows/check-actions.yml'
+    pull_request:
+        paths: *action-paths
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    check-actions:
+        runs-on: ubuntu-24.04
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Check for direct player actions
+              run: python3 .github/scripts/check-actions.py

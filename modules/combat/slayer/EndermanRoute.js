@@ -1,5 +1,5 @@
+import { ensureHeldSlot } from '../../../utils/player/Actions';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
 import { BLOCKED, JUMP, stride } from '../../../utils/slayer/SlayerMovement';

@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 import { Timer } from '../../utils/TimeUtils';
 import { area, getDay } from '../../utils/Utils';
 
@@ -30,13 +31,13 @@ class LobbyHopper extends ModuleBase {
 
             if (!isInCh) {
                 this.message('Not in Crystal Hollows, Warping.');
-                ChatLib.command('warp ch');
+                sendCommand('warp ch');
 
                 this.reset();
             } else {
                 if (getDay() > this.maxDay) {
                     this.message('Crystal Hollows day is too high! Warping to new lobby.');
-                    ChatLib.command('is');
+                    sendCommand('is');
                     this.reset();
                 } else {
                     this.message('&aFound a lobby!');

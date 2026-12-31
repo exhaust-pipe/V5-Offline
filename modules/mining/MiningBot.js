@@ -4,13 +4,14 @@ import { MiningUtils } from '../../utils/MiningUtils';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { ensureHeldSlot, useItem } from '../../utils/player/Actions';
 import { finiteNumber } from '../../utils/NumberUtils';
 import { NukerUtils } from '../../utils/NukerUtils';
 import { swingMainHand, getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
 import { Raytrace, visibilityChecker } from '../../utils/Raytrace';
 import { manager } from '../../utils/SkyblockEvents';
 import { Utils } from '../../utils/Utils';
-import { ensureHeldSlot, toolId } from '../../utils/player/Inventory';
+import { toolId } from '../../utils/player/Inventory';
 import { OreRotations } from '../../utils/player/OreRotations';
 import { RotationModule } from '../../utils/player/Rotations';
 import { ServerInfo } from '../../utils/player/ServerInfo';
@@ -51,6 +52,7 @@ class Bot extends ModuleBase {
             tooltip: 'Automatically mines.',
             theme: '#5a7cbb',
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.drill?.slot],
         });
 
         this.miningProgress = new MiningProgress(this);
@@ -951,7 +953,7 @@ class Bot extends ModuleBase {
             OreRotations.stop();
             if (this.ensureDrillEquipped(this.drill)) return;
             this.cancelPendingAbility();
-            Client.rightClick();
+            useItem();
             if (this.DEBUG_MODE) this.message(`&a[DEBUG] RIGHT-CLICKED status="${abilityStatus}"`);
             this.lastUse = now;
             this.abilityFromChat = false;
@@ -1967,10 +1969,6 @@ class Bot extends ModuleBase {
 
     glideDelay() {
         return Math.max(0, 20 + this.ADDITIONAL_LAG_COMP - Math.trunc(ServerInfo.getTPS()));
-    }
-
-    getProtectedHotbarSlots() {
-        return this.drill ? [this.drill.slot] : [];
     }
 
     onFailsafeTrigger(event) {

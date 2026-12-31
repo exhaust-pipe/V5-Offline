@@ -1,7 +1,7 @@
+import { ensureHeldSlot } from '../player/Actions';
 import { CombatBot } from '../../modules/combat/CombatBot';
 import Pathfinder from '../pathfinder/PathFinder';
 import { Aote } from '../pathfinder/PathWalker/PathAote';
-import { ensureHeldSlot } from '../player/Inventory';
 import { Raytrace } from '../Raytrace';
 import { sameEntityInstance } from '../Utils';
 import { SlayerGear } from './SlayerGear';

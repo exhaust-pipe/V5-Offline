@@ -1,5 +1,6 @@
+import { ensureHeldSlot, setItemSlot } from '../../utils/player/Actions';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { ensureHeldSlot, findItemInHotbar, setItemSlot, stripItemFormatting } from '../../utils/player/Inventory';
+import { findItemInHotbar, stripItemFormatting } from '../../utils/player/Inventory';
 
 class FarmingSettings extends ModuleBase {
     constructor() {

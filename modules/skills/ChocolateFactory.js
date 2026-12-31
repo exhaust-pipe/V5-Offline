@@ -1,7 +1,8 @@
+import { clickSlot } from '../../utils/player/Actions';
 import { ArmorStandEntity, DataComponents, Vec3d } from '../../utils/Constants';
 import { fastDistance } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickSlot, getGuiName } from '../../utils/player/Inventory';
+import { getGuiName } from '../../utils/player/Inventory';
 import { isLoadedEntity } from '../../utils/Utils';
 
 const COOKIE_SLOT = 13;

@@ -6,10 +6,10 @@ import { getDebuff, getDrills, readCommissionsFromGui } from '../../utils/Mining
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { closeInventory, sendCommand, setItemSlot } from '../../utils/player/Actions';
 import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { finiteNumber } from '../../utils/Math';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { closeInventory, setItemSlot } from '../../utils/player/Inventory';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { readCommissions } from '../../utils/TabListUtils';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -224,7 +224,7 @@ class GlaciteCommissionMacro extends ModuleBase {
             this.stopTunnelMiner();
             this.setState(STATES.WAITING_COLD);
             this.message(`&eCold exceeded ${this.coldThreshold}, warping to camp...`);
-            ChatLib.command('warp camp');
+            sendCommand('warp camp');
             return;
         }
 
@@ -264,12 +264,12 @@ class GlaciteCommissionMacro extends ModuleBase {
         if (areaName !== 'Dwarven Mines' || !validSubareas.includes(subarea)) {
             if (!this.areaCheckTime) {
                 this.message('&eNot in the Glacite area, warping to camp...');
-                ChatLib.command('warp camp');
+                sendCommand('warp camp');
                 this.areaCheckTime = now;
                 return;
             }
             if (now - this.areaCheckTime > 10000) {
-                ChatLib.command('warp camp');
+                sendCommand('warp camp');
                 this.areaCheckTime = now;
             }
             return;

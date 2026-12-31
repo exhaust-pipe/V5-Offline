@@ -1,5 +1,6 @@
 import { isDirectExit } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 
 class AutoBeg extends ModuleBase {
     constructor() {
@@ -259,7 +260,7 @@ class AutoBeg extends ModuleBase {
         ChatLib.say(formattedMessage);
 
         // tries to claim gift
-        ChatLib.command('internalrankgift true');
+        sendCommand('internalrankgift true');
     }
 }
 

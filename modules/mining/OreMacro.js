@@ -5,6 +5,7 @@ import { refuel, reportMissingRefuelTool, getMiningSpeed, getMineTime } from '..
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { setItemSlot, useItem } from '../../utils/player/Actions';
 import { getLookingAt, getPlayerEyePosition, testPointVisibility, getVisiblePoint, isLineClear, testPointNative } from '../../utils/Raytrace';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { getAreaOrDimension, getPickaxeAbilityStatus } from '../../utils/TabListUtils';
@@ -14,7 +15,7 @@ import { FastEtherwarp } from '../../utils/FastEtherwarp';
 import { RoutePathWalker } from '../../utils/pathfinder/OreRoutePathWalker';
 import { MiningBot } from './MiningBot';
 import { MiningProgress } from './MiningProgress';
-import { findItemInHotbar, setItemSlot, toolId } from '../../utils/player/Inventory';
+import { findItemInHotbar, toolId } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { OreRotations } from '../../utils/player/OreRotations';
 import { getTPS } from '../../utils/player/ServerInfo';
@@ -99,6 +100,7 @@ class OreMiner extends ModuleBase {
             tooltip: 'Build or load a route with /v5 mining ore, then toggle the macro.',
             theme: '#0096c7',
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.drillSlot, module.abilityDrillSwapEnabled ? module.abilityDrillSlot : null],
         });
 
         this.miningProgress = new MiningProgress(this);
@@ -336,10 +338,6 @@ class OreMiner extends ModuleBase {
 
     isExpectedTeleport(details) {
         return this.state === 'TP_LAND' && matchesEtherwarpLanding(this.loadedWaypoints?.[this.waypointIndex]?.pos, details);
-    }
-
-    getProtectedHotbarSlots() {
-        return this.abilityDrillSwapEnabled ? [this.drillSlot, this.abilityDrillSlot] : [this.drillSlot];
     }
 
     onFailsafeTrigger(event) {
@@ -816,7 +814,7 @@ class OreMiner extends ModuleBase {
                     this.retryTeleportAim(waypoint);
                     return;
                 }
-                Client.rightClick();
+                useItem();
                 this.enterState('TP_LAND');
                 return;
 
@@ -1237,7 +1235,7 @@ class OreMiner extends ModuleBase {
 
     tickDeployable() {
         if (this.waitTicks === 0) setItemSlot(this.deployableSlot, this.routeCurrent);
-        if (this.waitTicks === 2) Client.rightClick();
+        if (this.waitTicks === 2) useItem();
         if (++this.waitTicks >= 4) {
             setItemSlot(this.drillSlot, this.routeCurrent);
             Client.setKey('leftclick', false);
@@ -1387,7 +1385,7 @@ class OreMiner extends ModuleBase {
             Client.leftClick();
         } else if (block.rOneTap) {
             Client.setKey('leftclick', false);
-            Client.rightClick();
+            useItem();
         } else {
             Client.setKey('leftclick', true);
             this.enterState('MINE_HOLD');
@@ -1468,11 +1466,11 @@ class OreMiner extends ModuleBase {
             const rodSlot = findItemInHotbar('rod');
             if (rodSlot >= 0) {
                 add(() => setItemSlot(rodSlot, this.routeCurrent), 2);
-                add(() => Client.rightClick(), 4);
+                add(() => useItem(), 4);
             }
 
             add(() => setItemSlot(this.abilityDrillSwapEnabled ? this.abilityDrillSlot : this.drillSlot, this.routeCurrent), 2);
-            add(() => Client.rightClick(), 4);
+            add(() => useItem(), 4);
         }
 
         add(() => {

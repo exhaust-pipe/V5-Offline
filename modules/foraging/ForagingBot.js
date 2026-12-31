@@ -4,6 +4,7 @@ import { angleToPlayer, getDistanceToPlayerEyes } from '../../utils/Math';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
+import { useItem } from '../../utils/player/Actions';
 import { Rotations } from '../../utils/player/Rotations';
 import { getPointOnBlock } from '../../utils/Raytrace';
 import { ScheduleTask } from '../../utils/ScheduleTask';
@@ -176,7 +177,7 @@ class ForagingBot extends ModuleBase {
         if (!Rotations.lookAtVector(aimPoint, { speedMultiplier: 2, onCancel })) return onCancel();
         Rotations.onComplete(() => {
             if (this.targetBlock !== targetBlock) return;
-            Client.rightClick();
+            useItem();
             this.lastClickedBlock = { x: targetBlock.x, y: targetBlock.y, z: targetBlock.z };
             this.connectedBlocks = this.connectedBlocks.filter(
                 (block) =>

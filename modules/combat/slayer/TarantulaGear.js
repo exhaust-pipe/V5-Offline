@@ -1,6 +1,6 @@
+import { ensureHeldSlot, holdUse } from '../../../utils/player/Actions';
 import { skyblockItemId } from '../../../utils/BazaarOrders';
 import { angleToPlayer } from '../../../utils/Math';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { SlayerGear } from '../../../utils/slayer/SlayerGear';
 import { findAbilitySlot } from '../../../utils/slayer/SlayerItems';
@@ -82,7 +82,7 @@ export class TarantulaGear extends SlayerGear {
     }
 
     releaseBow() {
-        if (this.drawStarted) Client.setKey('rightclick', false);
+        if (this.drawStarted) holdUse(false);
         this.drawStarted = 0;
     }
 
@@ -132,7 +132,7 @@ export class TarantulaGear extends SlayerGear {
         } else {
             if (!this.drawStarted) {
                 if (player.isUsingItem()) return false;
-                Client.setKey('rightclick', true);
+                holdUse(true);
                 this.drawStarted = now;
                 return false;
             }

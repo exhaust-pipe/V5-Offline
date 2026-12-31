@@ -1,9 +1,9 @@
+import { ensureHeldSlot, useItemAt } from './player/Actions';
 import { chatPathfinder } from './Chat';
-import { MCHand, Vec3d } from './Constants';
+import { Vec3d } from './Constants';
 import { getEtherwarpBlockShape, isAtEtherwarpLanding, matchesEtherwarpLanding, setEtherwarpPathHandler } from './Etherwarp';
 import { finiteNumber } from './Math';
-import { ServerboundUseItemPacket } from './Packets';
-import { ensureHeldSlot, findItemInHotbar } from './player/Inventory';
+import { findItemInHotbar } from './player/Inventory';
 import { angleDifference, applyToPlayer, calculateGCD } from './player/RotationGCD';
 import { getPing } from './player/ServerInfo';
 import { ScheduleTask } from './ScheduleTask';
@@ -582,7 +582,7 @@ class EtherwarpPathHandler {
     sendEtherwarpClick() {
         const yaw = Player.getYaw();
         const pitch = Player.getPitch();
-        Client.sendSequencedPacket((sequence) => new ServerboundUseItemPacket(MCHand.MAIN_HAND, sequence, yaw, pitch));
+        useItemAt(yaw, pitch);
     }
 
     stopExecution(restoreSlot = true, preserveOriginalSlot = false) {

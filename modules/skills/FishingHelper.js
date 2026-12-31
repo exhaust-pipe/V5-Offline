@@ -4,8 +4,8 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { ClientboundSetEntityMotionPacket, ServerboundUseItemPacket } from '../../utils/Packets';
 import { Mouse } from '../../utils/Ungrab';
 import { isLoadedEntity, randomFloat, randomInt } from '../../utils/Utils';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, getGuiName, toolId } from '../../utils/player/Inventory';
+import { clickSlot, sendCommand, useItem } from '../../utils/player/Actions';
+import { getGuiName, toolId } from '../../utils/player/Inventory';
 import { Rotations } from '../../utils/player/Rotations';
 
 const MAX_HOOK_OFFSET_SQ = 1.2 ** 2;
@@ -98,6 +98,7 @@ class FishingHelper extends ModuleBase {
             tooltip: 'Hold a fishing rod and aim at the spot to fish before enabling.',
             autoDisableOnWorldUnload: true,
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.rod?.slot],
         });
         this.bindToggleKey();
 
@@ -298,8 +299,7 @@ class FishingHelper extends ModuleBase {
         if (now < swap.at) return;
         if (!swap.opened) {
             if (Client.isInGui()) return;
-            expectGui(/\bPets\b/i, this);
-            ChatLib.command('pets');
+            sendCommand('pets', this);
             swap.opened = true;
             swap.at = now + 250 + rodDelay();
             return;
@@ -358,16 +358,12 @@ class FishingHelper extends ModuleBase {
         this.updateTurn(now);
         if (actionAt == null || now < actionAt) return;
         if (watchCast) this.castRequestedUntil = now + 1000;
-        Client.rightClick();
+        useItem();
         this.rodIdleSince = now;
         if (hook) return this.scheduleRecast(now);
 
         this.castAt = null;
         if (this.petSwapRecast.enabled) this.petSwap = { at: now + 50 + rodDelay(), slot: this.petSlotRecast.value, opened: false };
-    }
-
-    getProtectedHotbarSlots() {
-        return this.rod ? [this.rod.slot] : [];
     }
 
     onFailsafeTrigger(event) {

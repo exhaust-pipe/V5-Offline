@@ -3,7 +3,8 @@ import { ArmorStandEntity, DataComponents, Vec3d } from '../../utils/Constants';
 import { isDirectExit, isMovementCorrection } from '../../utils/MacroIntensity';
 import { calculateDistance, getDistanceToPlayer } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { findItemInHotbar, setItemSlot } from '../../utils/player/Inventory';
+import { setItemSlot, useItem } from '../../utils/player/Actions';
+import { findItemInHotbar } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -369,7 +370,7 @@ class Beachballer extends ModuleBase {
         const distanceToStart = calculateDistance(playerPos, this.startPos);
 
         if (distanceToStart.distance < 2) {
-            Client.rightClick();
+            useItem();
             this.setState(States.PLACE);
             return;
         }
@@ -401,7 +402,7 @@ class Beachballer extends ModuleBase {
 
         this.tickCounter++;
         if (this.tickCounter % 10 === 0) {
-            Client.rightClick();
+            useItem();
         }
     }
 

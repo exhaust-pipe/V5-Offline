@@ -11,8 +11,7 @@ import {
     ITEMS_URL,
     MAX_ORDER_ITEMS,
     clean,
-    expectBazaarCommand,
-    expectOrderClick,
+    clickBazaarOrderSlot,
     lore,
     formatCoins,
     findBazaarSlot,
@@ -25,10 +24,9 @@ import { setSignLine } from '../../utils/Sign';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { v5Command } from '../../utils/V5Commands';
 import { getConfigFile, randomInt, writeConfigFile } from '../../utils/Utils';
+import { clickTradeSlot, closeInventory, closeScreen, openMenu, recordBazaarProgress, sendCommand } from '../../utils/player/Actions';
 import { GuiStability } from '../../utils/player/GuiStability';
-import { expectGui, recordBazaarProgress } from '../../utils/player/ExpectedActions';
-import { clickOrderSlot, clickTradeSlot } from '../../utils/player/TradeSync';
-import { closeInventory, getGuiName } from '../../utils/player/Inventory';
+import { getGuiName } from '../../utils/player/Inventory';
 
 // This entire macro is AI generated, good luck!
 
@@ -298,8 +296,7 @@ class BazaarNpcMacro extends ModuleBase {
     claimItems(slot) {
         const item = Player.getContainer()?.getStackInSlot(slot);
         this.pendingClaim = { price: unitPrice(item) };
-        expectGui(/\bBazaar Orders\b/i, this);
-        clickOrderSlot(slot);
+        clickBazaarOrderSlot(slot, this, { menu: /\bBazaar Orders\b/i });
     }
 
     recordClaim(message) {
@@ -405,8 +402,7 @@ class BazaarNpcMacro extends ModuleBase {
         const item = clean(Player.getContainer()?.getStackInSlot(slot)?.getName?.());
         const click = () => {
             if (clean(getGuiName()) !== gui || clean(Player.getContainer()?.getStackInSlot(slot)?.getName?.()) !== item) return;
-            expectOrderClick(item, this);
-            clickOrderSlot(slot);
+            clickBazaarOrderSlot(slot, this);
         };
         this.setAction(action, status, delay, timeout, click);
         click();
@@ -453,8 +449,7 @@ class BazaarNpcMacro extends ModuleBase {
         }
         if (!this.commandTokens) return COMMAND_RESTORE_TIME - (now - this.commandRefillAt);
         this.commandTokens--;
-        expectBazaarCommand(command, this);
-        ChatLib.command(command);
+        sendCommand(command, this);
         return 0;
     }
 
@@ -661,8 +656,7 @@ class BazaarNpcMacro extends ModuleBase {
         const submit = () => {
             if (!Client.currentGui?.getClassName?.().includes('Sign')) return;
             setSignLine(1, this.target.quantity);
-            expectGui(BUY_PRICE_MENU, this);
-            Client.currentGui.close();
+            openMenu(this, BUY_PRICE_MENU, closeScreen);
         };
         this.setAction(this.choosePrice, 'Selecting price', this.clickDelayRange, GUI_TIMEOUT, submit);
         submit();

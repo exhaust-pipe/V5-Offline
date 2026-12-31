@@ -49,19 +49,21 @@ class AlertUtilsClass {
     }
 
     _present(event) {
-        const { type, reason, level, macro, action, preview } = event;
+        const { type, reason, level, macro, action, preview, movement } = event;
         const warning = level === 'warning';
         const title = preview ? 'Failsafe preview' : `${level.toUpperCase()} · ${type}`;
         const status = macro ? `${action} · ${macro}` : action;
+        const showOverlay = !warning && alertSettings.overlay && (!this.overlay || RANK[level] >= RANK[this.overlay.level]);
+        const change = movement && !showOverlay ? ` From ${movement.from} to ${movement.to}.` : '';
         try {
-            showNotification(title, `${status}. ${reason}`, warning ? 'WARNING' : 'DANGER');
+            showNotification(title, `${status}. ${reason}${change}`, warning ? 'WARNING' : 'DANGER');
         } catch (error) {
             console.error(error);
         }
         if (warning) return;
 
-        if (alertSettings.overlay && (!this.overlay || RANK[level] >= RANK[this.overlay.level])) {
-            this.overlay = { title, level, reason, status, preview };
+        if (showOverlay) {
+            this.overlay = { title, level, reason, status, preview, movement };
             this.render ??= Render2D.registerV5Render(() => this._drawOverlay());
         }
         if (alertSettings.soundLevels.includes(level)) this.playSound();
@@ -91,6 +93,10 @@ class AlertUtilsClass {
         if (alert.width !== width) {
             alert.width = width;
             alert.lines = wrapTitle(`${alert.status} · ${alert.reason}`, width - 32);
+            if (alert.movement) {
+                alert.lines.push(...wrapTitle(`From: ${alert.movement.from}`, width - 32));
+                alert.lines.push(...wrapTitle(`To: ${alert.movement.to}`, width - 32));
+            }
         }
         const height = 60 + alert.lines.length * 13;
         const x = (screenW - width) / 2;
@@ -123,7 +129,7 @@ class AlertUtilsClass {
             const tps = Number.isFinite(entry.tps) ? entry.tps.toFixed(1) : 'n/a';
             const macro = entry.source && entry.source !== entry.macro ? `${entry.macro} / ${entry.source}` : entry.macro;
             chatFailsafe(
-                `&7${time} &f${entry.type} &7[${entry.level}] &e${entry.action} &7· ${macro || '-'}\n&f${entry.reason} &7(+${entry.intensity}, total ${entry.total}) · ${ping} · ${tps} TPS`,
+                `&7${time} &f${entry.type} &7[${entry.level}] &e${entry.action} &7· ${macro || '-'}\n&f${entry.reason} &7(+${entry.intensity}, total ${entry.total}) · ${ping} · ${tps} TPS${entry.movement?.chat ?? ''}`,
                 false
             );
         }

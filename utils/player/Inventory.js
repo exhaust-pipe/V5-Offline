@@ -2,8 +2,7 @@ import { chat } from '../Chat';
 import { DataComponents } from '../Constants';
 import { ServerboundContainerClosePacket } from '../Packets';
 import { guardWorldCallback, ScheduleTask } from '../ScheduleTask';
-import { expectGui, protectedHotbarSlots, recordInventoryClick, recordSelection } from './ExpectedActions';
-import { Rotations } from './Rotations';
+import { openMenu, protectedHotbarSlots, recordInventoryClick, recordSelection } from './ExpectedActions';
 
 export const stripItemFormatting = (text) => (typeof text === 'string' ? ChatLib.removeFormatting(text) : text);
 
@@ -144,6 +143,34 @@ export function clickSlot(slot, shift = false, button = 'LEFT') {
     return true;
 }
 
+// Keep each click on the caller's tick schedule. Restoration starts with the phone even when the hotbar slot was empty.
+export function swapInventoryStep(backpack, hotbar, step, restoring = false, name = 'Abiphone') {
+    if (!(Client.currentGui.get() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen)) return false;
+    if (!Number.isInteger(backpack) || backpack < 9 || backpack > 35 || !Number.isInteger(hotbar) || hotbar < 36 || hotbar > 44) return false;
+    const container = Player.getContainer();
+    const carried = Player.getPlayer()?.containerMenu.getCarried();
+    if (!container || !carried) return false;
+    const source = restoring ? hotbar : backpack;
+    const target = restoring ? backpack : hotbar;
+    const matches = (item) => item && itemNameMatches(item, name);
+    if (step === 0) {
+        if (!carried.isEmpty() || !matches(container.getStackInSlot(source))) return false;
+        if (!restoring && protectedHotbarSlots().has(hotbar - 36)) return false;
+        return clickSlot(source);
+    }
+    if (container.getStackInSlot(source)) return false;
+    if (step === 1) {
+        if (carried.isEmpty() || !matches(Item.fromMC(carried))) return false;
+        if (!restoring && protectedHotbarSlots().has(hotbar - 36)) {
+            clickSlot(source);
+            return false;
+        }
+        return clickSlot(target);
+    }
+    if (step !== 2 || !matches(container.getStackInSlot(target))) return false;
+    return carried.isEmpty() || clickSlot(source);
+}
+
 export function clickItem(name, shift, button, displayName = true, exact = false) {
     const items = Player.getContainer()?.getItems();
     if (!items) return false;
@@ -164,10 +191,11 @@ export const clickItems = (names, shift, button, displayName, exact) =>
 export function openInventory(owner) {
     const player = Player.getPlayer();
     if (!player) return;
-    expectGui('InventoryScreen', owner);
-    const screen = new net.minecraft.client.gui.screens.inventory.InventoryScreen(player);
-    Client.setCurrentScreen(screen);
-    return screen;
+    return openMenu(owner, 'InventoryScreen', () => {
+        const screen = new net.minecraft.client.gui.screens.inventory.InventoryScreen(player);
+        Client.setCurrentScreen(screen);
+        return screen;
+    });
 }
 
 export function closeInventory() {
@@ -226,7 +254,7 @@ export const Guis = {
         Client.stopMovement();
         Client.setKey('shift', false);
         Client.setKey('leftclick', false);
-        Rotations.stop();
+        require('./Rotations').Rotations.stop();
     },
     guiName: getGuiName,
 };

@@ -1,3 +1,4 @@
+import { useItem } from '../../utils/player/Actions';
 import { ArmorStandEntity, CreeperEntity, EndermanEntity, MobEntity, PlayerEntity, TextDisplay, Vec3d, ZombieEntity } from '../../utils/Constants';
 import { MathUtils } from '../../utils/Math';
 import { isDirectExit } from '../../utils/MacroIntensity';
@@ -687,7 +688,7 @@ class Combat extends ModuleBase {
 
     clickMouse(now, overrideChance) {
         const rightClickChance = overrideChance ?? this.externalTargetOptions.rightClickChance ?? this.rightClickChance;
-        if (Math.random() * 100 < rightClickChance) Client.rightClick();
+        if (Math.random() * 100 < rightClickChance) useItem();
         else Client.leftClick();
         this.scheduleNextAttack(now);
     }

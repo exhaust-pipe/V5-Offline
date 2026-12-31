@@ -1,5 +1,5 @@
+import { clickItem } from '../../utils/player/Actions';
 import { ModuleBase } from '../../utils/ModuleBase';
-import { clickItem } from '../../utils/player/Inventory';
 
 class AutoFusionRepeat extends ModuleBase {
     constructor() {

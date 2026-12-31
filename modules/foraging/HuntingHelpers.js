@@ -1,5 +1,6 @@
 import { ArmorStandEntity } from '../../utils/Constants';
 import { ModuleBase } from '../../utils/ModuleBase';
+import { useItem } from '../../utils/player/Actions';
 
 class HuntingHelper extends ModuleBase {
     constructor() {
@@ -23,7 +24,7 @@ class HuntingHelper extends ModuleBase {
                 return;
             }
             if (this.reeled) return;
-            Client.rightClick();
+            useItem();
             this.reeled = true;
         });
 

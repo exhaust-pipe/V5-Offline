@@ -1,9 +1,8 @@
 import { bazaarUtil } from '../../../utils/BazaarUtil';
 import { chat } from '../../../utils/Chat';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../../utils/player/ExpectedActions';
-import { clickTradeSlot } from '../../../utils/player/TradeSync';
-import { clickItem, closeInventory, findFirstItem } from '../../../utils/player/Inventory';
+import { clickItem, clickTradeSlot, closeInventory, openMenu } from '../../../utils/player/Actions';
+import { findFirstItem } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { guardWorldCallback, ScheduleTask } from '../../../utils/ScheduleTask';
 import { readVisitors } from '../../../utils/TabListUtils';
@@ -126,11 +125,11 @@ class VisitorMacro {
                 this.retry(STATES.SEEKING);
                 return false;
             }
-            expectGui(
+            openMenu(
+                () => this.running && this.visitors[this.visitorIndex] === target,
                 (title) => cleanText(title).toLowerCase() === target.toLowerCase(),
-                () => this.running && this.visitors[this.visitorIndex] === target
+                () => Client.leftClick()
             );
-            Client.leftClick();
             return true;
         });
         Rotations.onComplete(() => {

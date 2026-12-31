@@ -1,5 +1,5 @@
+import { ensureHeldSlot, useItem } from '../../../utils/player/Actions';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { getPlayerEyePosition, testPointNative } from '../../../utils/Raytrace';
 import { findAbilitySlot } from '../../../utils/slayer/SlayerItems';
@@ -125,7 +125,7 @@ export class RestlessCaveRoute {
         if (now < this.clickAt) return;
         const hit = Player.lookingAt();
         if (!(hit instanceof Block) || hit.z !== WALL_Z || !WALL_X.includes(hit.x) || hit.y < 90 || hit.y > 92) return;
-        Client.rightClick();
+        useItem();
         this.status = 'Waiting for the cave wall to open';
         this.blastUntil = now + 5000;
         this.clickAt = this.blastUntil + this.clickDelay();

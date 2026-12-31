@@ -4,6 +4,7 @@ import { GameState } from '../../utils/GameState';
 import { MacroState } from '../../utils/MacroState';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { Afk } from '../other/AfkMacro';
+import { sendCommand } from '../../utils/player/Actions';
 
 const TOGGLE_CONTEXT = 'ban-wave';
 
@@ -172,7 +173,7 @@ class SkydiaoAutoAfk extends ModuleBase {
             if (now >= this.skyblockRetryAt) {
                 this.skyblockRetryAt = now + 15000;
                 this.message('&eReturning to SkyBlock before resuming previous macros.');
-                ChatLib.command(title ? 'play skyblock' : 'lobby');
+                sendCommand(title ? 'play skyblock' : 'lobby');
             }
             return;
         }

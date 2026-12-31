@@ -1,6 +1,6 @@
+import { ensureHeldSlot } from '../../../utils/player/Actions';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
 import { angleToPlayer } from '../../../utils/Math';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace, testPointNative } from '../../../utils/Raytrace';

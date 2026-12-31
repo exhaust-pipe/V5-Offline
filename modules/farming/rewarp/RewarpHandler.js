@@ -3,6 +3,7 @@ import { philipMacro } from './PhilipMacro';
 import { visitorMacro } from './VisitorMacro';
 import { rewarpSettings } from './RewarpSettings';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
+import { sendCommand } from '../../../utils/player/Actions';
 import { pestKiller } from './PestKiller';
 import { loadoutHandler } from '../LoadoutHandler';
 import { farmingDelays } from '../FarmingDelays';
@@ -79,7 +80,7 @@ class RewarpHandler {
 
         if (this.phase === PHASES.BARN) {
             if (this.runVisitor && !loadoutHandler.select(loadoutHandler.visitorSlot)) return;
-            ChatLib.command('tptoplot barn');
+            sendCommand('tptoplot barn');
             this.phase = PHASES.WAITING_FOR_BARN;
             return;
         }
@@ -144,7 +145,7 @@ class RewarpHandler {
             return;
         }
 
-        ChatLib.command('warp garden');
+        sendCommand('warp garden');
         this.rewarpAttempts++;
         this.nextActionAt = Date.now() + REWARP_RETRY_MS;
     }

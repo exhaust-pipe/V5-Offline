@@ -5,6 +5,7 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { TimeUtils } from '../../utils/TimeUtils';
 import { Mouse } from '../../utils/Ungrab';
 import { Utils } from '../../utils/Utils';
+import { sendCommand } from '../../utils/player/Actions';
 
 const STATE = { IDLE: 'Idle', RUNNING: 'Running', PAUSED: 'Paused', RESTING: 'Resting', RETURNING: 'Returning', WORLD: 'Changing world' };
 const stopsAutomaticRecovery = ({ state, cause, source }) =>
@@ -330,7 +331,7 @@ class MacroScheduler extends ModuleBase {
                 const worldEventId = GameState.current.id;
                 scheduleForCurrentGeneration(() => {
                     if (!this.enabled || this.generation !== generation || this.state !== STATE.RETURNING || worldEventId !== GameState.current.id) return;
-                    if (this.isWorldReady() && this.getRecoveryNames().length && !this.isSkyblock()) ChatLib.command('play skyblock');
+                    if (this.isWorldReady() && this.getRecoveryNames().length && !this.isSkyblock()) sendCommand('play skyblock');
                 });
                 return;
             }

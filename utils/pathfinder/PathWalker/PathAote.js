@@ -1,8 +1,9 @@
+import { ensureHeldSlot, setItemSlot, useItem } from '../../player/Actions';
 import { chatPathfinder } from '../../Chat';
 import { BP, SnowBlock } from '../../Constants';
 import { wrapTo180 } from '../../Math';
 import { getCurrentMana } from '../../Utils';
-import { ensureHeldSlot, findItemInHotbar, setItemSlot } from '../../player/Inventory';
+import { findItemInHotbar } from '../../player/Inventory';
 import PathConfig from '../PathConfig';
 import { Jump } from './PathJumps';
 import { isRecovering } from './PathMovement';
@@ -106,7 +107,7 @@ class PathAote {
 
         if (!this.hasEnoughMana()) return;
 
-        Client.rightClick();
+        useItem();
         Jump.suppressJump(5);
         Jump.invalidateNearestIndex();
         rotations.onTeleportTriggered(candidate.targetPathPosition);

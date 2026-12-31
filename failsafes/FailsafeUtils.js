@@ -17,6 +17,24 @@ const list = (value) =>
         .filter(Boolean);
 const seconds = (value, min, max, fallback) => 1000 * Math.max(min, Math.min(max, finiteNumber(value, fallback)));
 
+function movementSummary(type, details) {
+    let from, to;
+    if (type === 'TP' && !details.isNullPacket) {
+        const { fromX, fromY, fromZ, toX, toY, toZ } = details;
+        if (![fromX, fromY, fromZ, toX, toY, toZ].every(Number.isFinite)) return null;
+        const position = (x, y, z) => `${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`;
+        from = position(fromX, fromY, fromZ);
+        to = position(toX, toY, toZ);
+    } else if (type === 'Rotation') {
+        const { fromYaw, fromPitch, toYaw, toPitch } = details;
+        if (![fromYaw, fromPitch, toYaw, toPitch].every(Number.isFinite)) return null;
+        const angles = (yaw, pitch) => `Yaw ${yaw.toFixed(2)}° | Pitch ${pitch.toFixed(2)}°`;
+        from = angles(fromYaw, fromPitch);
+        to = angles(toYaw, toPitch);
+    } else return null;
+    return Object.freeze({ from, to, chat: `\n&c&lFrom: &r&7${from}\n&c&lTo: &r&7${to}` });
+}
+
 function readLagRange(value) {
     const { min, max, defaultValue } = LAG_GAP_RANGE;
     const low = Number.parseFloat(value?.low);
@@ -122,7 +140,7 @@ class FailsafeUtils {
         return this.history.slice();
     }
 
-    record({ type, reason, intensity = 0, level, macro, action, total, source = null }) {
+    record({ type, reason, intensity = 0, level, macro, action, total, source = null, movement = null }) {
         let network;
         try {
             network = require('../utils/player/ServerInfo').getServerInfo();
@@ -136,6 +154,7 @@ class FailsafeUtils {
             macro,
             source,
             reason: type === 'Chat Mention' || type === 'Player Grief' ? type : reason,
+            movement,
             action,
             intensity,
             total: total ?? this.getIntensity(),
@@ -159,7 +178,10 @@ class FailsafeUtils {
     reportAction(macro, type, reason, action, level, total) {
         try {
             const entry = this.record({ macro, type, reason, action, level, total });
-            this.alert(entry);
+            // A stop can replace the detection overlay. Keep the movement on screen without repeating it in chat or history.
+            const detection = this.currentDetection;
+            const sameMovement = detection?.movement && detection.type === type && detection.reason === reason;
+            this.alert(sameMovement ? { ...entry, movement: detection.movement } : entry);
             require('../utils/Chat').chatFailsafe(`&e${macro} &7- ${action} &f${reason}`, false);
         } catch (error) {
             console.error(`Failsafe action notification: ${error}`);
@@ -206,6 +228,7 @@ class FailsafeUtils {
             entry = this.record({
                 type,
                 reason,
+                movement: movementSummary(type, details),
                 source,
                 intensity: delta,
                 level: event.infoOnly ? 'info' : delta >= 50 ? 'high' : 'warning',
@@ -219,12 +242,18 @@ class FailsafeUtils {
             });
             const score = delta ? ` &7(+${delta}, recent ${entry.total})` : '';
             const origin = source ? `&e${source} &7- ` : '';
-            require('../utils/Chat').chatFailsafe(`${origin}&c${reason}${score}`, false);
+            require('../utils/Chat').chatFailsafe(`${origin}&c${reason}${score}${entry.movement?.chat ?? ''}`, false);
         } catch (error) {
             console.error(`Failsafe history or chat: ${error}`);
         }
-        if (delta && settings.notifyMacroIntensity) MacroState.notifyFailsafeIntensity(delta, recipients);
-        MacroState.notifyFailsafeTrigger(event, recipients);
+        const previous = this.currentDetection;
+        this.currentDetection = entry;
+        try {
+            if (delta && settings.notifyMacroIntensity) MacroState.notifyFailsafeIntensity(delta, recipients);
+            MacroState.notifyFailsafeTrigger(event, recipients);
+        } finally {
+            this.currentDetection = previous;
+        }
         if (entry) this.alert(entry);
         if (settings.debug && !local && details.rollbackConfidence === undefined) require('./FailsafeDebug').showTriggerDebug(event, settings);
     }

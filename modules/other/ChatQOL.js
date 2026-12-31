@@ -1,4 +1,5 @@
 import { ModuleBase } from '../../utils/ModuleBase';
+import { sendCommand } from '../../utils/player/Actions';
 
 class ChatQOL extends ModuleBase {
     constructor() {
@@ -124,7 +125,7 @@ class ChatQOL extends ModuleBase {
                 const bypassedMessage = this.bypassChat(blockedMessage);
 
                 if (this.lastMessage.startsWith('/')) {
-                    ChatLib.command(this.lastMessage.slice(1).replace(blockedMessage, bypassedMessage));
+                    sendCommand(this.lastMessage.slice(1).replace(blockedMessage, bypassedMessage));
                 } else {
                     ChatLib.say(bypassedMessage);
                 }

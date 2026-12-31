@@ -1,7 +1,7 @@
+import { ensureHeldSlot } from '../../../utils/player/Actions';
 import { ClipContext } from '../../../utils/Constants';
 import { angleToPlayer } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { ensureHeldSlot } from '../../../utils/player/Inventory';
 import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';

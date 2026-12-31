@@ -4,8 +4,8 @@ import { getModuleActiveHours } from '../../utils/MacroState';
 import { fastDistance, formatRoundedNumber } from '../../utils/Math';
 import { ModuleBase } from '../../utils/ModuleBase';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
-import { expectGui } from '../../utils/player/ExpectedActions';
-import { clickSlot, closeInventory, findItemInHotbar, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { clickSlot, closeInventory, openMenu, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
+import { findItemInHotbar, getGuiName } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { regrab, ungrab } from '../../utils/Ungrab';
@@ -276,9 +276,9 @@ class SunGecko extends ModuleBase {
             if (!this.enabled || this.state !== States.DETERMIN) return;
             if (this.rotationToken !== token || Client.isInGui() || World.getWorld() !== world || (entity && !isLoadedEntity(entity))) return;
 
-            expectGui(target === EYE_TELEPORTER ? /\bEye Teleporter\b/i : /\b(?:Oruo|Sun Gecko)\b/i, this);
-            if (clickType === 'left') Client.leftClick();
-            else Client.rightClick();
+            const menu = target === EYE_TELEPORTER ? /\bEye Teleporter\b/i : /\b(?:Oruo|Sun Gecko)\b/i;
+            if (clickType === 'left') openMenu(this, menu, () => Client.leftClick());
+            else useItem(this, menu);
 
             this.actionCooldownUntil = Date.now() + nextDelay * 50;
             this.scheduleState(States.DETERMIN, nextDelay);
@@ -340,7 +340,7 @@ class SunGecko extends ModuleBase {
     }
 
     warpToWizard() {
-        ChatLib.command('warp wizard');
+        sendCommand('warp wizard');
         this.actionCooldownUntil = Date.now() + 40 * 50;
         this.scheduleState(States.DETERMIN, 40);
     }
@@ -407,7 +407,7 @@ class SunGecko extends ModuleBase {
 
         const nearbyTerracotta = this.countNearbyBlocks();
         if (nearbyTerracotta > 10 && Date.now() >= this.terracottaClickCooldownUntil) {
-            Client.rightClick();
+            useItem();
             this.terracottaClickCooldownUntil = Date.now() + 5000;
         }
 

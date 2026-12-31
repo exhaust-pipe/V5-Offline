@@ -1,5 +1,6 @@
+import { ensureHeldSlot, useItem } from '../player/Actions';
 import { findAbilitySlot, findDeployableSlot, pauseMelee } from './SlayerItems';
-import { ensureHeldSlot, getAbilityCosts } from '../player/Inventory';
+import { getAbilityCosts } from '../player/Inventory';
 import { getCurrentMana, getManaStatus, getVitalityStatus } from '../Utils';
 
 const swordSlot = () => findAbilitySlot('Zombie Sword');
@@ -119,7 +120,7 @@ export class SlayerGear {
             return false;
         }
         if (this.prepareClick(now, key, slot, weapon)) {
-            Client.rightClick();
+            useItem();
             if (costs.vitality > 0) this.lastVitalityUse = Date.now();
             this.pending = null;
             this.resumeMelee = weapon;

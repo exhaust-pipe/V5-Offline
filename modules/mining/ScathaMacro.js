@@ -11,9 +11,9 @@ import { getArea, getPickaxeAbilityStatus } from '../../utils/TabListUtils';
 import { Mouse } from '../../utils/Ungrab';
 import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
-import { expectGui, isChestMenu } from '../../utils/player/ExpectedActions';
+import { clickSlot, closeInventory, ensureHeldSlot, expectMenu, holdUse, isChestMenu, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
 import { GuiStability } from '../../utils/player/GuiStability';
-import { clickSlot, closeInventory, ensureHeldSlot, getGuiName, setItemSlot } from '../../utils/player/Inventory';
+import { getGuiName } from '../../utils/player/Inventory';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
 import { applyToPlayer, clampPitch } from '../../utils/player/RotationGCD';
 import { getRotationCurveOffset, RotationModule, Rotations } from '../../utils/player/Rotations';
@@ -138,6 +138,7 @@ class ScathaMacro extends ModuleBase {
             subcategory: 'Mining',
             description: 'Mines 1x2 tunnels and hunts Stoneworms and Scathas in the Crystal Hollows.',
             isMacro: true,
+            protectedHotbarSlots: (module) => [module.miningSlot - 1, module.backwardMiningSlot - 1, module.attackSlot - 1],
         });
         this.generation = 0;
         this.state = 'IDLE';
@@ -190,7 +191,7 @@ class ScathaMacro extends ModuleBase {
                 const goblinResume = this.goblinResume;
                 const chest = this.state === 'CHEST' ? this.chest : goblinResume && goblinResume.state === 'CHEST' ? goblinResume.chestContext : null;
                 if (chest?.clickedAt) {
-                    if (!isChestMenu(getGuiName())) expectGui(isChestMenu, this);
+                    if (!isChestMenu(getGuiName())) expectMenu(this, isChestMenu);
                     chest.opened = true;
                 }
             });
@@ -493,7 +494,8 @@ class ScathaMacro extends ModuleBase {
 
     stopControls() {
         Client.stopMovement();
-        for (const button of ['leftclick', 'rightclick', 'shift', 'space', 'sprint']) Client.setKey(button, false);
+        holdUse(false);
+        for (const button of ['leftclick', 'shift', 'space', 'sprint']) Client.setKey(button, false);
         Rotations.stop();
         this.rotation = null;
         this.forwardAligned = false;
@@ -675,10 +677,6 @@ class ScathaMacro extends ModuleBase {
         }
     }
 
-    getProtectedHotbarSlots() {
-        return [this.miningSlot, this.backwardMiningSlot, this.attackSlot].filter((slot) => slot > 0).map((slot) => slot - 1);
-    }
-
     getMiningSlot() {
         const state = this.state === 'LOADOUT' ? this.loadoutRequest?.nextState : this.state;
         const backward = state === 'BACKWARD' || (state === 'CHEST' && this.chest?.resume?.state === 'BACKWARD');
@@ -724,7 +722,7 @@ class ScathaMacro extends ModuleBase {
     selectSlot(slot) {
         if (Player.getHeldItemIndex() === slot - 1) return true;
         Client.setKey('leftclick', false);
-        Client.setKey('rightclick', false);
+        holdUse(false);
         setItemSlot(slot - 1, this);
         return false;
     }
@@ -923,12 +921,12 @@ class ScathaMacro extends ModuleBase {
     startState() {
         switch (this.state) {
             case 'HOP':
-                ChatLib.command('warp hub');
+                sendCommand('warp hub');
                 this.lastCommandAt = Date.now();
                 this.commandAttempts = 1;
                 break;
             case 'WARP':
-                ChatLib.command('warp nucleus');
+                sendCommand('warp nucleus');
                 this.lastCommandAt = Date.now();
                 this.commandAttempts = 1;
                 break;
@@ -1001,7 +999,7 @@ class ScathaMacro extends ModuleBase {
     retryCommand(command) {
         if (Date.now() - this.lastCommandAt < 10000) return;
         if (++this.commandAttempts > 3) return this.stop(`Timed out waiting for /${command}.`);
-        ChatLib.command(command);
+        sendCommand(command);
         this.lastCommandAt = Date.now();
     }
 
@@ -1061,8 +1059,7 @@ class ScathaMacro extends ModuleBase {
         if (request.phase === 'OPEN') {
             if (++request.attempts > 3) return this.stop(`Could not select Loadout ${request.number}. Check that it exists and is unlocked.`);
             closeInventory();
-            expectGui(isLoadoutMenu, this);
-            ChatLib.command('loadout');
+            sendCommand('loadout', this, isLoadoutMenu);
             request.phase = 'WAIT';
             request.sentAt = now;
             request.dueAt = now + this.delay(this.clickDelay);
@@ -1147,13 +1144,12 @@ class ScathaMacro extends ModuleBase {
         const now = Date.now();
         Client.stopMovement();
         Client.setKey('leftclick', false);
-        Client.setKey('rightclick', false);
+        holdUse(false);
         if (now < request.dueAt) return;
         if (request.phase === 'OPEN') {
             request.attempts++;
             closeInventory();
-            expectGui(/Heart of the Mountain/i, this);
-            ChatLib.command('hotm');
+            sendCommand('hotm', this);
             request.phase = 'WAIT';
             request.sentAt = now;
             request.dueAt = now + this.delay(this.clickDelay);
@@ -2228,7 +2224,7 @@ class ScathaMacro extends ModuleBase {
             return true;
         }
         if (Client.getMinecraft().gameMode.isDestroying() || !this.selectMiningSlot(this.getMiningSlot())) return true;
-        Client.rightClick();
+        useItem();
         this.lastAbilityUseAt = now;
         this.abilityFromChat = false;
         this.abilityUseAt = 0;
@@ -2411,8 +2407,7 @@ class ScathaMacro extends ModuleBase {
                 this.aimAt(chest.overlapAim, `overlap-chest:${key(chest.point)}`);
                 const angles = calculateAbsoluteAngles(chest.overlapAim);
                 if (Math.abs(wrapTo180(Player.getYaw() - angles.yaw)) > 3 || Math.abs(Player.getPitch() - angles.pitch) > 3) return;
-                expectGui(isChestMenu, this);
-                Client.rightClick();
+                useItem(this, isChestMenu);
                 chest.clickedAt = now;
                 chest.overlapClickedAt = now;
                 chest.progressAt = now;
@@ -2492,8 +2487,7 @@ class ScathaMacro extends ModuleBase {
         if (!looking || looking.x !== chest.point.x || looking.y !== chest.point.y || looking.z !== chest.point.z) return;
         if (!chest.dueAt) chest.dueAt = now + this.delay(this.clickDelay);
         if (now < chest.dueAt) return;
-        expectGui(isChestMenu, this);
-        Client.rightClick();
+        useItem(this, isChestMenu);
         chest.approachStartedAt = null;
         chest.clickedAt = now;
         chest.dueAt = now + Math.max(1000, this.delay(this.clickDelay));
@@ -3194,7 +3188,7 @@ class ScathaMacro extends ModuleBase {
         const search = this.wormSearch;
         const goal = this.wormLastStandPosition;
         Client.setKey('leftclick', false);
-        Client.setKey('rightclick', false);
+        holdUse(false);
         if (
             !search ||
             !goal ||
@@ -3552,7 +3546,7 @@ class ScathaMacro extends ModuleBase {
         }
         direct.teleportDueAt ??= now + this.delay(this.clickDelay);
         if (now < direct.teleportDueAt) return;
-        Client.rightClick();
+        useItem();
         direct.teleportDueAt = now + Math.max(1000, this.delay(this.clickDelay));
     }
 
@@ -3699,7 +3693,7 @@ class ScathaMacro extends ModuleBase {
             }
             Client.setKey('space', true);
             if (y >= pillar.y + 1.01 && Player.getPitch() >= 87 && now >= pillar.clickAt) {
-                Client.rightClick();
+                useItem();
                 pillar.clickAt = now + this.delay(this.clickDelay);
             }
             return;

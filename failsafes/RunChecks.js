@@ -1,5 +1,5 @@
 import FailsafeUtils from './FailsafeUtils';
-import { isExpectedGui, isBazaarActive, isToolSyncPending } from '../utils/player/ExpectedActions';
+import { isExpectedGui, isMenuActive, isToolSyncPending } from '../utils/player/ExpectedActions';
 
 const DEATH_WINDOW_MS = 5 * 60 * 1000;
 const deaths = [];
@@ -40,7 +40,7 @@ export function checkGui(run, unexpected) {
 
     const now = Date.now();
     const screen = Client.currentGui.get();
-    if (isBazaarActive(run, screen)) {
+    if (isMenuActive(run, screen)) {
         guiChecks.delete(run);
         return true;
     }

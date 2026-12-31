@@ -1,19 +1,19 @@
-import { BP, BlockHitResult, Direction, MCHand, Vec3d } from '../../utils/Constants';
+import { BP, BlockHitResult, Direction, Vec3d } from '../../utils/Constants';
 import { offsetPitch } from '../../utils/Math';
 import { hasMaxGreatExplorer } from '../../utils/MiningUtils';
 import { isMovementCorrection } from '../../utils/MacroIntensity';
 import { isMiningFailure } from './MiningFailsafes';
 import { ModuleBase } from '../../utils/ModuleBase';
 import { cancelVanillaNuke, isVanillaNukeActive, nukeQueue, queueNuke, queueVanillaNuke } from '../../utils/NukerUtils';
-import { getLevelParticleData, ClientboundLevelParticlesPacket, ServerboundUseItemOnPacket } from '../../utils/Packets';
+import { getLevelParticleData, ClientboundLevelParticlesPacket } from '../../utils/Packets';
 import { Rotations } from '../../utils/player/Rotations';
 import { registerSkyblockEvent } from '../../utils/SkyblockEvents';
 import { executeAsync } from '../../utils/ThreadExecutor';
 import { getPickaxeAbilityStatus, stripTabFormatting } from '../../utils/TabListUtils';
 import { v5Command } from '../../utils/V5Commands';
 import { setKeysForStraightLineCoords } from '../../utils/player/Movement';
-import { expectGui, isChestMenu } from '../../utils/player/ExpectedActions';
-import { ensureHeldSlot, getGuiName, toolId } from '../../utils/player/Inventory';
+import { ensureHeldSlot, expectMenu, isChestMenu, useItem, useItemOn } from '../../utils/player/Actions';
+import { getGuiName, toolId } from '../../utils/player/Inventory';
 import { MiningProgress } from './MiningProgress';
 
 class NukerClass extends ModuleBase {
@@ -26,6 +26,7 @@ class NukerClass extends ModuleBase {
             theme: '#e23737',
             autoDisableOnWorldUnload: true,
             isMacro: true,
+            protectedHotbarSlots: (module) => [(module.requiredTool ?? module.tool)?.slot],
         });
         this.bindToggleKey();
 
@@ -240,7 +241,7 @@ class NukerClass extends ModuleBase {
         for (const event of ['chestsolve', 'chestopen']) {
             registerSkyblockEvent(event, () => {
                 if (!this.enabled || !this.solvingChest) return;
-                if (!isChestMenu(getGuiName())) expectGui(isChestMenu, this);
+                if (!isChestMenu(getGuiName())) expectMenu(this, isChestMenu);
                 this.finishChest();
             });
         }
@@ -313,7 +314,6 @@ class NukerClass extends ModuleBase {
         }
         if (!target || this.chestClickedThisTick) return;
         this.chestPos = target;
-        expectGui(isChestMenu, this);
         this.rightClickBlock([target.x, target.y, target.z]);
         this.chestClickCooldowns.set(target.key, now);
         this.chestClickedThisTick = true;
@@ -454,7 +454,7 @@ class NukerClass extends ModuleBase {
     }
 
     usePickaxeAbilityNow() {
-        Client.rightClick();
+        useItem();
         this.lastUse = Date.now();
         this.abilityFromChat = false;
     }
@@ -494,7 +494,7 @@ class NukerClass extends ModuleBase {
 
     rightClickBlock(xyz) {
         let hitResult = new BlockHitResult(new Vec3d(xyz[0] + 0.5, xyz[1] + 0.5, xyz[2] + 0.5), Direction.UP, new BP(xyz[0], xyz[1], xyz[2]), false);
-        Client.sendSequencedPacket((sequence) => new ServerboundUseItemOnPacket(MCHand.MAIN_HAND, hitResult, sequence));
+        useItemOn(hitResult, this, isChestMenu);
     }
 
     init() {
@@ -515,11 +515,6 @@ class NukerClass extends ModuleBase {
     onHotbarTrade(slot, previousId, nextId) {
         if (this.isParentManaged || this.requiredTool || !this.tool || this.tool.mining || this.tool.slot !== slot || this.tool.id !== previousId) return;
         this.tool.id = nextId;
-    }
-
-    getProtectedHotbarSlots() {
-        const tool = this.requiredTool ?? this.tool;
-        return tool ? [tool.slot] : [];
     }
 
     onFailsafeTrigger(event) {

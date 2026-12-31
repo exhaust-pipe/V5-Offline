@@ -1,5 +1,6 @@
 import { ClientboundLevelParticlesPacket, getLevelParticleData } from '../../../utils/Packets';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
+import { holdUse, sendCommand } from '../../../utils/player/Actions';
 import { Rotations } from '../../../utils/player/Rotations';
 import { readPests } from '../../../utils/TabListUtils';
 import { getLoadedPests } from '../../visuals/PestESP';
@@ -120,7 +121,7 @@ class PestKiller {
         this.currentPlot = plot;
         this.teleportedToPlot = false;
         this.visitedPlots.add(plot);
-        ChatLib.command(`tptoplot ${plot}`);
+        sendCommand(`tptoplot ${plot}`);
         this.plotTimeoutAt = Date.now() + PLOT_TIMEOUT_MS;
         this.state = STATES.WAITING_FOR_PLOT;
     }
@@ -178,7 +179,7 @@ class PestKiller {
         Client.unpressKeys();
         if (!this.selectVacuum()) return false;
         if (angleToPlayer(pest).distance >= PEST_ANGLE) Rotations.lookAtVector(pest, { precision: 5 });
-        Client.setKey('rightclick', true);
+        holdUse(true);
         return false;
     }
 

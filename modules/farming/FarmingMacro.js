@@ -1,12 +1,13 @@
 import { ModuleBase } from '../../utils/ModuleBase';
 import { getAngleDifference } from '../../utils/Math';
+import { ensureHeldSlot, holdUse, sendCommand, setItemSlot, useItem } from '../../utils/player/Actions';
 import { Mousemat } from '../../utils/player/Mousemat';
 import { Rotations } from '../../utils/player/Rotations';
 import { ScheduleTask } from '../../utils/ScheduleTask';
 import { getArea, getPestCooldown, getTabListNames, stripTabFormatting } from '../../utils/TabListUtils';
 import { regrab, ungrab } from '../../utils/Ungrab';
 import { getConfigFile, getGardenPestStatus, randomInt, writeConfigFile } from '../../utils/Utils';
-import { ensureHeldSlot, findItemInHotbar, getGuiName, setItemSlot, toolId } from '../../utils/player/Inventory';
+import { findItemInHotbar, getGuiName, toolId } from '../../utils/player/Inventory';
 import { observeBlockUpdates } from '../../failsafes/BlockUpdates';
 import { farmingSettings } from './FarmingSettings';
 import { farmingDelays } from './FarmingDelays';
@@ -39,7 +40,7 @@ export class FarmingMacro extends ModuleBase {
     ignoreTicks = 0;
 
     constructor(options, commandPrefix) {
-        super({ subcategory: 'Farming', isMacro: true, ...options, autoDisableOnWorldUnload: true });
+        super({ subcategory: 'Farming', isMacro: true, protectedHotbarSlots: (module) => [module.farmingSlot], ...options, autoDisableOnWorldUnload: true });
 
         this.pointsPath = `FarmingMacro/${commandPrefix.replaceAll(' ', '_')}_points.json`;
         this.points = getConfigFile(this.pointsPath) || {};
@@ -187,7 +188,7 @@ export class FarmingMacro extends ModuleBase {
             const pestColumnClear = this.isPestColumnClear(player);
             if (looping || hybrid || pestColumnClear) {
                 const returnPoint = { x: player.getX(), y: player.getY(), z: player.getZ() };
-                if (looping || hybrid) ChatLib.command('sethome');
+                if (looping || hybrid) sendCommand('sethome');
                 return this.beginRewarp(returnPoint, true);
             }
         }
@@ -195,7 +196,7 @@ export class FarmingMacro extends ModuleBase {
             return this.beginRewarp(this.points.start, rewarpSettings.pestKiller && getGardenPestStatus().gardenPests >= rewarpSettings.pestThreshold);
         }
         if (looping && this.shouldRunBarnTasks()) {
-            if (rewarpSettings.shouldRunVisitorMacro() || rewarpSettings.philipContactMethod === 'Pathfind') ChatLib.command('sethome');
+            if (rewarpSettings.shouldRunVisitorMacro() || rewarpSettings.philipContactMethod === 'Pathfind') sendCommand('sethome');
             return this.beginRewarp({ x: player.getX(), y: player.getY(), z: player.getZ() });
         }
 
@@ -251,10 +252,6 @@ export class FarmingMacro extends ModuleBase {
             this.isPoint(point) &&
             Math.hypot(details.toX - point.x, details.toY - point.y, details.toZ - point.z) <= rewarpSettings.triggerRadius
         );
-    }
-
-    getProtectedHotbarSlots() {
-        return this.farmingSlot == null ? [] : [this.farmingSlot];
     }
 
     onFailsafeTrigger(event) {
@@ -319,7 +316,7 @@ export class FarmingMacro extends ModuleBase {
         setItemSlot(slot, this);
         ScheduleTask(farmingDelays.ticks('sprayonatorAction'), () => {
             if (this.sprayonatorAction !== action) return;
-            if (!Client.isInGui()) Client.rightClick();
+            if (!Client.isInGui()) useItem();
             ScheduleTask(farmingDelays.ticks('sprayonatorAction'), () => {
                 if (this.sprayonatorAction !== action) return;
                 setItemSlot(this.sprayonatorOriginalSlot, this);
@@ -389,7 +386,7 @@ export class FarmingMacro extends ModuleBase {
         }
         const farmState = this.pestFarmState;
         if (!farmingSettings.selectVacuum(() => this.enabled && this.mode === PEST && this.pestFarmState === farmState)) return true;
-        Client.setKey('rightclick', true);
+        holdUse(true);
         Rotations.trackEntity(this.pestTarget);
         return true;
     }
