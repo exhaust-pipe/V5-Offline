@@ -48,7 +48,9 @@ Zombie 和 Wolf 的 `Slayer Hub Player Limit` 和 `Slayer Area Player Limit` 均
 - 战斗沿用 Combat Bot 的视线与目标黑名单。路径沿用 Pathfinding 设置。只勾选已解锁的传送点。
 - 公共服务器可能禁止自动操作。请先确认所在环境允许使用宏。
 
-## Boss 战的地形处理
+## Boss 近战与地形处理
+
+所有 Slayer 的各等级 Boss 近战默认使用相同的准星检查间隔。通用判定检查准星射线能否在近战范围内碰到 Boss 的碰撞箱，并排除方块遮挡。检查通过后，随机抽取一次 `Slayer Click Delay (ms)`，期间按 Combat Bot 的 `Attack CPS` 继续攻击，到期再检查。检查失败时停止攻击，下一刻重试。更换目标、攻击范围变化或从特殊机制返回近战时，重新检查准星。
 
 所有 Slayer 的各等级 Boss 战默认检查地形。关闭 `Extra Boss Movement` 只会关闭主动拉开距离的近战走位，仍会检查攻击视线、台阶和落脚点。
 
@@ -110,6 +112,8 @@ Crypts 和 Ruins 通过 Hub Selector 换厅。Moonglade Marsh 先执行 `/warp h
 
 检测到对应 Boss 的 `Boom!`，或其附近出现多块新基岩且 Boss 停住时，锁定爆心并撤离（`EVACUATE`）。以 9.5 格为初始安全距离，留出额外余量后在圈外等待（`HOLD`）。圈外仍会躲避 TNT。浮窗按 5 秒估算倒计时，实际恢复追击还要检查预警和 Boss 移动。
 
+开启 `T5 Survival` 后，闪避、撤离或暂时受阻时仍可攻击近战范围内的 Boss。`RETRY_ESCAPE` 期间，等待寻路结果或重新计算路线时会继续瞄准和攻击 Boss。路线通过安全检查后，视角优先跟随路线，仍能命中时继续攻击。
+
 V 级也使用通用的 `Auto Healing`，与 `T5 Survival` 分开设置。治疗期间继续避险，切回近战武器后再攻击。
 
 诊断开启后，每场结算向 `V5Config/ZombieT5.jsonl` 追加一行，包含策略、起点、延迟、TPS、危险持续时间、移动响应、最低血量、治疗状态与最近 5 秒的坐标和按键。按 `enhanced` 区分策略，按 `thermo` 区分是否触发核爆。用 `death` 场数除以总场数计算 Boss 阶段全因死亡率，另看 `kill`、`failure`、`timeout` 和 `interrupted`。诊断中的死亡统计与浮窗的任务计数相互独立。
@@ -164,7 +168,7 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 [V 级](https://hypixelskyblock.minecraft.wiki/w/Sven_Packmaster#Tier_5) 战斗中，模块会自动追踪自己的 Packmaster Soul，无需开启 `Wolf Slayer Helper`。通常攻击本体，附身期间优先瞄准被附身的狼，准星对准本体或这只狼都可以攻击。
 
-近战时，模块每刻检查准星，直到对准有效目标。只有检查通过后才抽取一次 `Slayer Click Delay (ms)`，期间按 Combat Bot 的 `Attack CPS` 持续攻击。延迟结束后立即重新检查，若未通过则停手并继续每刻检查。若连续两次检查都发现同一只狼挡在目标前方，模块会尝试小步侧移。
+若连续两次准星检查都发现同一只狼挡在目标前方，模块会尝试小步侧移。
 
 本体的 X、Z 坐标不变且 Y 上升超过 1.5 格时，模块判定为附身前摇并暂停攻击。每次前摇开始时，若本体可见，模块会等概率选择持续注视本体或看向本体四周的一个随机位置。若本体隐身或被遮挡，模块会看向附近的随机位置，本次前摇内不再追踪本体。
 

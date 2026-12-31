@@ -32,12 +32,6 @@ export class PackmasterBoss extends GenericSlayerBoss {
     constructor(config) {
         super({ ...config, boss: 'Packmaster Soul' });
         this.tracker = new PackmasterTracker();
-        this.combatOptions.checkAim = (target, reach) => this.checkAim(target, reach);
-    }
-
-    pause() {
-        this.aim = null;
-        super.pause();
     }
 
     stop() {
@@ -68,8 +62,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
     }
 
     getTargets() {
-        const now = Date.now();
-        this.scanAt = now;
+        const now = this.scanAt;
         this.tracker.scan(World.getWorld(), Player.getPlayer(), now);
         const soul = this.ownedSoul(now);
         if (this.soul !== soul) {
@@ -84,7 +77,6 @@ export class PackmasterBoss extends GenericSlayerBoss {
         if (!soul) this.status = 'Finding your Packmaster Soul';
         if (!sameEntityInstance(this.target, wolf)) {
             pauseMelee();
-            this.aim = null;
             this.target = wolf ? Entity.fromMC(wolf) : null;
         }
         return this.target ? [this.target] : [];
@@ -119,7 +111,7 @@ export class PackmasterBoss extends GenericSlayerBoss {
             return null;
         }
         // A brief separation can keep the current target until the next check, but cannot end a windup.
-        const keepRidden = this.aim && now < this.aim.until && this.aim.targetId === riddenId;
+        const keepRidden = this.aim && now < this.aim.until && sameEntityInstance(this.aim.target, ridden);
         if (ridden && (possessing || keepRidden)) {
             this.status = 'Attacking possessed wolf';
             return ridden;
@@ -145,18 +137,20 @@ export class PackmasterBoss extends GenericSlayerBoss {
         this.windup = null;
     }
 
-    checkAim(target, reach) {
-        const now = this.scanAt;
-        if (this.aim && this.aim.reach === reach && (now < this.aim.until || now === this.aim.checkedAt)) return this.aim.allowed;
-
+    readAim(target, reach) {
         const wolf = CombatBot.getAimedEntity()?.toMC();
         const matches = wolf instanceof WolfEntity && (CombatBot.sameTarget(wolf, target) || CombatBot.sameTarget(wolf, this.soul.boss));
         const allowed = matches && Raytrace.isLookingAtEntity(wolf, reach, true);
         const blocker = !matches && wolf instanceof WolfEntity && Raytrace.isLookingAtEntity(target, reach, true) ? wolf : null;
         const sidestep = blocker && blocker.getId() === this.aim?.blocker?.getId();
-        const until = allowed ? now + this.config.clickDelay() : 0;
-        this.aim = { checkedAt: now, until, reach, targetId: target.toMC().getId(), allowed, blocker, sidestep };
-        return allowed;
+        return { allowed, blocker, sidestep };
+    }
+
+    trackForAttack(target, hit) {
+        if (!hit || !hit.aim) return super.trackForAttack(target, hit);
+        // A clear ray can still hit another wolf in front of the target.
+        Rotations.lookAtVector(hit.aim, { ...this.config.bossRotation, precision: 0.25 });
+        return false;
     }
 
     moveOnTerrain(target, position, canHit, distance, slide) {
@@ -168,7 +162,6 @@ export class PackmasterBoss extends GenericSlayerBoss {
 
     fightTarget(target) {
         if (target || !this.soul) return super.fightTarget(target);
-        this.aim = null;
         pauseMelee();
         this.terrain.hold();
         if (this.windup) this.watchWindup(this.soul.boss);

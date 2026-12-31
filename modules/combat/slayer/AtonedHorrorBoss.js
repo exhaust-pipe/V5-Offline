@@ -108,7 +108,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
                 position = null;
                 target = null;
             }
-            const hit = position && !this.tracker.center && this.meleeHit(target);
+            const hit = position && this.meleeHit(target);
             const state = this.move(target, position, player, risk, now, hit);
             CombatBot.setState(state);
             this.status = state;
@@ -132,8 +132,10 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
     }
 
     useWeapon(target, position, state, now, hit) {
-        const aimed = position && !this.goal && this.trackForAttack(target, hit);
-        const pathOwnsSlot = this.goal && (!Pathfinder.validatedPathResult || CombatBot.getDistanceToPlayer(this.goal).distance > 15);
+        // An escape search can retry without ever taking control of movement or aim.
+        const pathGoal = this.goal?.escape && !Pathfinder.validatedPathResult ? null : this.goal;
+        const aimed = position && (pathGoal ? pathGoal.escape && hit?.aimed : this.trackForAttack(target, hit));
+        const pathOwnsSlot = pathGoal && (!Pathfinder.validatedPathResult || CombatBot.getDistanceToPlayer(pathGoal).distance > 15);
         if (Aote.originalSlot !== -1 || pathOwnsSlot) {
             this.gear.pending = null;
             this.gear.reason = '';
@@ -145,7 +147,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         if (!ensureHeldSlot(this.config.combatSlot)) return pauseMelee();
         const waiting = this.meleeMovement?.retreat?.outOfReachSince != null;
         if (state === 'FIGHTING' && waiting) return this.swingDuringRetreat(now);
-        if (!aimed || state === 'BLOCKED' || CombatBot.getMeleeGap(target) > 0) {
+        if (!aimed || CombatBot.getMeleeGap(target) > 0) {
             pauseMelee();
             return;
         }

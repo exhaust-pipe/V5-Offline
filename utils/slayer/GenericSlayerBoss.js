@@ -2,7 +2,7 @@ import { CombatBot } from '../../modules/combat/CombatBot';
 import Pathfinder from '../pathfinder/PathFinder';
 import { Aote } from '../pathfinder/PathWalker/PathAote';
 import { ensureHeldSlot } from '../player/Inventory';
-import { Rotations } from '../player/Rotations';
+import { Raytrace } from '../Raytrace';
 import { sameEntityInstance } from '../Utils';
 import { SlayerGear } from './SlayerGear';
 import { MeleeMovement } from './SlayerMovement';
@@ -45,8 +45,13 @@ export class GenericSlayerBoss {
             rightClickChance: 0,
             blacklistOnPathFailure: false,
             useInteractionRange: true,
+            checkAim: (target, reach) => this.checkAim(target, reach),
             onPathFailure: () => (this.terrain.retryPathAt = Date.now() + PATH_RETRY_MS),
-            tickTarget: (target) => this.fightTarget(target),
+            tickTarget: (target) => {
+                const handled = this.fightTarget(target);
+                if (!target || !this.target) this.aim = null;
+                return handled;
+            },
             moveInMelee: (target, position, distance) => {
                 if (!this.moveOnTerrain(target, position, true, distance)) this.terrain.hold();
                 return true;
@@ -85,6 +90,21 @@ export class GenericSlayerBoss {
         return Math.min(CombatBot.attackRange, CombatBot.getMeleeReach(true));
     }
 
+    readAim(target, reach) {
+        return { allowed: Raytrace.isLookingAtEntity(target, reach, true) };
+    }
+
+    checkAim(target, reach) {
+        const now = this.scanAt;
+        const aim = this.aim;
+        if (aim && aim.reach === reach && (now < aim.until || now === aim.checkedAt) && sameEntityInstance(aim.target, target)) return aim.allowed;
+
+        const result = this.readAim(target, reach);
+        const until = result.allowed ? now + this.config.clickDelay() : 0;
+        this.aim = { ...result, target, reach, checkedAt: now, until };
+        return result.allowed;
+    }
+
     meleeHit(target, from = null) {
         if (from) return this.terrain.hit(target, this.meleeGoalRange - 0.15, this.terrain.eye(false, from));
         const reach = CombatBot.getMeleeReach();
@@ -97,11 +117,6 @@ export class GenericSlayerBoss {
     }
 
     trackForAttack(target, hit) {
-        // A custom aim check can reject a clear ray when another wolf is in front.
-        if (this.combatOptions.checkAim && hit && hit.aim) {
-            Rotations.lookAtVector(hit.aim, { ...this.config.bossRotation, precision: 0.25 });
-            return false;
-        }
         CombatBot.trackTarget(hit);
         return !!hit && !hit.aim;
     }
@@ -202,9 +217,11 @@ export class GenericSlayerBoss {
     }
 
     tick() {
+        this.scanAt = Date.now();
         const previous = this.target;
         const targets = this.getTargets();
         if (!sameEntityInstance(this.target, previous)) {
+            this.aim = null;
             this.terrain.reset();
             this.meleeMovement?.reset();
         }
@@ -216,6 +233,7 @@ export class GenericSlayerBoss {
     }
 
     pause() {
+        this.aim = null;
         this.terrain.reset();
         this.gear.pending = null;
         this.meleeMovement?.reset();

@@ -84,6 +84,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
     setMechanic(name) {
         if (this.mechanic === name) return;
+        this.aim = null;
         if (name === 'RADIATION') pauseMelee();
         if (this.mechanic === 'HITSHIELD') {
             this.bowProgressAt = 0;

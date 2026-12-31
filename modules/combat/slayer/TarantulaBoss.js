@@ -93,6 +93,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
         if (Pathfinder.isPathing() || CombatBot.mobExit) CombatBot.cancelPath();
         CombatBot.setState('EGGS');
         pauseMelee();
+        this.aim = null;
         this.meleeMovement?.reset();
         const tracker = this.tracker;
         const shot = tracker.selectEggShot();
