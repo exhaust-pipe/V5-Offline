@@ -37,6 +37,7 @@ export class GenericSlayerBoss {
         this.combatOptions = {
             owner: config.owner,
             rotation: config.bossRotation,
+            retargetAngle: 60,
             roam: false,
             allowWarpStarts: false,
             boundaryCheck: config.boundaryCheck,

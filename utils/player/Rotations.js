@@ -106,7 +106,7 @@ class RotationController {
     trackEntity(entity, options = {}) {
         if (!this.isEntityUsable(entity)) return false;
         const meleeAim = options.meleeAim ?? (options.meleeReach ? { reach: options.meleeReach } : null);
-        return this.start({ type: 'entity', value: entity, meleeAim }, options);
+        return this.start({ type: 'entity', value: entity, meleeAim, retargetAngle: options.retargetAngle }, options);
     }
 
     isTrackingEntity(entity) {
@@ -197,11 +197,12 @@ class RotationController {
         }
 
         const melee = this.targetAngles.melee;
+        const reacquiring = this.request.reacquiring;
         const remainder = this.request.stepRemainder;
         this.request.stepRemainder = null;
         const now = Date.now();
         const deltaTime = this.lastTime > 0 ? Math.max(0, (now - this.lastTime) / 1000) : 0;
-        this.updateEntityJitter(deltaTime, now);
+        if (!reacquiring) this.updateEntityJitter(deltaTime, now);
         const jitter = this.request.jitter;
         if (this.targetAngles.constrainJitter) {
             if (jitter) this.applyRotation(current.yaw - jitter.appliedYaw, current.pitch - jitter.appliedPitch, deltaTime);
@@ -246,7 +247,7 @@ class RotationController {
         const ratio = this.getStepRatio(distance, deltaTime);
         let yawStep = deltaYaw * ratio;
         let pitchStep = deltaPitch * ratio;
-        if (melee) {
+        if (melee || reacquiring) {
             const limit = MELEE_PITCH_SPEED * Math.min(deltaTime, 0.05);
             pitchStep = clamp(pitchStep, -limit, limit);
         } else {
@@ -255,7 +256,7 @@ class RotationController {
             pitchStep += curve.y * ratio;
         }
         // A high frame rate can keep both axes below half a mouse step until the rounding error is carried forward.
-        const carryStep = melee || (this.request.type === 'vector' && ratio < 1);
+        const carryStep = melee || reacquiring || (this.request.type === 'vector' && ratio < 1);
         if (carryStep && remainder) {
             if (deltaYaw) yawStep += remainder.yaw;
             if (deltaPitch) pitchStep += remainder.pitch;
@@ -382,6 +383,13 @@ class RotationController {
             return false;
         }
 
+        // A teleport can reverse the bearing without changing the tracked entity. Compare consecutive targets, not the remaining turn.
+        if (this.request.retargetAngle && this.getTargetShift(target) >= this.request.retargetAngle) {
+            this.resetTiming();
+            this.request.reacquiring = true;
+            this.request.stepRemainder = null;
+            this.request.jitter = null;
+        }
         this.targetAngles = target;
         return true;
     }
@@ -445,7 +453,7 @@ class RotationController {
         const warmup = this.request?.type === 'angles' ? 1 : Math.min(timeAlive * 4, 1);
         const damping = Math.min(distance / RotationModule.DAMPING_DIST, 1);
         const speed = (this.request?.rotationSpeed ?? RotationModule.ROTATION_SPEED) * (this.request?.speedMultiplier ?? 1) * Math.sqrt(damping);
-        const step = (speed * warmup + 10) * deltaTime;
+        const step = this.request?.reacquiring ? speed * warmup * Math.min(deltaTime, 0.05) : (speed * warmup + 10) * deltaTime;
 
         return Math.min(distance, step) / distance;
     }
@@ -462,6 +470,7 @@ class RotationController {
 
     onReachedTarget() {
         if (this.request?.type === 'entity') {
+            this.request.reacquiring = false;
             this.lastTime = Date.now();
             if (this.startTime === 0) this.startTime = this.lastTime;
             if (this.request.jitter?.nextAt === null && this.request.jitter.progress === 1) {

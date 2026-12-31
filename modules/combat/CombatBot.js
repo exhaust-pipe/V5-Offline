@@ -599,6 +599,7 @@ class Combat extends ModuleBase {
         if (sameEntityInstance(this.trackedTarget, this.target) && Rotations.isTrackingEntity(this.target)) return;
         const rotationSpeed = this.externalTargetOptions.rotation?.rotationSpeed ?? (this.overrideRotationSpeed ? this.combatRotationSpeed : null);
         const options = rotationSpeed ? { rotationSpeed } : { speedMultiplier: 0.9 };
+        options.retargetAngle = this.externalTargetOptions.retargetAngle;
         options.entityJitter = this.targetLockJitter;
         options.meleeAim = this.meleeAim;
         if (Rotations.trackEntity(this.target, options)) this.trackedTarget = this.target;
