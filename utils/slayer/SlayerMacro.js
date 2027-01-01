@@ -69,7 +69,9 @@ const MAX_ACTION_DELAY_S = 5;
 const RESPONSE_TIMEOUT_MS = 15000;
 const DUPLICATE_COMPLETION_MS = 6000;
 const NO_TARGET_TIMEOUT_MS = 10000;
+const MOB_QUEST_TIMEOUT_MS = 30000;
 const MOB_RECOVERY_DELAY_MS = 1500;
+const MOB_PROGRESS_DISTANCE = 3;
 const BOSS_NO_TARGET_TIMEOUT_MS = 20000;
 const RESPAWN_SETTLE_MS = 1000;
 const BOSS_TURN_JITTER_DEGREES = 30;
@@ -360,6 +362,7 @@ export class SlayerMacro extends ModuleBase {
         this.menuAttempts = 0;
         this.warpAttempts = 0;
         this.noTargetAttempts = 0;
+        this.mobQuest = null;
         this.restartQuestPending = false;
         this.forceWarp = false;
         this.lastCompletedAt = 0;
@@ -808,7 +811,7 @@ export class SlayerMacro extends ModuleBase {
 
     travel() {
         if (this.pathPending) {
-            if (Date.now() >= this.deadline) this.fail(`Travel to ${this.destination} timed out. ${this.locationDetails(this.pathGoals)}`);
+            if (Date.now() >= this.deadline) this.travelFailed(`Travel to ${this.destination} timed out. ${this.locationDetails(this.pathGoals)}`);
             return;
         }
         const { goals, intermediate } = this.travelPlan();
@@ -840,13 +843,14 @@ export class SlayerMacro extends ModuleBase {
                 avoidPoints: this.config.avoidPoints,
                 avoidRadius: 3,
                 allowWarpStarts: !this.pathFromPlayer && !intermediate,
+                deferJumpOnTurn: this.warpIfTrapped,
                 silent: !!intermediate,
             }
         );
     }
 
     travelFailed(reason) {
-        if (this.warpIfTrapped) this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
+        if (this.warpIfTrapped) this.retryNoTarget(0, reason);
         else this.fail(reason);
     }
 
@@ -1220,6 +1224,14 @@ export class SlayerMacro extends ModuleBase {
         const bossOrigin = this.pendingBoss?.origin || this.lastKilledMobPosition || { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
         const autoRestart = newQuest && [STATES.MOBS, STATES.BOSS, STATES.CALL].includes(this.state);
         this.stopCombat();
+        if (newQuest || (phase === STATES.BOSS && this.mobQuest)) {
+            this.noTargetAttempts = 0;
+            this.mobQuest = null;
+        }
+        if (phase === STATES.MOBS) {
+            this.mobQuest ??= { best: null, stalled: false };
+            this.mobQuest.since = null;
+        }
         if (Client.isInGui()) closeInventory();
         this.menuAttempts = 0;
         if (!newQuest) this.staleScoreboardPhase = null;
@@ -1258,7 +1270,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     scoreboardPhase(requireProgress = false) {
-        this.questProgress = 0;
+        this.questProgress = null;
         const lines = (Scoreboard.getLines() || []).map((line) => cleanLabel(line?.getName?.() ?? line));
         const heading = lines.findIndex((line) => /\bSlayer Quest\b/i.test(line));
         if (heading === -1) return null;
@@ -1282,22 +1294,46 @@ export class SlayerMacro extends ModuleBase {
         if (this.state !== STATES.MOBS || this.pendingBoss) return;
         if (!sameEntityInstance(entity, this.lastMobTarget) && !sameEntityInstance(entity, CombatBot.target)) return;
         this.mobProgress = null;
+        if (this.questProgress === null) this.recordMobProgress();
         const position = CombatBot.getTargetPosition(entity);
         if (position) this.lastKilledMobPosition = position;
         if (sameEntityInstance(entity, this.lastMobTarget)) this.lastMobTarget = null;
     }
 
+    recordMobProgress() {
+        this.noTargetSince = null;
+        this.noTargetAttempts = 0;
+        this.mobQuest.stalled = false;
+        this.mobQuest.since = Date.now();
+        this.mobProgress = null;
+    }
+
     mobStallTime() {
         const now = Date.now();
+        const quest = this.mobQuest;
+        if (!CombatBot.enabled || quest.since === null) quest.since = now;
+        // A missing sidebar or reopening the same quest must not turn an old score into new progress.
+        if (this.questProgress !== null && (quest.best === null || this.questProgress > quest.best)) {
+            if (quest.best !== null) this.recordMobProgress();
+            quest.best = this.questProgress;
+        }
         const last = this.mobProgress;
         const x = Player.getX();
-        const y = Player.getY();
+        const y = Player.getPlayer().onGround() ? Player.getY() : null;
         const z = Player.getZ();
-        // Changing targets and jumping in place can both keep the ordinary pursuit timer from expiring.
-        if (!CombatBot.enabled || !last || Math.hypot(x - last.x, z - last.z) >= 1 || (Player.getPlayer().onGround() && Math.abs(y - last.y) >= 0.5)) {
-            this.mobProgress = { x, y, z, at: now };
+        // A jump can carry us onto a nearby stair and straight back into the same corner.
+        const height = y !== null && last?.y != null ? Math.abs(y - last.y) : 0;
+        const distance = last ? Math.max(Math.hypot(x - last.x, z - last.z), height) : 0;
+        if (!CombatBot.enabled || !last || distance >= MOB_PROGRESS_DISTANCE) {
+            this.mobProgress = { x, y, z, at: now, movedAt: now, best: 0 };
             return 0;
         }
+        // Slow turns can make real progress before reaching the full retry threshold.
+        if (distance >= last.best + 0.5) {
+            last.best = distance;
+            last.movedAt = now;
+        }
+        last.y ??= y;
         return now - last.at;
     }
 
@@ -1345,21 +1381,23 @@ export class SlayerMacro extends ModuleBase {
             return;
         }
         if (CombatBot.enabled && !CombatBot.isParentManaged) CombatBot.toggle(false);
-        const stalled = this.state === STATES.MOBS && !this.pendingBoss ? this.mobStallTime() : 0;
-        this.combatOptions.recover = stalled >= MOB_RECOVERY_DELAY_MS;
-        if (stalled >= NO_TARGET_TIMEOUT_MS) return this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
+        const hunting = this.state === STATES.MOBS && !this.pendingBoss;
+        const stalled = hunting ? this.mobStallTime() : 0;
+        this.combatOptions.recover = hunting && Date.now() - this.mobProgress.movedAt >= MOB_RECOVERY_DELAY_MS;
+        if (stalled >= NO_TARGET_TIMEOUT_MS) return this.retryNoTarget(NO_TARGET_TIMEOUT_MS, 'No Slayer movement or attacks');
+        if (hunting && Date.now() - this.mobQuest.since >= MOB_QUEST_TIMEOUT_MS) return this.retryNoTarget(MOB_QUEST_TIMEOUT_MS, 'No Slayer quest progress');
         let hasTarget;
         if (this.state === STATES.BOSS) hasTarget = this.bossModule.tick();
         else {
             const mobs = this.combatOptions.slayerMobs;
-            mobs.bonus = 10 * Math.max(0, 1 - this.questProgress / 0.8);
+            mobs.bonus = 10 * Math.max(0, 1 - (this.questProgress ?? 0) / 0.8);
             const targets = CombatBot.findMob(this.config, null, mobs.priority);
             hasTarget = CombatBot.fightExternalTargets(targets, this.combatOptions);
         }
         if (this.pendingBoss) this.noTargetSince = null;
         else if (hasTarget) {
             this.noTargetSince = null;
-            if (this.state === STATES.BOSS || (!stalled && CombatBot.target)) this.noTargetAttempts = 0;
+            if (this.state === STATES.BOSS) this.noTargetAttempts = 0;
         } else if (this.noTargetSince === null) this.noTargetSince = Date.now();
         else {
             const timeout = this.state === STATES.BOSS ? BOSS_NO_TARGET_TIMEOUT_MS : NO_TARGET_TIMEOUT_MS;
@@ -1367,11 +1405,13 @@ export class SlayerMacro extends ModuleBase {
         }
     }
 
-    retryNoTarget(timeout, stalled = false) {
+    retryNoTarget(timeout, stallReason = null) {
         this.questVerified = false;
+        if (stallReason && this.mobQuest) this.mobQuest.stalled = true;
+        const stalled = !!this.mobQuest?.stalled;
         this.noTargetAttempts = Math.min(this.noTargetAttempts + 1, MAX_NO_TARGET_ATTEMPTS);
-        const problem = stalled ? 'No Slayer movement or attacks' : 'No Slayer target';
-        const reason = `${problem} for ${timeout / 1000} seconds (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS}). ${this.locationDetails()}`;
+        const problem = timeout ? `${stallReason || 'No Slayer target'} for ${timeout / 1000} seconds. ${this.locationDetails()}` : stallReason;
+        const reason = `${problem} (${this.noTargetAttempts}/${MAX_NO_TARGET_ATTEMPTS})`;
         if (this.noTargetAttempts === 1) {
             this.message(`&e${reason} Returning to ${this.config.area} to retry.`);
             this.pathTo([this.config.destination], STATES.CALL, this.config.area);

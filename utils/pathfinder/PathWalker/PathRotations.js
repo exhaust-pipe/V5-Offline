@@ -15,7 +15,6 @@ class PathRotations {
         this.MAX_LOOKAHEAD = 3.5;
         this.RECOVERY_MIN_LOOKAHEAD = 0.1;
         this.PROXIMITY_THRESHOLD = 4.0;
-        this.COMPLETION_RADIUS = 1.9;
         this.BASE_KP = 0.05;
         this.KD = 0.55;
         this.MAX_VELOCITY = 8.0;
@@ -257,7 +256,9 @@ class PathRotations {
                 }
                 const vecTarget = { x: dx, y: dy, z: dz };
                 const divergence = this.getAngleBetweenVectors(vecImmediate, vecTarget);
-                if (divergence > this.MAX_DIRECTION_DIVERGENCE) {
+                // Looking past a bend too early makes forward movement cut across the route.
+                const cutsCorner = !fluid && horzDist > 4 && Math.abs(vecImmediate.x * dz - vecImmediate.z * dx) > horzDist * 0.6;
+                if (divergence > this.MAX_DIRECTION_DIVERGENCE || cutsCorner) {
                     lookahead -= this.LOOKAHEAD_STEP;
                     continue;
                 }
@@ -503,12 +504,8 @@ class PathRotations {
             }
         }
 
-        const lastPoint = this.boxPositions[lastIndex];
-        const endDistSq = Math.pow(playerEyes.x() - lastPoint.x, 2) + Math.pow(playerEyes.y() - lastPoint.y, 2) + Math.pow(playerEyes.z() - lastPoint.z, 2);
-        const nearEndBy3D = endDistSq <= Math.pow(this.COMPLETION_RADIUS, 2) && this.currentPathPosition >= lastIndex - 2.0;
-        const atEndByPosition = this.currentPathPosition >= lastIndex - 0.25;
-
-        if (!fluid && (nearEndBy3D || atEndByPosition)) {
+        // Only Pathfinder knows the goal's arrival radius. Stopping short can force a new route.
+        if (!fluid && this.currentPathPosition >= lastIndex) {
             this.currentPathPosition = lastIndex;
             this.complete = true;
             this.rotationActive = false;

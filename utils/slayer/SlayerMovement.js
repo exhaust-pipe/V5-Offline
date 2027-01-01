@@ -28,13 +28,33 @@ export function jumpArc(player, floor) {
     return { ticks, peak, height: peak + 1.85 };
 }
 
-export function findMobExit(player, target, safeStep, previous, stuck, path) {
+export function upcomingPathNodes(player, path) {
+    const x = player.getX() - 0.5;
+    const y = player.getY() - 1;
+    const z = player.getZ() - 0.5;
+    let best = 2;
+    let index = -1;
+    for (let i = 0; i < path.length; i++) {
+        const node = path[i];
+        if (Math.abs(node.y - y) > 0.5) continue;
+        const distance = Math.hypot(node.x - x, node.z - z);
+        if (distance > best) continue;
+        best = distance;
+        index = i;
+        if (best < 0.5) break;
+    }
+    return index < 0 ? [] : path.slice(index + 1, index + 7);
+}
+
+export function findMobExit(player, target, safeStep, previous, stuck, next) {
     const world = World.getWorld();
     const body = player.getBoundingBox();
     const clear = (box) => world.noBlockCollision(player, box);
     const centerX = Math.floor(player.getX()) + 0.5;
     const centerZ = Math.floor(player.getZ()) + 0.5;
     const floor = player.getY();
+    // The first step around a wall can lead directly away from the mob.
+    const goal = next ? { x: next.x + 0.5, z: next.z + 0.5 } : (previous?.landing ?? target);
     let peak;
     const jumpFrom = (startX, startZ, box) => {
         let best = null;
@@ -47,14 +67,15 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
                 if (!stuck) return null;
                 continue;
             }
+            if (previous && previous.x === x && previous.z === z) continue;
+            if (next && (goal.x - centerX) * (x - centerX) + (goal.z - centerZ) * (z - centerZ) <= 0) continue;
             peak ??= jumpArc(player, floor).peak;
             for (let rise = 1; rise <= peak; rise += 0.5) {
                 if (!clear(box.expandTowards(0, rise, 0))) break;
                 if (!clear(crossing.move(0, rise, 0))) continue;
                 if (clear(box.move(x - startX, rise - 0.5, z - startZ))) break;
                 const exit = { x, y: floor + rise, z };
-                const retry = previous && previous.x === x && previous.z === z;
-                const distance = retry ? Number.MAX_VALUE : target ? Math.hypot(target.x - x, target.z - z) : rise;
+                const distance = goal ? Math.hypot(goal.x - x, goal.z - z) : rise;
                 if (distance < bestDistance && safeStep(exit)) {
                     best = exit;
                     bestDistance = distance;
@@ -68,9 +89,6 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
     const exit = jumpFrom(player.getX(), player.getZ(), body);
     if (exit || !stuck) return exit;
 
-    const walk = findWalkExit(player, path, safeStep);
-    if (walk) return walk;
-
     // A trench can have headroom only at the other end. Walk there only if it has a usable exit.
     for (const [dx, dz] of SIDES) {
         for (let steps = 1; steps <= 3; steps++) {
@@ -80,29 +98,28 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
             const offsetZ = z - player.getZ();
             const ahead = body.move(offsetX, 0, offsetZ);
             if (!clear(body.expandTowards(offsetX, 0, offsetZ)) || clear(ahead.move(0, -0.1, 0)) || !safeStep({ x, y: floor, z })) break;
-            if (jumpFrom(x, z, ahead)) return { x, y: floor, z, takeoff: true, walkUntil: Date.now() + 1500 };
+            const landing = jumpFrom(x, z, ahead);
+            if (landing) return { x, y: floor, z, landing, walkUntil: Date.now() + 1500 };
         }
     }
     return null;
 }
 
 // Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
-export function findWalkExit(player, path, safeStep, drop = 0.6) {
-    if (!path || !path.length) return null;
+export function findWalkExit(player, nodes, safeStep, drop = 0.6) {
     const floor = player.getY();
-    const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 2);
-    if (index < 0) return null;
     const body = player.getBoundingBox();
     const world = World.getWorld();
-    for (let i = Math.min(index + 6, path.length - 1); i > index; i--) {
-        const point = path[i];
+    for (let i = nodes.length - 1; i >= 0; i--) {
+        const point = nodes[i];
         const x = point.x + 0.5;
         const z = point.z + 0.5;
         const dx = x - player.getX();
         const dz = z - player.getZ();
         const length = Math.hypot(dx, dz);
         const y = point.y + 1;
-        if (y > floor || floor - y > drop || length < 1 || length > 5.5 || !world.noBlockCollision(player, body.expandTowards(dx, 0, dz))) continue;
+        if (y - floor > player.maxUpStep() || floor - y > drop || length < 0.6 || length > 5.5 || !safeStep({ x, y, z })) continue;
+        if (!world.noBlockCollision(player, body.move(0, Math.max(0, y - floor), 0).expandTowards(dx, 0, dz))) continue;
         if (stride(player, dx / length, dz / length, length, drop, false, safeStep) === WALK) return { x, y, z, walkUntil: Date.now() + 1500 };
     }
     return null;

@@ -9,7 +9,7 @@ import { v5Command } from '../V5Commands';
 import PathConfig from './PathConfig';
 import { PathExecutor } from './PathExecutor';
 import { PathFlyer } from './PathFlyer';
-import { Spline } from './PathSpline';
+import { smoothWalkPath, Spline } from './PathSpline';
 import { Jump } from './PathWalker/PathJumps';
 import { Aote } from './PathWalker/PathAote';
 import { Movement } from './PathWalker/PathMovement';
@@ -29,6 +29,7 @@ class Finder {
         this.walkArrivalRadius = 2;
         this.walkArrivalHeightTolerance = null;
         this.initialTurnLimit = 0;
+        this.deferJumpOnTurn = false;
         this.entityTarget = null;
         this.entityTargetResolver = null;
         this.entityGoalOffsets = null;
@@ -66,6 +67,8 @@ class Finder {
         this.validatedPathResult = null;
         this.cachedWalkSplinePath = null;
         this.cachedWalkSplineResult = null;
+        this.walkNodes = null;
+        this.walkAvoidPoints = [];
         register('worldUnload', () => {
             if (this.isPathing() || this.currentCallback || this.currentEnd) this.resetPath();
         });
@@ -148,6 +151,7 @@ class Finder {
         this.walkArrivalHeightTolerance = Number.isFinite(walkArrivalHeightTolerance) && walkArrivalHeightTolerance >= 0 ? walkArrivalHeightTolerance : null;
         if (!preserveRecalculateAttempts) {
             NonChangeRecovery.resetTracking();
+            this.deferJumpOnTurn = options?.deferJumpOnTurn === true;
             this.entityTarget = options?.entityTarget || null;
             this.entityTargetResolver = options && typeof options.resolveEntityTarget === 'function' ? options.resolveEntityTarget : null;
             this.entityGoalOffsets = this.createEntityGoalOffsets(end, this.entityTarget);
@@ -311,8 +315,9 @@ class Finder {
                     }
                 }
                 Aote.onPathTick(Rotations, false, result.path_flags);
-                Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits);
-                this.applyPathRuntimeHints(result);
+                const walkNodes = Player.getPlayer().horizontalCollision ? result.path : this.walkNodes;
+                Jump.detectJump(result.path_between_key_nodes, result.path_flags, result.path_flag_bits, walkNodes);
+                this.applyPathRuntimeHints(result, walkNodes);
 
                 const inFluid = Jump.isPlayerInFluid();
                 const index = Jump.lastNearestIndex;
@@ -332,7 +337,11 @@ class Finder {
                     return;
                 }
 
-                Movement.beginMovement();
+                // Large turns are blocked in midair, and the first look point needs a render frame.
+                const deferJump =
+                    this.deferJumpOnTurn && Aote.originalSlot === -1 && Player.getPlayer().onGround() && (Rotations.turnAngle ?? 180) > Rotations.MAX_AIR_TURN;
+                if (deferJump) Client.setKey('space', false);
+                Movement.beginMovement(false, true, walkNodes, index >= 0 ? index : Jump.findNearestIndex(walkNodes));
                 if (this.recalculateAttempts > 0 && Recovery.hasMadeProgress()) {
                     if (PathConfig.PATHFINDING_DEBUG) {
                         Chat.messagePathfinder('§aUnstuck!');
@@ -342,7 +351,7 @@ class Finder {
                 }
 
                 const recoveryAction = Recovery.trackProgress();
-                if (recoveryAction) {
+                if (recoveryAction && (!deferJump || recoveryAction !== 'JUMP')) {
                     this.handleRecovery(recoveryAction);
                     if (recoveryAction === 'BACKUP_RECALC') {
                         return;
@@ -533,6 +542,7 @@ class Finder {
             const x = Array.isArray(point) ? point[0] : point.x;
             const y = Array.isArray(point) ? point[1] : point.y;
             const z = Array.isArray(point) ? point[2] : point.z;
+            this.walkAvoidPoints.push({ x, z, radius });
             Swift.addTransientAvoidPoint(x, y, z, radius, 1000, ttlSearches);
         });
     }
@@ -571,11 +581,11 @@ class Finder {
         }
     }
 
-    applyPathRuntimeHints(result) {
+    applyPathRuntimeHints(result, walkNodes) {
         if (!result || this.isFly || Recovery.isStallRecoveryActive()) return;
         if (!Array.isArray(result.path_flags) || !result.path_flags.length) return;
 
-        if (Jump.lastNearestPath !== result.path_between_key_nodes || Jump.lastNearestIndex < 0) return;
+        if (Jump.lastNearestPath !== walkNodes || Jump.lastNearestIndex < 0) return;
         const pathIndex = Math.min(result.path_flags.length - 1, Jump.lastNearestIndex + 1);
         const flags = result.path_flags[pathIndex] || 0;
 
@@ -1040,7 +1050,8 @@ class Finder {
             return this.cachedWalkSplinePath;
         }
 
-        const spline = this.createSplinePath(result);
+        this.walkNodes = this.pathValidator || this.recalculateAttempts ? result.path : smoothWalkPath(result, this.walkAvoidPoints);
+        const spline = Spline.generateSpline(this.walkNodes, 1);
         this.cachedWalkSplineResult = result;
         this.cachedWalkSplinePath = spline;
         return spline;
@@ -1051,6 +1062,7 @@ class Finder {
         this.validatedPathResult = null;
         this.cachedWalkSplinePath = null;
         this.cachedWalkSplineResult = null;
+        this.walkNodes = null;
     }
 
     startRender(result, splinePath) {
@@ -1111,6 +1123,7 @@ class Finder {
         Swift.clear();
         if (clearFlags) {
             Swift.clearTransientAvoidPoints();
+            this.walkAvoidPoints = [];
         }
 
         this.flyStarted = false;
@@ -1134,6 +1147,7 @@ class Finder {
             this.allowWarpStarts = true;
             this.currentCallback = null;
             this.walkArrivalHeightTolerance = null;
+            this.deferJumpOnTurn = false;
             this.entityTarget = null;
             this.entityTargetResolver = null;
             this.entityGoalOffsets = null;

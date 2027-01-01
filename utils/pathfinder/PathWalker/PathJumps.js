@@ -167,8 +167,8 @@ class PathJumps {
         return closestIndex;
     }
 
-    drawPathAndPlayerLookAhead(path) {
-        const closestIndex = this.findNearestIndex(path);
+    drawPathAndPlayerLookAhead(path, walkNodes = path) {
+        const closestIndex = this.findNearestIndex(walkNodes);
         const lookahead = [];
         const world = World.getWorld();
         if (closestIndex === -1 || !world) return { lookahead, closestIndex: -1 };
@@ -337,16 +337,16 @@ class PathJumps {
         this.FLAG_TIGHT_CORRIDOR = flagBits[7] || this.FLAG_TIGHT_CORRIDOR;
     }
 
-    detectJump(path, pathFlags = null, pathFlagBits = null) {
+    detectJump(path, pathFlags = null, pathFlagBits = null, walkNodes = path) {
         if (!Player.getPlayer()) return this.reset();
         this.applyFlagBits(pathFlagBits);
         if (this.jumpSuppressTicks > 0) {
             // A teleport invalidates the local search window until jump suppression ends.
-            if (this.lastNearestPath === path) this.findNearestIndex(path);
+            if (this.lastNearestPath === walkNodes) this.findNearestIndex(walkNodes);
             Client.setKey('space', false);
             return;
         }
-        const { lookahead, closestIndex } = this.drawPathAndPlayerLookAhead(path);
+        const { lookahead, closestIndex } = this.drawPathAndPlayerLookAhead(path, walkNodes);
 
         this.currentLookaheadVecs = lookahead;
 

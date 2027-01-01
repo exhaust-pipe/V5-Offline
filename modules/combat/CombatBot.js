@@ -11,7 +11,7 @@ import { getItemStat } from '../../utils/player/Inventory';
 import { Movement } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { getMeleeAngles, Raytrace } from '../../utils/Raytrace';
-import { findWalkExit, stride, WALK } from '../../utils/slayer/SlayerMovement';
+import { findWalkExit, stride, upcomingPathNodes, WALK } from '../../utils/slayer/SlayerMovement';
 import { SlayerTerrain } from '../../utils/slayer/SlayerTerrain';
 import { isLoadedEntity, sameEntityInstance } from '../../utils/Utils';
 
@@ -476,7 +476,9 @@ class Combat extends ModuleBase {
     tryMobExit(player, position) {
         const previous = this.mobExit;
         const { findMobExit, recover } = this.externalTargetOptions;
-        const blocked = this.state === STATES.PATHING && (this.blockedApproach || findMobExit) && player.horizontalCollision && Aote.originalSlot === -1;
+        const pathing = this.state === STATES.PATHING;
+        if (findMobExit && pathing && Aote.originalSlot !== -1) return false;
+        const blocked = pathing && this.blockedApproach && player.horizontalCollision && Aote.originalSlot === -1;
         const detour = this.nearbyDetour(player, position);
         if (!previous && !findMobExit && !blocked && !detour) return false;
         const now = Date.now();
@@ -489,14 +491,17 @@ class Combat extends ModuleBase {
             Client.stopMovement();
         }
         if (!player.onGround()) return false;
-        const retry = previous && (previous.takeoff || player.getY() < previous.y - 0.5);
+        const retry = previous && (previous.landing || player.getY() < previous.y - 0.5);
+        if (previous && !retry) return false;
         const stuck = !!retry || this.state === STATES.BLOCKED || recover;
         const search = !!retry || ((blocked || stuck) && now >= this.nextExitSearch);
-        if (search) this.nextExitSearch = now + 750;
         // A smoothed turn can cut through a portal even when the underlying path goes around it.
-        const path = detour || (search && this.state === STATES.PATHING ? Pathfinder.getResult()?.path : null);
-        let exit = path && (detour || !findMobExit || !stuck) ? findWalkExit(player, path, this.terrain.safeStep, detour ? 1.1 : 0.6) : null;
-        if (!exit && findMobExit) exit = findMobExit(player, position, this.terrain.safeStep, previous, search && stuck, path);
+        const path = detour || (search && pathing ? Pathfinder.getResult()?.path : null);
+        if (findMobExit && pathing && !path?.length) return false;
+        if (search) this.nextExitSearch = now + 750;
+        const nodes = path && upcomingPathNodes(player, path);
+        let exit = nodes && findWalkExit(player, nodes, this.terrain.safeStep, detour || recover ? 1.1 : 0.6);
+        if (!exit && findMobExit) exit = findMobExit(player, position, this.terrain.safeStep, previous, search && stuck, nodes?.[0]);
         if (!exit) return false;
         this.cancelPath();
         this.mobExit = exit;
@@ -802,6 +807,7 @@ class Combat extends ModuleBase {
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
             alignBeforeMoving: this.externalTargetOptions.alignBeforeMoving?.(this.target),
+            deferJumpOnTurn: !!slayerMobs,
             resolveEntityTarget: (result) => {
                 if (token !== this.pathToken) return null;
                 const selected = this.getPathResultTarget(result, candidateIds);

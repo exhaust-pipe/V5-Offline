@@ -167,6 +167,7 @@ class EndermanSlayer extends SlayerMacro {
             // Pause without destroying the active quest, boss tracker or beacon deadline.
             this.bossModule.pause();
             this.mobProgress = null;
+            if (this.mobQuest) this.mobQuest.since = null;
             this.lastMobTarget = null;
             this.noTargetSince = null;
             this.route = new EndermanRoute(this.config, this.combatSlot);

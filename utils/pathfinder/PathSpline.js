@@ -9,6 +9,55 @@ let cachedLookPoints = [];
 let renderedPath = null;
 let renderedPoints = [];
 
+function clearWalkLine(start, end, avoid) {
+    const player = Player.getPlayer();
+    const world = World.getWorld();
+    const dx = end.x - start.x;
+    const dz = end.z - start.z;
+    const steps = Math.ceil(Math.hypot(dx, dz) * 2);
+    const body = player.getBoundingBox().move(start.x + 0.5 - player.getX(), start.y + 1 - player.getY(), start.z + 0.5 - player.getZ());
+    const sweep = body.expandTowards(-dx / steps, 0, -dz / steps);
+    const feet = body.deflate(0.2, 0, 0.2).move(0, -0.1, 0);
+    for (let i = 1; i <= steps; i++) {
+        const x = (dx * i) / steps;
+        const z = (dz * i) / steps;
+        if (avoid.length && avoid.some((p) => Math.hypot(start.x + x - p.x, start.z + z - p.z) <= p.radius + 0.5)) return false;
+        const crossing = sweep.move(x, 0, z);
+        if (!world.noBlockCollision(player, crossing) || world.containsAnyLiquid(crossing) || world.noBlockCollision(player, feet.move(x, 0, z))) return false;
+    }
+    return true;
+}
+
+export function smoothWalkPath(result, avoid) {
+    const { path, path_flags: flags, path_flag_bits: bits } = result;
+    const fluid = (bits?.[0] ?? 1) | (bits?.[1] ?? 2);
+    const nodes = path.slice();
+    for (let start = 0; start < path.length - 1; ) {
+        const from = path[start];
+        let end = start;
+        // Grid paths can alternate long runs of straight and diagonal steps within one octant.
+        while (end + 1 < path.length) {
+            const point = path[end];
+            const next = path[end + 1];
+            if (next.y !== from.y || (flags[end] | flags[end + 1]) & fluid) break;
+            if ((point.x - from.x) * (next.x - point.x) < 0 || (point.z - from.z) * (next.z - point.z) < 0) break;
+            if (Math.max(Math.abs(next.x - from.x), Math.abs(next.z - from.z)) !== end + 1 - start) break;
+            end++;
+        }
+        const to = path[end];
+        const length = end - start;
+        const minor = Math.min(Math.abs(to.x - from.x), Math.abs(to.z - from.z));
+        if (minor > 0 && minor < length && clearWalkLine(from, to, avoid)) {
+            // Keep the original indices for jump, terrain and recovery tracking.
+            for (let i = 1; i < length; i++) {
+                nodes[start + i] = { x: from.x + ((to.x - from.x) * i) / length, y: from.y, z: from.z + ((to.z - from.z) * i) / length };
+            }
+        }
+        start = Math.max(start + 1, end);
+    }
+    return nodes;
+}
+
 export function generateSpline(nodes, tolerance = 10) {
     if (!nodes || nodes.length < 2) return [];
     const raw = nodes.map((node) => ({ x: node.x ?? node[0], y: node.y ?? node[1], z: node.z ?? node[2] }));
@@ -48,12 +97,15 @@ const isPointInsideBlock = (point) => {
     }
 };
 
-const adjustLookPoint = (point, node) => {
-    if (!isPointInsideBlock(point)) return point;
-    const unoffset = { x: node.x, y: point.y, z: node.z };
-    if (!isPointInsideBlock(unoffset)) return unoffset;
-    const lowered = { x: node.x, y: point.y - 0.5, z: node.z };
-    return isPointInsideBlock(lowered) ? unoffset : lowered;
+const adjustLookPoint = (node, offsetX = 0, offsetZ = 0) => {
+    const center = { x: node.x + 0.5, y: node.y + 2.62, z: node.z + 0.5 };
+    if (offsetX || offsetZ) {
+        const point = { x: center.x + offsetX, y: center.y, z: center.z + offsetZ };
+        if (!isPointInsideBlock(point)) return point;
+    }
+    if (!isPointInsideBlock(center)) return center;
+    const lowered = { x: center.x, y: center.y - 0.5, z: center.z };
+    return isPointInsideBlock(lowered) ? center : lowered;
 };
 
 const appendLookPoint = (points, point) => {
@@ -68,7 +120,7 @@ export function createLookPoints(path, minInterval = 1.2, maxInterval = 8) {
     if (path === lastPath) return cachedLookPoints;
     lastPath = path;
 
-    const points = [{ x: path[0].x, y: path[0].y + 2.62, z: path[0].z }];
+    const points = [adjustLookPoint(path[0])];
     let lastPlaced = path[0];
     let lastDirection = null;
 
@@ -105,13 +157,12 @@ export function createLookPoints(path, minInterval = 1.2, maxInterval = 8) {
             if (dot < 0.4) continue;
         }
 
-        appendLookPoint(points, adjustLookPoint({ x: current.x + offsetX, y: current.y + 2.62, z: current.z + offsetZ }, current));
+        appendLookPoint(points, adjustLookPoint(current, offsetX, offsetZ));
         lastPlaced = current;
         if (forwardLength > 0.1) lastDirection = { x: forward.x / forwardLength, z: forward.z / forwardLength };
     }
 
-    const end = path[path.length - 1];
-    appendLookPoint(points, { x: end.x, y: end.y + 2.62, z: end.z });
+    appendLookPoint(points, adjustLookPoint(path[path.length - 1]));
     cachedLookPoints = points;
     return points;
 }
