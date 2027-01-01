@@ -27,6 +27,7 @@ import { Mouse } from '../Ungrab';
 import { isLoadedEntity, sameEntityInstance } from '../Utils';
 import { CombatBot } from '../../modules/combat/CombatBot';
 import { GenericSlayerBoss } from './GenericSlayerBoss';
+import { deployableStatus, watchDeployables } from './SlayerDeployable';
 import { findMobExit } from './SlayerMovement';
 
 const STATES = {
@@ -161,7 +162,7 @@ export class SlayerMacro extends ModuleBase {
             MAX_CLICK_DELAY_MS,
             this.clickDelay,
             (value) => (this.clickDelay = value),
-            'Applies to menus, inventory, calls, boss items, spacing and laser dodges. Once on target, recheck boss aim after this delay. Melee uses Combat Bot CPS.'
+            'Applies to menus, inventory, calls, boss items, initial footwork reaction and laser dodges. Once on target, recheck boss aim after this delay. Melee uses Combat Bot CPS.'
         );
         const actionDelay = this.addRangeSlider(
             'Slayer Action Delay (s)',
@@ -175,11 +176,10 @@ export class SlayerMacro extends ModuleBase {
         actionDelay.precision = 1;
         this.mobRotation = this.addRotationSettings('Mob', false);
         this.config.bossRotation = this.addRotationSettings('Boss', true);
-        this.addBossMovementSettings();
         this.option(
             'deploy',
             'Auto Deployable',
-            'Place a Power Orb or Flare when Mana and Vitality allow. With Auto Healing, save one sword heal below 85% HP.'
+            'Favor fighting in your Power Orb or Flare. Replace it on expiry or after leaving its range. With Auto Healing, reserve a sword heal below 85% HP.'
         );
         this.option(
             'healing',
@@ -218,6 +218,7 @@ export class SlayerMacro extends ModuleBase {
             this.mobProgress = null;
         });
         this.on('entityDeath', (entity) => this.rememberMobKill(entity));
+        watchDeployables(this, () => this.bossModule?.config.deploy);
         const readVitals = (text) => this.bossModule?.gear.readVitals(clean(text));
         this.on('actionBar', readVitals).setCriteria('${text}');
         this.on('packetReceived', (packet) => {
@@ -285,36 +286,12 @@ export class SlayerMacro extends ModuleBase {
         return rotation;
     }
 
-    addBossMovementSettings() {
-        const update = () => {
-            this.config.extraMovement = !!toggle.enabled;
-            range.visible = this.config.extraMovement;
-        };
-        const toggle = this.addToggle(
-            'Extra Boss Movement',
-            update,
-            'After Slayer Click Delay, move against boss movement and sidestep obstacles. If you back out of reach, keep swinging in place for up to 1 second before chasing. Applies on the next start.',
-            true
-        );
-        this.config.movementRange = { low: 1, high: 3 };
-        const range = this.addRangeSlider(
-            'Boss Movement Range (blocks)',
-            0,
-            3,
-            this.config.movementRange,
-            (value) => (this.config.movementRange = value),
-            'Start moving below the lower distance and stop above the upper distance. Applies on the next start.'
-        );
-        range.step = 0.1;
-        range.precision = 1;
-        update();
-    }
-
     overlayStatus() {
         return {
             State: () => (this.state === STATES.BOSS && this.bossModule.status) || this.state,
             Quest: () => this.questName || 'None',
             Target: () => (CombatBot.enabled ? CombatBot.getTargetDisplayName(CombatBot.target) : 'None'),
+            ...(this.config.deploy ? { Deployable: deployableStatus } : {}),
             ...this.overlayFields(),
             'Quests Completed': () => OverlayManager.getTrackedValue(this.oid, 'questsCompleted'),
             'Quests Failed': () => OverlayManager.getTrackedValue(this.oid, 'questsFailed'),
@@ -1246,6 +1223,7 @@ export class SlayerMacro extends ModuleBase {
             findMobExit,
             keepTargetAirborne: true,
             allowWarpStarts: false,
+            deferJumpOnTurn: true,
             boundaryCheck: this.config.boundaryCheck,
             avoidPoints: this.config.avoidPoints,
             travelClicks: true,

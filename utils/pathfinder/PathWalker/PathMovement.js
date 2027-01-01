@@ -1,5 +1,5 @@
 import { finiteNumber, getAngleDifference } from '../../Math';
-import { setKeysForStraightLineCoords } from '../../player/Movement';
+import { setKeysForStraightLineCoords, setWalkKeys, walkTurn } from '../../player/Movement';
 import { onPathTick } from '../PathExecutor';
 
 let forceJumpTicks = 0;
@@ -17,12 +17,12 @@ onPathTick(() => {
     if (backupTicks > 0) {
         if (backupTarget) {
             setKeysForStraightLineCoords(backupTarget.x, Player.getY(), backupTarget.z, false, false);
+            Client.setKey('sprint', false);
             Client.setKey('space', !!Player.getPlayer()?.isInWater());
             if (Math.hypot(backupTarget.x - Player.getX(), backupTarget.z - Player.getZ()) < 0.3) backupTicks = 1;
         } else {
             setWalkKeys(180);
         }
-        Client.setKey('sprint', false);
         if (--backupTicks === 0) {
             if (backupTarget) Client.stopMovement();
             else Client.setKey('s', false);
@@ -33,14 +33,6 @@ onPathTick(() => {
         }
     }
 });
-
-function setWalkKeys(yaw, advance = true) {
-    const angle = Math.abs(yaw);
-    Client.setKey('w', advance && angle < 90);
-    Client.setKey('s', advance && angle > 90);
-    Client.setKey('a', advance && yaw < 0 && angle < 180);
-    Client.setKey('d', advance && yaw > 0 && angle < 180);
-}
 
 function routeYaw(player, path, index) {
     if (!path[index]) return 0;
@@ -77,14 +69,8 @@ function routeYaw(player, path, index) {
 export function beginMovement(inFluid = false, advance = true, path = null, index = -1) {
     const player = Player.getPlayer();
     if (!player || backupTicks > 0) return;
-    if (!path || !advance) walkYaw = null;
-    else {
-        const yaw = routeYaw(player, path, index);
-        if (walkYaw === null || Math.abs(getAngleDifference(walkYaw, yaw)) > 27.5) walkYaw = Math.round(yaw / 45) * 45;
-    }
-    const direction = walkYaw ?? 0;
-    setWalkKeys(direction, advance);
-    Client.setKey('sprint', advance && !inFluid && Math.abs(direction) < 90);
+    walkYaw = path && advance ? walkTurn(routeYaw(player, path, index), walkYaw) : null;
+    setWalkKeys(advance ? (walkYaw ?? 0) : null, !inFluid);
 }
 
 export const forceJump = (ticks = 4) => (forceJumpTicks = Math.max(0, Math.floor(finiteNumber(ticks))));

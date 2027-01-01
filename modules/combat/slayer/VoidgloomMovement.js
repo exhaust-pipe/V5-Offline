@@ -1,10 +1,10 @@
 import { ensureHeldSlot } from '../../../utils/player/Actions';
 import { FastEtherwarp } from '../../../utils/FastEtherwarp';
 import { angleToPlayer } from '../../../utils/Math';
-import { Movement } from '../../../utils/player/Movement';
 import { RotationModule } from '../../../utils/player/Rotations';
 import { Raytrace, testPointNative } from '../../../utils/Raytrace';
-import { jumpArc, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
+import { currentDeployable } from '../../../utils/slayer/SlayerDeployable';
+import { jumpArc, movementDirections, scanGround, setStepKeys } from '../../../utils/slayer/SlayerMovement';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { clamp } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
@@ -116,15 +116,21 @@ export class VoidgloomMovement {
         if (!this.canWarp(now)) return false;
         const away = Math.atan2(Player.getZ() - boss.z, Player.getX() - boss.x);
         const y = Math.floor(Player.getY()) - 1;
+        const area = this.config.deploy && currentDeployable(now);
+        let best = null;
         for (const turn of ESCAPE_ANGLES) {
             const x = Math.floor(boss.x + Math.cos(away + turn) * 7);
             const z = Math.floor(boss.z + Math.sin(away + turn) * 7);
+            const cost = area ? area.penalty(x + 0.5, y + 1, z + 0.5) + Math.abs(turn) * 0.15 : 0;
+            if (best && cost >= best.cost) continue;
             if (!safeLanding(x, y, z) || !warpAim({ x, y, z })) continue;
             if (!Raytrace.isLineClear(x + 0.5, y + 2.5, z + 0.5, boss.x, boss.y + 1.5, boss.z)) continue;
-            this.nextRetreatAt = now + 3000;
-            return this.warp({ x, y, z }, now, WARP_TIMEOUT_MS, { keepSneak: this.config.sneak });
+            best = { x, y, z, cost };
+            if (!cost) break;
         }
-        return false;
+        if (!best) return false;
+        this.nextRetreatAt = now + 3000;
+        return this.warp(best, now, WARP_TIMEOUT_MS, { keepSneak: this.config.sneak });
     }
 
     stepForGlyphSight(glyph, now) {
@@ -140,7 +146,7 @@ export class VoidgloomMovement {
         if (!step) return false;
         if (this.sightStep?.glyph !== glyph) this.sightStep = { glyph, until: now + 800 };
         stopMovement();
-        Movement.setKeysForStraightLine(step.turn, false, false);
+        setStepKeys(step.turn);
         return true;
     }
 

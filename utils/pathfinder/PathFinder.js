@@ -28,7 +28,6 @@ class Finder {
         this.currentCallback = null;
         this.walkArrivalRadius = 2;
         this.walkArrivalHeightTolerance = null;
-        this.initialTurnLimit = 0;
         this.deferJumpOnTurn = false;
         this.entityTarget = null;
         this.entityTargetResolver = null;
@@ -145,7 +144,6 @@ class Finder {
         this.allowWarpStarts = options?.allowWarpStarts !== false;
         this.currentCallback = onComplete;
         this.isFly = isFly;
-        this.initialTurnLimit = options?.alignBeforeMoving === true ? 50 : 0;
         this.walkArrivalRadius = Number.isFinite(walkArrivalRadius) && walkArrivalRadius > 0 ? walkArrivalRadius : 2;
         const walkArrivalHeightTolerance = options?.walkArrivalHeightTolerance;
         this.walkArrivalHeightTolerance = Number.isFinite(walkArrivalHeightTolerance) && walkArrivalHeightTolerance >= 0 ? walkArrivalHeightTolerance : null;
@@ -303,16 +301,6 @@ class Finder {
                 if (!Rotations.rotationActive) {
                     this.recalculate('invalid_walk_look_points');
                     return;
-                }
-                if (this.initialTurnLimit) {
-                    // The first look point is only available after the path has rendered.
-                    const turn = Rotations.turnAngle;
-                    if ((turn !== null && turn < this.initialTurnLimit) || Date.now() - this.searchStartedAt >= 3000) this.initialTurnLimit = 0;
-                    else if (Player.getPlayer().onGround() && !Jump.isPlayerInFluid() && Aote.originalSlot === -1 && !Movement.isRecovering()) {
-                        if (turn !== null) this.initialTurnLimit = 25;
-                        Movement.stopMovement();
-                        return;
-                    }
                 }
                 Aote.onPathTick(Rotations, false, result.path_flags);
                 const walkNodes = Player.getPlayer().horizontalCollision ? result.path : this.walkNodes;
@@ -1102,7 +1090,6 @@ class Finder {
     }
 
     resetPath(clearFlags = true) {
-        this.initialTurnLimit = 0;
         this.destroyTick();
         this.destroyRender();
         PathExecutor.destroy();
@@ -1168,10 +1155,6 @@ class Finder {
 
     isPathing() {
         return !!this.tick || this.pathRetryPending;
-    }
-
-    isAligning() {
-        return this.initialTurnLimit > 0;
     }
 
     getResult() {

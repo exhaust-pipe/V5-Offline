@@ -5,7 +5,7 @@ import { Aote } from '../pathfinder/PathWalker/PathAote';
 import { Raytrace } from '../Raytrace';
 import { sameEntityInstance } from '../Utils';
 import { SlayerGear } from './SlayerGear';
-import { MeleeMovement } from './SlayerMovement';
+import { BossFootwork } from './BossFootwork';
 import { setSneak, SlayerTerrain } from './SlayerTerrain';
 
 export const OUT_OF_REACH_GRACE_MS = 1000;
@@ -33,13 +33,14 @@ export class GenericSlayerBoss {
         this.target = null;
         this.origin = null;
         this.terrain = new SlayerTerrain((point) => this.isMeleeStepSafe(point));
-        if (config.extraMovement) this.meleeMovement = new MeleeMovement(config, (point) => this.isSpacingStepSafe(point));
+        this.footwork = new BossFootwork(config, this.terrain);
         this.combatOptions = {
             owner: config.owner,
             rotation: config.bossRotation,
             retargetAngle: 60,
             roam: false,
             allowWarpStarts: false,
+            deferJumpOnTurn: true,
             boundaryCheck: config.boundaryCheck,
             avoidPoints: config.avoidPoints,
             travelClicks: false,
@@ -123,7 +124,7 @@ export class GenericSlayerBoss {
     }
 
     waitAfterRetreat(target, hit, now) {
-        const retreat = this.meleeMovement?.retreat;
+        const retreat = this.footwork.retreat;
         if (!retreat) return false;
         if (hit) {
             // Momentum can carry us beyond reach after the spacing keys have been released.
@@ -132,7 +133,7 @@ export class GenericSlayerBoss {
             retreat.outOfReachSince ??= now;
             if (now - retreat.outOfReachSince < OUT_OF_REACH_GRACE_MS) return true;
         }
-        this.meleeMovement.retreat = null;
+        this.footwork.retreat = null;
         return false;
     }
 
@@ -197,7 +198,12 @@ export class GenericSlayerBoss {
             if (this.config.sneak) setSneak(false);
             return true;
         }
-        if (canHit) return !!this.meleeMovement && this.meleeMovement.move(target, position, distance);
+        if (canHit) {
+            const mode = this.config.type === 'Enderman' && this.tracker?.hits ? 'Hitshield' : this.config.type;
+            const step = this.footwork.plan(target, position, distance.distanceFlat, mode, CombatBot.getMeleeReach());
+            this.footwork.move(step);
+            return true;
+        }
         if (!this.terrain.stepIntoView(target, this.config.sneak, CombatBot.getMeleeReach(), { slide })) return false;
         if (this.config.sneak) setSneak(true);
         return true;
@@ -205,10 +211,6 @@ export class GenericSlayerBoss {
 
     isMeleeStepSafe(point) {
         return CombatBot.isRoamPositionSafe(point) && !CombatBot.crossesAvoidPoint(point);
-    }
-
-    isSpacingStepSafe(point) {
-        return this.isMeleeStepSafe(point) && (!this.config.sneak || !this.target || this.terrain.canSeeWhileSneaking(this.target.toMC(), point));
     }
 
     start(origin) {
@@ -224,12 +226,9 @@ export class GenericSlayerBoss {
         if (!sameEntityInstance(this.target, previous)) {
             this.aim = null;
             this.terrain.reset();
-            this.meleeMovement?.reset();
+            this.footwork.reset();
         }
-        if (this.meleeMovement && this.meleeMovement.target) {
-            const position = CombatBot.getTargetPosition(this.target);
-            this.meleeMovement.observe(this.target, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity);
-        }
+        if (this.target) this.footwork.observe(this.target.toMC());
         return CombatBot.fightExternalTargets(targets, this.combatOptions);
     }
 
@@ -237,7 +236,7 @@ export class GenericSlayerBoss {
         this.aim = null;
         this.terrain.reset();
         this.gear.pending = null;
-        this.meleeMovement?.reset();
+        this.footwork.reset();
         if (CombatBot.failsafeRun?.parent?.module === this.config.owner) CombatBot.toggle(false, true);
     }
 

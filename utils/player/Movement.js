@@ -1,6 +1,23 @@
+import { getAngleDifference } from '../Math';
 import { playerIsCollided } from '../Utils';
 
 let lastActionTime = Date.now();
+
+export function walkTurn(yaw, previous = null) {
+    if (previous !== null && Math.abs(getAngleDifference(previous, yaw)) <= 27.5) return previous;
+    const turn = Math.round(yaw / 45) * 45;
+    return turn === -180 ? 180 : turn;
+}
+
+export function setWalkKeys(turn, sprint = false) {
+    const angle = Math.abs(turn);
+    const forward = turn !== null && angle < 90;
+    Client.setKey('w', forward);
+    Client.setKey('s', angle > 90);
+    Client.setKey('a', turn < 0 && angle < 180);
+    Client.setKey('d', turn > 0 && angle < 180);
+    Client.setKey('sprint', sprint && forward);
+}
 
 export function setKeysBasedOnYaw(yaw, shouldJump) {
     if (Client.isInGui() && !Client.isInChat()) {

@@ -1,8 +1,7 @@
 import { ensureHeldSlot } from '../../../utils/player/Actions';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
-import { BLOCKED, JUMP, stride } from '../../../utils/slayer/SlayerMovement';
+import { BLOCKED, JUMP, setStepKeys, stepTurn, stride } from '../../../utils/slayer/SlayerMovement';
 import { subArea } from '../../../utils/Utils';
 import { CombatBot } from '../CombatBot';
 import { stopMovement, walkToCenter } from './EndMovement';
@@ -114,10 +113,9 @@ function portalExit(now) {
 
 function steer(x, z, jump) {
     Client.setKey('shift', false);
-    Client.setKey('sprint', jump);
     Rotations.lookAtVector([x, Player.getY() + 1.3, z]);
-    Movement.setKeysForStraightLineCoords(x, Player.getY(), z, false, false);
-    Client.setKey('space', (jump || Player.getPlayer().horizontalCollision) && Player.getPlayer().onGround());
+    const player = Player.getPlayer();
+    setStepKeys(stepTurn(x - player.getX(), z - player.getZ()), jump, (jump || player.horizontalCollision) && player.onGround());
 }
 
 function dragonGateBlock(z) {

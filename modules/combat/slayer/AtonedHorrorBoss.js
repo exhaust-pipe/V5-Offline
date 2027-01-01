@@ -143,9 +143,9 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             pauseMelee();
             return;
         }
-        if (this.gear.support(now, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity)) return;
+        if (this.gear.support(now, position ? CombatBot.getDistanceToPlayer(position).distance : Infinity, this.tracker, state !== 'FIGHTING')) return;
         if (!ensureHeldSlot(this.config.combatSlot)) return pauseMelee();
-        const waiting = this.meleeMovement?.retreat?.outOfReachSince != null;
+        const waiting = this.footwork.retreat?.outOfReachSince != null;
         if (state === 'FIGHTING' && waiting) return this.swingDuringRetreat(now);
         if (!aimed || CombatBot.getMeleeGap(target) > 0) {
             pauseMelee();
@@ -185,7 +185,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             this.nextSearchAt = 0;
         }
         if (escape) {
-            this.meleeMovement?.reset();
+            this.footwork.reset();
             if (this.goal && Pathfinder.validatedPathResult) return 'RETRY_ESCAPE';
             const step = this.movement.chooseStep(player, position, risk, now);
             if (step) {
@@ -209,7 +209,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
             return 'RETRY_ESCAPE';
         }
         if (mode === 'HOLD' || !position) {
-            this.meleeMovement?.reset();
+            this.footwork.reset();
             this.cancelNavigation();
             return mode || 'SEARCHING';
         }
@@ -228,7 +228,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
     fightLegacy(target) {
         const position = CombatBot.getTargetPosition(target);
         if (!position) {
-            this.meleeMovement?.reset();
+            this.footwork.reset();
             this.gear.pending = null;
             this.cancelNavigation();
             this.dangerousSince = null;
@@ -245,7 +245,7 @@ export class AtonedHorrorBoss extends GenericSlayerBoss {
         this.dangerousSince = dangerous ? (this.dangerousSince ?? now) : null;
         this.outOfReachSince = canAttack ? null : (this.outOfReachSince ?? now);
         const leaveDanger = dangerous && now - this.dangerousSince >= DANGEROUS_GROUND_GRACE_MS;
-        if (dangerous) this.meleeMovement?.reset();
+        if (dangerous) this.footwork.reset();
         const waiting = !this.goal && !dangerous && this.waitAfterRetreat(target, hit, now);
         if (!this.goal && !dangerous && !waiting && ready && this.moveOnTerrain(target, position, canAttack)) {
             this.hasSafeGoal = true;

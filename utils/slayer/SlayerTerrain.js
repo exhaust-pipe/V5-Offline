@@ -1,7 +1,6 @@
 import { Blocks, ClipContext, StainedGlassPaneBlock, Vec3d } from '../Constants';
-import { Movement } from '../player/Movement';
 import { clamp } from '../Utils';
-import { BLOCKED, clipMotion, JUMP, MAX_DROP, movementDirections, scanGround, stride, WALK } from './SlayerMovement';
+import { BLOCKED, clipMotion, JUMP, MAX_DROP, movementDirections, scanGround, setStepKeys, stepTurn, stride, WALK } from './SlayerMovement';
 
 const CROUCHING = net.minecraft.world.entity.Pose.CROUCHING;
 const STANDING = net.minecraft.world.entity.Pose.STANDING;
@@ -30,12 +29,17 @@ export class SlayerTerrain {
         this.paneExit = null;
         this.retryPathAt = 0;
         this.airborneSince = null;
+        this.takeoff = null;
+    }
+
+    move(step, sprint = false, jump = false) {
+        this.airborneSince = null;
+        this.takeoff = jump ? { ...step, tick: Player.getPlayer().tickCount } : null;
+        setStepKeys(step?.turn ?? null, sprint, jump);
     }
 
     hold() {
-        this.airborneSince = null;
-        Client.stopMovement();
-        Client.setKey('sprint', false);
+        this.move(null);
     }
 
     eye(sneak, point = { x: Player.getX(), y: Player.getY(), z: Player.getZ() }) {
@@ -88,8 +92,7 @@ export class SlayerTerrain {
     stepIntoView(target, sneak, reach, options) {
         const step = this.findViewStep(target, sneak, reach, options);
         if (!step) return false;
-        Client.setKey('sprint', false);
-        Movement.setKeysForStraightLine(step.turn, false, false);
+        this.move(step);
         return true;
     }
 
@@ -150,16 +153,21 @@ export class SlayerTerrain {
         const [dir] = movementDirections().sort((a, b) => toward(b) - toward(a));
         // Once we can hit, only follow along a clear stride. Never jump or detour to close the last gap.
         if (stride(player, dir.x, dir.z, 1.2, 0.65, false, this.safeStep) !== WALK) return false;
-        Movement.setKeysForStraightLine(dir.turn, false, false);
-        Client.setKey('sprint', distance > followDistance);
+        this.move(dir, distance > followDistance);
         return true;
     }
 
     approach(position, sneak, recovering, distanceToReach = 1.2) {
         const player = Player.getPlayer();
-        Client.setKey('space', false);
         if (!player.onGround()) {
             this.airborneSince ??= Date.now();
+            // Aiming at the mob can rotate the takeoff keys away from the checked landing.
+            const step = this.takeoff;
+            if (step && player.tickCount === step.tick + 1) {
+                step.tick = player.tickCount;
+                step.turn = stepTurn(step.x, step.z, step.turn);
+                setStepKeys(step.turn);
+            } else Client.setKey('space', false);
             return Date.now() - this.airborneSince < 1500;
         }
         this.airborneSince = null;
@@ -189,9 +197,7 @@ export class SlayerTerrain {
         // A standing jump can land short of a ledge at the far end of the stride.
         const jump = step === JUMP && (player.horizontalCollision || Player.getMotionX() * dir.x + Player.getMotionZ() * dir.z >= 0.08);
         if (sneak) setSneak(step === WALK && !this.shouldStepDown(player, dir));
-        Movement.setKeysForStraightLine(dir.turn, false, false);
-        Client.setKey('sprint', !recovering && step === WALK);
-        Client.setKey('space', jump);
+        this.move(dir, !recovering && step === WALK, jump);
         return true;
     }
 
@@ -238,14 +244,12 @@ export class SlayerTerrain {
             .find((dir) => scanGround(dir, 1.2, this.safeStep, drop, lower));
         if (!step) return false;
         this.paneExit = { x: step.x, z: step.z, y: landing, until: continuing ? previous.until : player.tickCount + 12 };
-        Client.setKey('sprint', false);
-        Movement.setKeysForStraightLine(step.turn, false, false);
+        this.move(step);
         return true;
     }
 
     keepDistance(target, distance, minimum, allowDrop = true) {
-        this.hold();
-        if (distance >= minimum || !Player.getPlayer().onGround()) return;
+        if (distance >= minimum || !Player.getPlayer().onGround()) return this.hold();
         const dx = Player.getX() - target.x;
         const dz = Player.getZ() - target.z;
         const away = (dir) => dir.x * dx + dir.z * dz;
@@ -254,6 +258,6 @@ export class SlayerTerrain {
             .sort((a, b) => away(b) - away(a));
         const step =
             options.find((dir) => scanGround(dir, 1.6, this.safeStep, 0.65)) || (allowDrop && options.find((dir) => scanGround(dir, 1.6, this.safeStep)));
-        if (step) Movement.setKeysForStraightLine(step.turn, false, false);
+        this.move(step);
     }
 }

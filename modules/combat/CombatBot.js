@@ -8,10 +8,9 @@ import Pathfinder from '../../utils/pathfinder/PathFinder';
 import { Aote } from '../../utils/pathfinder/PathWalker/PathAote';
 import { Rotations as PathRotations } from '../../utils/pathfinder/PathWalker/PathRotations';
 import { getItemStat } from '../../utils/player/Inventory';
-import { Movement } from '../../utils/player/Movement';
 import { Rotations } from '../../utils/player/Rotations';
 import { getMeleeAngles, Raytrace } from '../../utils/Raytrace';
-import { findWalkExit, stride, upcomingPathNodes, WALK } from '../../utils/slayer/SlayerMovement';
+import { findWalkExit, setStepKeys, stepTurn, stride, upcomingPathNodes, WALK } from '../../utils/slayer/SlayerMovement';
 import { SlayerTerrain } from '../../utils/slayer/SlayerTerrain';
 import { isLoadedEntity, sameEntityInstance } from '../../utils/Utils';
 
@@ -512,11 +511,11 @@ class Combat extends ModuleBase {
     }
 
     moveToMobExit(jump) {
-        const { x, y, z } = this.mobExit;
-        Client.setKey('sprint', false);
-        if (Math.hypot(x - Player.getX(), z - Player.getZ()) > 0.3) Movement.setKeysForStraightLineCoords(x, y, z, false, false);
-        else Client.stopMovement();
-        Client.setKey('space', jump);
+        const exit = this.mobExit;
+        const dx = exit.x - Player.getX();
+        const dz = exit.z - Player.getZ();
+        exit.turn = Math.hypot(dx, dz) > 0.3 ? stepTurn(dx, dz, exit.turn) : null;
+        setStepKeys(exit.turn, false, jump);
     }
 
     setTarget(target) {
@@ -806,8 +805,7 @@ class Combat extends ModuleBase {
         Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints, 3);
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
-            alignBeforeMoving: this.externalTargetOptions.alignBeforeMoving?.(this.target),
-            deferJumpOnTurn: !!slayerMobs,
+            deferJumpOnTurn: this.externalTargetOptions.deferJumpOnTurn,
             resolveEntityTarget: (result) => {
                 if (token !== this.pathToken) return null;
                 const selected = this.getPathResultTarget(result, candidateIds);

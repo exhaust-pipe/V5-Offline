@@ -17,10 +17,6 @@ export function findAbilitySlot(...names) {
     return -1;
 }
 
-export function findDeployableSlot() {
-    return findAbilitySlot('Power Orb', 'Flare');
-}
-
 function hasSoulcry(item) {
     if (!item) return false;
     const name = ChatLib.removeFormatting(item.getName());

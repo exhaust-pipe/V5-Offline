@@ -3,7 +3,8 @@ import { ModuleBase } from '../../utils/ModuleBase';
 import { setItemSlot, useItem } from '../../utils/player/Actions';
 import { slayerOwner } from '../../utils/slayer/GenericSlayerBoss';
 import { isSlayerRunning } from '../../utils/slayer/SlayerMacro';
-import { findDeployableSlot, pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/SlayerItems';
+import { currentDeployable, deployableReady, findDeployableSlot, watchDeployables } from '../../utils/slayer/SlayerDeployable';
+import { pauseMelee, SOULCRY_COOLDOWN_MS, soulcrySlot } from '../../utils/slayer/SlayerItems';
 
 const ACTION = {
     IDLE: 'idle',
@@ -72,10 +73,11 @@ class VoidgloomHelper extends ModuleBase {
                     if (this.currentFeature === FEATURE.DEPLOY) this.resetAction();
                 }
             },
-            'Deploy Power Orb/Flare on boss spawn',
+            'Deploy a Power Orb or Flare on boss spawn if your last one no longer covers you',
             true
         );
 
+        watchDeployables(this, () => this.enableDeploy && !isSlayerRunning());
         this.on('tick', () => this.handleTick());
         this.on('step', () => this.detectBossSpawn()).setDelay(1);
     }
@@ -93,17 +95,13 @@ class VoidgloomHelper extends ModuleBase {
 
         if (detected) {
             this.lastOwnStandSeen = now;
-            if (!this.bossActive) {
-                this.bossActive = true;
-                if (this.enableDeploy) {
-                    this.pendingDeploy = true;
-                    this.message('Boss detected! Deploying orb/flare.');
-                }
-            }
+            if (!this.bossActive && this.enableDeploy) this.pendingDeploy = true;
+            this.bossActive = true;
         }
 
         if (this.bossActive && now - this.lastOwnStandSeen > 5000) {
             this.bossActive = false;
+            this.pendingDeploy = false;
         }
     }
 
@@ -123,11 +121,15 @@ class VoidgloomHelper extends ModuleBase {
             return;
         }
 
+        const now = Date.now();
+        const area = this.pendingDeploy && currentDeployable(now);
+        if (area && area.coversPlayer()) this.pendingDeploy = false;
         if (this.isHoldingBlacklistedItem()) return;
 
-        if (this.enableDeploy && this.pendingDeploy) {
+        if (this.pendingDeploy && deployableReady(now)) {
             const deploySlot = findDeployableSlot();
             if (deploySlot !== -1) {
+                this.message('Boss detected! Deploying orb/flare.');
                 this.beginAction(FEATURE.DEPLOY, deploySlot);
             } else {
                 this.pendingDeploy = false;
@@ -135,7 +137,7 @@ class VoidgloomHelper extends ModuleBase {
             return;
         }
 
-        if (!this.enableSoulcry || (this.soulcryBossOnly && !this.bossActive) || Date.now() - this.lastSoulcry < SOULCRY_COOLDOWN_MS) return;
+        if (!this.enableSoulcry || (this.soulcryBossOnly && !this.bossActive) || now - this.lastSoulcry < SOULCRY_COOLDOWN_MS) return;
         const katanaSlot = soulcrySlot();
         if (katanaSlot !== -1) this.beginAction(FEATURE.SOULCRY, katanaSlot);
     }
@@ -164,7 +166,13 @@ class VoidgloomHelper extends ModuleBase {
                     return;
                 }
                 if (this.currentFeature === FEATURE.SOULCRY) this.lastSoulcry = Date.now();
-                if (this.currentFeature === FEATURE.DEPLOY) this.pendingDeploy = false;
+                if (this.currentFeature === FEATURE.DEPLOY) {
+                    this.pendingDeploy = false;
+                    if (!this.bossActive || !deployableReady(Date.now()) || findDeployableSlot() !== this.targetSlot) {
+                        this.actionPhase = ACTION.RETURN;
+                        return;
+                    }
+                }
 
                 useItem();
                 this.actionPhase = ACTION.RETURN;

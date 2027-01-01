@@ -1,5 +1,4 @@
-import { Movement } from '../../../utils/player/Movement';
-import { jumpArc, MAX_DROP, movementDirections, scanGround } from '../../../utils/slayer/SlayerMovement';
+import { jumpArc, MAX_DROP, movementDirections, scanGround, setStepKeys, stepTurn } from '../../../utils/slayer/SlayerMovement';
 import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { CombatBot } from '../CombatBot';
 
@@ -82,8 +81,8 @@ export function protectLaserLanding(player, ground, canJumpInPlace = true) {
         return;
     }
     // Releasing keys cannot cancel existing velocity, even outside the optional strafe window.
-    if (supported(0, 0)) Movement.setKeysForStraightLineCoords(x - vx, player.getY(), z - vz, false, false);
-    else if (ground.x !== x || ground.z !== z) Movement.setKeysForStraightLineCoords(ground.x, player.getY(), ground.z, false, false);
+    if (supported(0, 0)) setStepKeys(stepTurn(-vx, -vz));
+    else if (ground.x !== x || ground.z !== z) setStepKeys(stepTurn(ground.x - x, ground.z - z));
 }
 
 function directions(dx, dz, rotation, previous) {
@@ -220,7 +219,7 @@ export class LaserMovement {
 
     press(option) {
         this.previous = option;
-        Movement.setKeysForStraightLine(option.turn, false, false);
+        setStepKeys(option.turn);
     }
 
     clear(dx, dz, height, fromX = dx, fromZ = dz) {

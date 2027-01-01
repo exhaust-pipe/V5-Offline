@@ -1,5 +1,6 @@
 import { ensureHeldSlot, useItem } from '../player/Actions';
-import { findAbilitySlot, findDeployableSlot, pauseMelee } from './SlayerItems';
+import { findAbilitySlot, pauseMelee } from './SlayerItems';
+import { deployableReady, findDeployableSlot } from './SlayerDeployable';
 import { getAbilityCosts } from '../player/Inventory';
 import { getCurrentMana, getManaStatus, getVitalityStatus } from '../Utils';
 
@@ -152,7 +153,7 @@ export class SlayerGear {
         const health = this.healthRatio(now);
         if (this.config.healing && health > 0 && health < 0.85 && this.tryHeal(now, health < 0.45)) return true;
         if (distance > 12) return false;
-        if (this.config.deploy && this.use(now, 'orb', findDeployableSlot, 60000)) return true;
+        if (this.config.deploy && !defensive && deployableReady(now) && this.use(now, 'orb', findDeployableSlot, 2000)) return true;
         return !defensive && this.useOffense(now, distance, tracker, health);
     }
 

@@ -62,7 +62,7 @@ class EndermanSlayer extends SlayerMacro {
             this.farmArea
         );
 
-        this.option('shortbow', 'Bow Hitshield', 'Aim near the ground with Terminator or Juju Shortbow. Back away below 3 blocks and stop beyond 6.', false);
+        this.option('shortbow', 'Bow Hitshield', 'Aim low with Terminator or Juju Shortbow. Adjust footing to keep a clear shot as the boss moves.', false);
         this.config.bowAimOffset = 0;
         const bowAimOffset = this.addSlider(
             'Bow Aim Offset (blocks)',

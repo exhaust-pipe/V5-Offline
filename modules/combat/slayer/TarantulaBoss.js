@@ -1,9 +1,8 @@
 import { ArmorStandEntity, SpiderEntity, Vec3d } from '../../../utils/Constants';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { Movement } from '../../../utils/player/Movement';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
 import { pauseMelee } from '../../../utils/slayer/SlayerItems';
-import { clipMotion, stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { clipMotion, setStepKeys, stepTurn, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { CombatBot } from '../CombatBot';
 import { canShootEgg, exposedEggPoint, TarantulaGear } from './TarantulaGear';
@@ -94,7 +93,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
         CombatBot.setState('EGGS');
         pauseMelee();
         this.aim = null;
-        this.meleeMovement?.reset();
+        this.footwork.reset();
         const tracker = this.tracker;
         const shot = tracker.selectEggShot();
         const bat = tracker.bat;
@@ -207,7 +206,7 @@ export class TarantulaBoss extends GenericSlayerBoss {
         if (fine || step.sneak) setSneak(fine);
         step.sneak = fine;
         if (coasting || (fine && !Player.isSneaking())) return true;
-        Movement.setKeysForStraightLineCoords(step.x - stop.x(), step.y, step.z - stop.z(), false, false);
+        setStepKeys(stepTurn(dx, dz));
         return true;
     }
 }

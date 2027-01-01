@@ -1,6 +1,6 @@
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
-import { Movement } from '../../../utils/player/Movement';
 import { Rotations } from '../../../utils/player/Rotations';
+import { setStepKeys, stepTurn } from '../../../utils/slayer/SlayerMovement';
 
 export function stopMovement(keepSneak = false) {
     Client.stopMovement();
@@ -29,7 +29,6 @@ export function walkToCenter(x, z, jump, rotation) {
     // Sneaking over a gap would prevent stepping down into the portal.
     const fineStep = grounded && distance < 0.85 && !jump && Pathfinder.isWalkColumnValid(Math.floor(x), Math.floor(Player.getY()) - 1, Math.floor(z));
     Client.setKey('shift', fineStep);
-    Client.setKey('sprint', distance > 3);
-    Movement.setKeysForStraightLineCoords(jump ? x : x - driftX, Player.getY(), jump ? z : z - driftZ, false, false);
-    Client.setKey('space', grounded && (jump ?? player.horizontalCollision));
+    const turn = stepTurn(jump ? dx : dx - driftX, jump ? dz : dz - driftZ);
+    setStepKeys(turn, distance > 3, grounded && (jump ?? player.horizontalCollision));
 }

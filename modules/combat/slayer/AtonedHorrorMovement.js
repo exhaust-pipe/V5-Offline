@@ -1,5 +1,4 @@
-import { Movement } from '../../../utils/player/Movement';
-import { movementDirections, stride, WALK } from '../../../utils/slayer/SlayerMovement';
+import { movementDirections, setStepKeys, stride, WALK } from '../../../utils/slayer/SlayerMovement';
 import { CombatBot } from '../CombatBot';
 
 export const THERMO_RADIUS = 9.5;
@@ -91,8 +90,7 @@ export class AtonedHorrorMovement {
 
     takeStep(dir) {
         this.previous = dir;
-        Movement.setKeysForStraightLine(dir.turn, false, false);
-        Client.setKey('sprint', Math.abs(dir.turn) <= 45);
+        setStepKeys(dir.turn, true);
     }
 
     escapeGoals(player, standingAt) {
