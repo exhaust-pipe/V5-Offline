@@ -87,7 +87,7 @@ export function findMobExit(player, target, safeStep, previous, stuck, path) {
 }
 
 // Smoothing a tight bend can aim straight through a barrier. Follow the walkable part of the original path.
-export function findWalkExit(player, path, safeStep) {
+export function findWalkExit(player, path, safeStep, drop = 0.6) {
     if (!path || !path.length) return null;
     const floor = player.getY();
     const index = path.findIndex((point) => point.y + 1 === floor && Math.hypot(point.x + 0.5 - player.getX(), point.z + 0.5 - player.getZ()) <= 2);
@@ -101,8 +101,9 @@ export function findWalkExit(player, path, safeStep) {
         const dx = x - player.getX();
         const dz = z - player.getZ();
         const length = Math.hypot(dx, dz);
-        if (point.y + 1 !== floor || length < 1 || length > 5.5 || !world.noBlockCollision(player, body.expandTowards(dx, 0, dz))) continue;
-        if (stride(player, dx / length, dz / length, length, 0.6, false, safeStep) === WALK) return { x, y: floor, z, walkUntil: Date.now() + 1500 };
+        const y = point.y + 1;
+        if (y > floor || floor - y > drop || length < 1 || length > 5.5 || !world.noBlockCollision(player, body.expandTowards(dx, 0, dz))) continue;
+        if (stride(player, dx / length, dz / length, length, drop, false, safeStep) === WALK) return { x, y, z, walkUntil: Date.now() + 1500 };
     }
     return null;
 }

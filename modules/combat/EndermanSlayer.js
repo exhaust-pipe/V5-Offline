@@ -75,7 +75,12 @@ class EndermanSlayer extends SlayerMacro {
         bowAimOffset.step = 0.01;
         bowAimOffset.precision = 2;
         Object.defineProperty(bowAimOffset, 'visible', { get: () => this.config.shortbow });
-        this.option('summons', 'Summon on Hitshield', 'Stand to summon selected souls once at the start of each hitshield before resuming combat.');
+        this.option('summons', 'Summon on Hitshield', 'Track your summoned souls. Retry once per shield if the summon fails or all tracked souls disappear.');
+        this.option(
+            'adaptiveHeads',
+            'Adaptive Nukekubi',
+            'Clear heads immediately at low health or while dodging lasers. Otherwise wait for two heads or five seconds.'
+        );
         this.option(
             'soulcry',
             'Auto Soulcry',
@@ -106,6 +111,11 @@ class EndermanSlayer extends SlayerMacro {
 
     onIsland() {
         return ['The End', 'End'].includes(getArea());
+    }
+
+    onQuestLine(message) {
+        this.bossModule?.tracker?.summons?.onChat(message, Date.now());
+        super.onQuestLine(message);
     }
 
     atFarmArea() {
@@ -174,6 +184,7 @@ class EndermanSlayer extends SlayerMacro {
     overlayFields() {
         return {
             Route: () => (this.route ? this.route.status : '-'),
+            ...(this.config.summons ? { Summons: () => this.bossModule?.tracker?.summons?.status ?? '-' } : {}),
             'Seraph HP': () => {
                 const hp = this.bossModule?.tracker?.hp;
                 return hp == null ? '-' : (hp / 1000000).toFixed(2) + 'M';

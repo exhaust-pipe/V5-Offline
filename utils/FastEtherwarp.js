@@ -521,7 +521,7 @@ class EtherwarpPathHandler {
         }
 
         // A short hop can change angle substantially while the player slows down.
-        const angles = run.directAim ? run.directAim(this.path[index]) : this.angles[index];
+        const angles = run.directAim ? run.directAim(this.path[index], run.clickAt) : this.angles[index];
         if (!angles || !Number.isFinite(angles.yaw) || !Number.isFinite(angles.pitch)) {
             this.finishFailure('Etherpath execution encountered invalid hop angles.', run.restoreSlot);
             return;

@@ -83,6 +83,12 @@ const SLAYER_MENU = /^(?:slayer|maddox(?: the slayer)?)$/i;
 const isSlayerMenu = (title) => SLAYER_MENU.test(cleanLabel(title));
 const MADDOX_CONTACT = /^maddox(?: the slayer)?(?:\s*\[[^\]]+\])?[^a-z0-9]*$/i;
 const PLAYER_PROFILE = /^(\w{1,16})'s Profile$/;
+const PROGRESS_SCALE = { k: 1000, m: 1e6, b: 1e9 };
+
+function progressValue(text) {
+    const value = Number.parseFloat(text.replace(/,/g, ''));
+    return value * (PROGRESS_SCALE[text.slice(-1).toLowerCase()] || 1);
+}
 
 function isOtherPlayerProfile(title) {
     const match = PLAYER_PROFILE.exec(title);
@@ -831,6 +837,8 @@ export class SlayerMacro extends ModuleBase {
             {
                 walkArrivalRadius: this.afterTravel === STATES.CALL ? 5 : 2,
                 walkArrivalHeightTolerance: this.afterTravel === STATES.CALL ? 5 : null,
+                avoidPoints: this.config.avoidPoints,
+                avoidRadius: 3,
                 allowWarpStarts: !this.pathFromPlayer && !intermediate,
                 silent: !!intermediate,
             }
@@ -1219,6 +1227,7 @@ export class SlayerMacro extends ModuleBase {
         this.combatOptions = {
             owner: this,
             rotation: this.mobRotation,
+            slayerMobs: { priority: new Set(), nextSelectionAt: 0 },
             roam: true,
             preferMelee: true,
             smoothApproach: true,
@@ -1249,6 +1258,7 @@ export class SlayerMacro extends ModuleBase {
     }
 
     scoreboardPhase(requireProgress = false) {
+        this.questProgress = 0;
         const lines = (Scoreboard.getLines() || []).map((line) => cleanLabel(line?.getName?.() ?? line));
         const heading = lines.findIndex((line) => /\bSlayer Quest\b/i.test(line));
         if (heading === -1) return null;
@@ -1257,11 +1267,13 @@ export class SlayerMacro extends ModuleBase {
         if (quest.some((line) => /\b(?:Slay the boss|Boss spawning)\b/i.test(line))) {
             return this.serverRestartPending || this.serverRestartHandled ? STATES.MOBS : STATES.BOSS;
         }
-        if (requireProgress) {
+        if (requireProgress || this.state === STATES.MOBS) {
             const title = quest.find((line) => / [IVX]+$/i.test(line))?.replace(/^Slayer Quest:\s*/i, '');
-            if (title && title.toLowerCase() !== this.questName.toLowerCase()) return null;
+            if (title && title.toLowerCase() !== this.questName.toLowerCase()) return requireProgress ? null : STATES.MOBS;
             const progress = quest.join(' ').match(/\b([\d,.]+[kmb]?)\s*\/\s*([\d,.]+[kmb]?)\s*\)?\s*(?:Combat(?: XP)?|Kills?)\b/i);
-            if (!progress || progress[1] === progress[2]) return null;
+            const ratio = progress ? progressValue(progress[1]) / progressValue(progress[2]) : NaN;
+            if (Number.isFinite(ratio)) this.questProgress = Math.min(1, ratio);
+            if (requireProgress && (!Number.isFinite(ratio) || ratio >= 1)) return null;
         }
         return STATES.MOBS;
     }
@@ -1336,8 +1348,14 @@ export class SlayerMacro extends ModuleBase {
         const stalled = this.state === STATES.MOBS && !this.pendingBoss ? this.mobStallTime() : 0;
         this.combatOptions.recover = stalled >= MOB_RECOVERY_DELAY_MS;
         if (stalled >= NO_TARGET_TIMEOUT_MS) return this.retryNoTarget(NO_TARGET_TIMEOUT_MS, true);
-        const hasTarget =
-            this.state === STATES.BOSS ? this.bossModule.tick() : CombatBot.fightExternalTargets(CombatBot.findMob(this.config), this.combatOptions);
+        let hasTarget;
+        if (this.state === STATES.BOSS) hasTarget = this.bossModule.tick();
+        else {
+            const mobs = this.combatOptions.slayerMobs;
+            mobs.bonus = 10 * Math.max(0, 1 - this.questProgress / 0.8);
+            const targets = CombatBot.findMob(this.config, null, mobs.priority);
+            hasTarget = CombatBot.fightExternalTargets(targets, this.combatOptions);
+        }
         if (this.pendingBoss) this.noTargetSince = null;
         else if (hasTarget) {
             this.noTargetSince = null;

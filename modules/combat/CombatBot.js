@@ -58,6 +58,9 @@ const PURSUIT_STALL_TIMEOUT_MS = 10000;
 const PURSUIT_PROGRESS_DISTANCE = 1;
 const JUMP_TARGET_GRACE_MS = 1500;
 const VISIBILITY_GRACE_MS = 750;
+const SLAYER_RESELECT_MS = 250;
+const SLAYER_SWITCH_MARGIN = 4;
+const SLAYER_PATH_MARGIN = 3;
 const ROAM_MEMORY_MS = 300000;
 const ROAM_PATH_TIMEOUT_MS = 15000;
 
@@ -336,14 +339,29 @@ class Combat extends ModuleBase {
             if (this.externalTargetOptions.tickTarget(this.target) !== false) return;
         }
 
-        const { preferMelee, moveInMelee, recover } = this.externalTargetOptions;
+        const { preferMelee, moveInMelee, recover, slayerMobs } = this.externalTargetOptions;
         if (this.mobExit && this.keepTargetDuringJump()) return this.moveToMobExit(false);
-        const acquiring = !this.target;
+        let acquiring = !this.target;
         const canApproach = !moveInMelee && Aote.originalSlot === -1;
         const direct = canApproach && !preferMelee;
         let melee = null;
         if (preferMelee && this.targets.length && (acquiring || !this.keepTargetDuringJump())) melee = this.bestMeleeTarget();
-        if (!melee && acquiring) this.setTarget(this.bestTarget());
+        if (!melee && slayerMobs) {
+            const reselect =
+                canApproach &&
+                !recover &&
+                !this.mobExit &&
+                this.state !== STATES.BLOCKED &&
+                !this.keepTargetDuringJump() &&
+                Date.now() >= slayerMobs.nextSelectionAt;
+            if (acquiring || reselect) {
+                const next = this.selectSlayerMob(slayerMobs);
+                if (next && !sameEntityInstance(next, this.target)) {
+                    this.setTarget(next);
+                    acquiring = true;
+                }
+            }
+        } else if (!melee && acquiring) this.setTarget(this.bestTarget());
         if (direct && this.target) melee = this.bestMeleeTarget(this.target);
         if (melee) {
             this.setTarget(melee.target);
@@ -445,14 +463,25 @@ class Combat extends ModuleBase {
         );
     }
 
+    nearbyDetour(player, position) {
+        const points = this.externalTargetOptions.avoidPoints;
+        if (!points || (this.state !== STATES.PATHING && this.state !== STATES.ROAMING) || Aote.originalSlot !== -1) return null;
+        if (!points.some(([x, y, z]) => Math.abs(player.getY() - y) <= 3 && Math.hypot(player.getX() - x - 0.5, player.getZ() - z - 0.5) <= 6)) return null;
+        const path = Pathfinder.getResult()?.path;
+        const end = path && path[path.length - 1];
+        if (!end || !this.crossesAvoidPoint(position || { x: end.x + 0.5, y: end.y + 1, z: end.z + 0.5 })) return null;
+        return path;
+    }
+
     tryMobExit(player, position) {
         const previous = this.mobExit;
         const { findMobExit, recover } = this.externalTargetOptions;
         const blocked = this.state === STATES.PATHING && (this.blockedApproach || findMobExit) && player.horizontalCollision && Aote.originalSlot === -1;
-        if (!previous && !findMobExit && !blocked) return false;
+        const detour = this.nearbyDetour(player, position);
+        if (!previous && !findMobExit && !blocked && !detour) return false;
         const now = Date.now();
         if (previous) {
-            if (now < previous.walkUntil && this.getDistanceToPlayer(previous).distanceFlat > 0.3) {
+            if (now < previous.walkUntil && this.getDistanceToPlayer(previous).distanceFlat > 0.3 && !this.crossesAvoidPoint(previous)) {
                 this.moveToMobExit(false);
                 return true;
             }
@@ -464,9 +493,10 @@ class Combat extends ModuleBase {
         const stuck = !!retry || this.state === STATES.BLOCKED || recover;
         const search = !!retry || ((blocked || stuck) && now >= this.nextExitSearch);
         if (search) this.nextExitSearch = now + 750;
-        const path = search && this.state === STATES.PATHING ? Pathfinder.getResult()?.path : null;
-        let exit = path && (!findMobExit || !stuck) ? findWalkExit(player, path, this.terrain.safeStep) : null;
-        if (!exit && findMobExit) exit = findMobExit(player, position, (point) => this.isRoamPositionSafe(point), previous, search && stuck, path);
+        // A smoothed turn can cut through a portal even when the underlying path goes around it.
+        const path = detour || (search && this.state === STATES.PATHING ? Pathfinder.getResult()?.path : null);
+        let exit = path && (detour || !findMobExit || !stuck) ? findWalkExit(player, path, this.terrain.safeStep, detour ? 1.1 : 0.6) : null;
+        if (!exit && findMobExit) exit = findMobExit(player, position, this.terrain.safeStep, previous, search && stuck, path);
         if (!exit) return false;
         this.cancelPath();
         this.mobExit = exit;
@@ -611,7 +641,7 @@ class Combat extends ModuleBase {
         this.trackTarget();
     }
 
-    crossesAvoidPoint(position) {
+    crossesAvoidPoint(position, landingOnly = false) {
         const points = this.externalTargetOptions.avoidPoints;
         if (!points) return false;
         const x = Player.getX();
@@ -620,13 +650,13 @@ class Combat extends ModuleBase {
         const dx = position.x - x;
         const dz = position.z - z;
         const lengthSq = dx * dx + dz * dz;
-        if (!lengthSq) return false;
+        if (!lengthSq && !landingOnly) return false;
         // A visible target can be across a portal. Keep following the detour until the direct approach clears it.
         return points.some(([px, py, pz]) => {
             const ax = px + 0.5 - x;
             const az = pz + 0.5 - z;
-            const t = (ax * dx + az * dz) / lengthSq;
-            return t > 0 && t <= 1 && Math.abs(y + t * (position.y - y) - py) <= 2 && Math.hypot(ax - t * dx, az - t * dz) <= 2;
+            const t = landingOnly ? 1 : Math.min(1, (ax * dx + az * dz) / lengthSq);
+            return t > 0 && Math.abs(y + t * (position.y - y) - py) <= 2 && Math.hypot(ax - t * dx, az - t * dz) <= 2;
         });
     }
 
@@ -755,19 +785,23 @@ class Combat extends ModuleBase {
 
         const candidateIds = new Set();
         const goals = [];
+        const { slayerMobs, recover } = this.externalTargetOptions;
+        const pathIds = !recover && slayerMobs && slayerMobs.pathIds;
         for (const target of this.targets) {
-            if (!this.isTargetUsable(target)) continue;
-            const targetPosition = this.getTargetPosition(target);
+            const id = this.getTargetUuid(target);
+            if (pathIds && !pathIds.has(id) && !sameEntityInstance(target, this.target)) continue;
+            const targetPosition = this.usablePosition(target);
             if (!targetPosition) continue;
-            candidateIds.add(this.getTargetUuid(target));
+            candidateIds.add(id);
             goals.push(...this.buildPathGoals(targetPosition));
         }
         const token = ++this.pathToken;
         const followPath =
             blocked || this.externalTargetOptions.preferMelee || this.externalTargetOptions.useInteractionRange || this.crossesAvoidPoint(position);
-        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints, 3);
         Pathfinder.findPath(goals, (success) => this.onPathComplete(token, success), {
             allowWarpStarts: this.externalTargetOptions.allowWarpStarts !== false,
+            alignBeforeMoving: this.externalTargetOptions.alignBeforeMoving?.(this.target),
             resolveEntityTarget: (result) => {
                 if (token !== this.pathToken) return null;
                 const selected = this.getPathResultTarget(result, candidateIds);
@@ -804,8 +838,8 @@ class Combat extends ModuleBase {
 
         // The asynchronous path can finish after a candidate has been reloaded.
         const best = this.targets.reduce((closest, candidate) => {
-            if (!candidateIds.has(this.getTargetUuid(candidate)) || !this.isTargetUsable(candidate)) return closest;
-            const position = this.getTargetPosition(candidate);
+            if (!candidateIds.has(this.getTargetUuid(candidate))) return closest;
+            const position = this.usablePosition(candidate);
             if (!position) return closest;
             const distance = this.getDistanceBetween(end, position).distance;
             return !closest || distance < closest.distance ? { target: candidate, distance } : closest;
@@ -907,7 +941,8 @@ class Combat extends ModuleBase {
             for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
                 const y = Math.floor(anchor.y) + offset;
                 const position = { x: x + 0.5, y, z: z + 0.5 };
-                if (!this.isRoamPositionSafe(position) || this.getDistanceToPlayer(position).distanceFlat < 3) continue;
+                if (!this.isRoamPositionSafe(position) || this.crossesAvoidPoint(position, true) || this.getDistanceToPlayer(position).distanceFlat < 3)
+                    continue;
                 if (!Pathfinder.isBlockWalkable(x, y, z) || !Pathfinder.isBlockWalkable(x, y + 1, z) || Pathfinder.isBlockWalkable(x, y - 1, z)) continue;
                 goals.push([x, y - 1, z]);
                 break;
@@ -924,7 +959,7 @@ class Combat extends ModuleBase {
         this.setState(STATES.ROAMING);
         this.pathStartedAt = now;
         const token = ++this.pathToken;
-        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints);
+        Pathfinder.addAvoidPoints(this.externalTargetOptions.avoidPoints, 3);
         Pathfinder.findPath(
             goals,
             (success) => {
@@ -982,12 +1017,52 @@ class Combat extends ModuleBase {
         if (current) return current;
 
         let best = null;
+        let bestScore = Infinity;
+        const mobs = this.externalTargetOptions.slayerMobs;
         for (const target of this.targets) {
             const candidate = inReach(target);
-            if (!candidate || (best && candidate.distance.distance >= best.distance.distance)) continue;
-            if (this.isTargetUsable(target)) best = candidate;
+            if (!candidate) continue;
+            const bonus = mobs && mobs.priority.has(this.getTargetUuid(target)) ? mobs.bonus : 0;
+            const score = candidate.distance.distance - bonus;
+            if (score >= bestScore || !this.usablePosition(target)) continue;
+            bestScore = score;
+            best = candidate;
         }
         return best;
+    }
+
+    selectSlayerMob(mobs) {
+        mobs.nextSelectionAt = Date.now() + SLAYER_RESELECT_MS;
+        const options = [];
+        for (const target of this.targets) {
+            const position = this.usablePosition(target);
+            if (!position) continue;
+            const id = this.getTargetUuid(target);
+            const { distance, distanceY } = this.getDistanceToPlayer(position);
+            const turn = MathUtils.angleToPlayer([position.x, position.y, position.z]).distance;
+            let score = distance + 0.5 * distanceY ** 2 + turn * 0.025;
+            if (distance <= 30 && mobs.priority.has(id)) score -= mobs.bonus;
+            if (this.crossesAvoidPoint(position)) score += 8;
+            if (sameEntityInstance(target, this.target)) score -= SLAYER_SWITCH_MARGIN;
+            options.push({ target, id, distance, score });
+        }
+
+        // Occlusion can only add cost. Stop casting rays once even a clear target cannot join the path search.
+        options.sort((a, b) => a.score - b.score);
+        let best = null;
+        for (const option of options) {
+            if (best && option.score > best.score + SLAYER_PATH_MARGIN) break;
+            if (!this.canSeeTarget(option.target)) option.score += 12 + option.distance * 0.5;
+            if (!best || option.score < best.score) best = option;
+        }
+        mobs.pathIds = new Set();
+        if (!best) return null;
+        for (const option of options) {
+            // Do not let a path result undo a deliberate switch back to a better target.
+            if (option !== best && sameEntityInstance(option.target, this.target)) continue;
+            if (option.score <= best.score + SLAYER_PATH_MARGIN) mobs.pathIds.add(option.id);
+        }
+        return best.target;
     }
 
     bestTarget() {
@@ -995,8 +1070,7 @@ class Combat extends ModuleBase {
         let bestScore = Infinity;
 
         this.targets.forEach((target) => {
-            if (!this.isTargetUsable(target)) return;
-            const position = this.getTargetPosition(target);
+            const position = this.usablePosition(target);
             if (!position) return;
 
             const distance = this.getDistanceToPlayer(position).distance;
@@ -1011,22 +1085,24 @@ class Combat extends ModuleBase {
         return best;
     }
 
-    isTargetUsable(target, targets = this.targets) {
-        if (!target) return false;
+    isTargetUsable(target) {
+        return !!this.usablePosition(target) && this.targets.some((candidate) => sameEntityInstance(candidate, target));
+    }
+
+    usablePosition(target) {
+        if (!target) return null;
 
         try {
             if (!this.isCombatTargetCandidate(target, true, this.externalTargetOptions.allowArmorStands, this.externalTargetOptions.ignoreArmorStandPickable))
-                return false;
+                return null;
 
             const uuid = this.getTargetUuid(target);
-            if (uuid && this.blacklistedTargets.has(uuid)) return false;
+            if (uuid && this.blacklistedTargets.has(uuid)) return null;
 
             const position = this.getTargetPosition(target);
-            if (!position || !this.isPositionSafe(position.x, position.y, position.z)) return false;
-
-            return targets.some((candidate) => sameEntityInstance(candidate, target));
+            return position && this.isPositionSafe(position.x, position.y, position.z) ? position : null;
         } catch (e) {
-            return false;
+            return null;
         }
     }
 
@@ -1095,7 +1171,8 @@ class Combat extends ModuleBase {
         return entities.filter((entity) => (!entityClass || entity.toMC() instanceof entityClass) && this.isCombatTargetCandidate(entity, true));
     }
 
-    findMob(config, whitelist = null) {
+    findMob(config, whitelist = null, priorityIds = null) {
+        priorityIds?.clear();
         if (!config?.entityClass && !Array.isArray(config?.names)) return [];
 
         const names = Array.isArray(config.names)
@@ -1129,7 +1206,6 @@ class Combat extends ModuleBase {
 
         const targets = new Map();
         const priorityNames = (config.priorityNames || []).map((name) => name.toLowerCase());
-        const priority = new Map();
         for (const entity of entities) {
             try {
                 const alias = typeof config.mobAlias === 'function' ? config.mobAlias(entity.toMC()) : null;
@@ -1147,19 +1223,13 @@ class Combat extends ModuleBase {
                 const uuid = this.getTargetUuid(target);
                 if (!candidates.has(uuid)) continue;
                 targets.set(uuid, target);
-                if (
-                    priorityNames.some((priorityName) => name.includes(priorityName)) &&
-                    !this.blacklistedTargets.has(uuid) &&
-                    this.isPositionSafe(target.getX(), target.getY(), target.getZ())
-                ) {
-                    priority.set(uuid, target);
-                }
+                if (priorityIds && priorityNames.some((priorityName) => name.includes(priorityName))) priorityIds.add(uuid);
             } catch (e) {
                 console.error('V5 Combat Bot target scan error: ' + e);
             }
         }
 
-        return priority.size ? [...priority.values()] : [...targets.values()];
+        return [...targets.values()];
     }
 
     isCombatTargetCandidate(entity, allowInvisible = false, allowArmorStands = false, ignoreArmorStandPickable = false) {
@@ -1261,7 +1331,7 @@ class Combat extends ModuleBase {
         this.setExternalTargets(targets, options);
         this.toggle(true, options?.owner ?? true);
         const candidates = this.getTargets();
-        return candidates.some((target) => this.isTargetUsable(target, candidates));
+        return candidates.some((target) => this.usablePosition(target));
     }
 
     clearExternalTargets() {
@@ -1320,7 +1390,7 @@ class Combat extends ModuleBase {
     renderTargets() {
         this.targets.forEach((target) => {
             const blacklisted = this.blacklistedTargets.has(this.getTargetUuid(target));
-            if (blacklisted ? !isLoadedEntity(target) : !this.isTargetUsable(target)) return;
+            if (blacklisted ? !isLoadedEntity(target) : !this.usablePosition(target)) return;
 
             const entity = target.toMC ? target.toMC() : target;
             const selected = this.sameTarget(target, this.target);

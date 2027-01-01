@@ -5,7 +5,7 @@ import { CombatBot } from '../CombatBot';
 import { stopMovement, walkToCenter } from './EndMovement';
 
 const STALL_MS = 450;
-const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
+const safeStep = (point) => CombatBot.terrain.safeStep(point);
 const SIDES = [
     { x: 1, z: 0 },
     { x: -1, z: 0 },
@@ -20,9 +20,34 @@ for (let x = -2; x <= 2; x++) {
 }
 
 function glyphStride(player, dx, dz, length, drop, jump) {
+    if (CombatBot.crossesAvoidPoint({ x: player.getX() + dx * length, y: player.getY(), z: player.getZ() + dz * length })) return BLOCKED;
     const step = stride(player, dx, dz, length, 1.1, jump, safeStep);
     if (step !== BLOCKED || drop <= 1) return step;
     return scanGround({ x: dx, z: dz }, length, safeStep, drop) ? WALK : BLOCKED;
+}
+
+export function glyphWalkGoal(beacon) {
+    if (!beacon) return null;
+    const { x, y, z, deadline } = beacon;
+    if (!CombatBot.crossesAvoidPoint({ x: x + 0.5, y: y + 1, z: z + 0.5 }, true)) return beacon;
+    // Chasing a beacon inside the return portal would circle it until the fuse expires.
+    if (beacon.sideGoal !== undefined) return beacon.sideGoal;
+    beacon.sideGoal = null;
+    let best = Infinity;
+    for (const dir of SIDES) {
+        const gx = x + dir.x;
+        const gz = z + dir.z;
+        for (const ground of [y, y - 1]) {
+            const feet = { x: gx + 0.5, y: ground + 1, z: gz + 0.5 };
+            if (CombatBot.crossesAvoidPoint(feet, true) || !CombatBot.isRoamPositionSafe(feet) || !Pathfinder.isWalkColumnValid(gx, ground, gz)) continue;
+            const cost = CombatBot.getDistanceToPlayer(feet).distance + (CombatBot.crossesAvoidPoint(feet) ? 8 : 0);
+            if (cost < best) {
+                best = cost;
+                beacon.sideGoal = { x: gx, y: ground, z: gz, deadline };
+            }
+        }
+    }
+    return beacon.sideGoal;
 }
 
 export class GlyphApproach {
@@ -59,13 +84,17 @@ export class GlyphApproach {
         const targetX = this.glyph.x + 0.5;
         const targetZ = this.glyph.z + 0.5;
         const gap = Math.hypot(targetX - x, targetZ - z);
+        const crossesPortal = CombatBot.crossesAvoidPoint({ x: targetX, y: this.glyph.y + 1, z: targetZ });
         if (!player.onGround()) {
             if (this.step) this.step.airborne = true;
             const aim = this.step || this.bypass;
+            if (aim ? CombatBot.crossesAvoidPoint({ x: aim.x, y: this.glyph.y + 1, z: aim.z }) : crossesPortal) return stopMovement();
             return walkToCenter(aim?.x ?? targetX, aim?.z ?? targetZ, false, rotation);
         }
         // A slot swap or a cancelled warp can release jump before the game consumes it.
-        if (this.step && !this.step.airborne && now - this.lastJump.at < 200) return walkToCenter(this.step.x, this.step.z, true, rotation);
+        if (this.step && !this.step.airborne && now - this.lastJump.at < 200 && !CombatBot.crossesAvoidPoint({ ...this.step, y: player.getY() })) {
+            return walkToCenter(this.step.x, this.step.z, true, rotation);
+        }
         this.step = null;
         const floor = player.getY();
         const rise = this.glyph.y + 1 - floor;
@@ -74,7 +103,7 @@ export class GlyphApproach {
             this.progress = { x, z, floor, gap, at: now };
         }
         if (this.climb && (now >= this.climb.until || floor > this.climb.floor + 0.25)) this.climb = null;
-        if (gap < 0.45 && rise <= player.maxUpStep()) return walkToCenter(targetX, targetZ, false, rotation);
+        if (gap < 0.45 && rise <= player.maxUpStep()) return crossesPortal ? stopMovement() : walkToCenter(targetX, targetZ, false, rotation);
 
         const dx = gap ? (targetX - x) / gap : 1;
         const dz = gap ? (targetZ - z) / gap : 0;
@@ -85,7 +114,7 @@ export class GlyphApproach {
         // A wall that blocks the eye ray can still be cleared with Jump Boost.
         const detouring = this.searching || this.path.length > 0;
         const lookAhead = !visible || detouring ? 4.8 : 1.6;
-        const direct = gap < 0.45 ? BLOCKED : glyphStride(player, dx, dz, Math.min(gap, lookAhead), drop, true);
+        const direct = gap < 0.45 || crossesPortal ? BLOCKED : glyphStride(player, dx, dz, Math.min(gap, lookAhead), drop, true);
         const stalled = now - this.progress.at >= STALL_MS;
         this.blocked = direct === BLOCKED || (direct === JUMP && retry) || (direct === WALK && stalled);
         if (stalled && this.bypass) {
@@ -104,7 +133,7 @@ export class GlyphApproach {
 
         const climbing = rise > 1 && gap < 3.5;
         if (!this.blocked && !(climbing && this.climb)) return this.advance(targetX, targetZ, direct, now, rotation);
-        if (climbing) {
+        if (climbing && !crossesPortal) {
             const peak = jumpArc(player, floor).peak;
             const step = this.findStep(player, targetX, targetZ, rise, peak, now);
             if (step) {
@@ -164,6 +193,7 @@ export class GlyphApproach {
             const rise = node.y + 1 - floor;
             if (gap < 0.25 && Math.abs(rise) <= step) break;
             if (gap < 0.1 || rise < -drop || (rise > step && gap > 2.5)) continue;
+            if (!safeStep({ x: node.x + 0.5, y: node.y + 1, z: node.z + 0.5 })) continue;
             const action = glyphStride(player, dx / gap, dz / gap, gap, drop, canJump && rise > step);
             if (action === BLOCKED) continue;
             if (i) this.path.splice(0, i);
@@ -186,6 +216,7 @@ export class GlyphApproach {
                 break;
             }
         }
+        Pathfinder.addAvoidPoints(CombatBot.externalTargetOptions.avoidPoints, 3, 1);
         this.searching = Swift.SwiftPath([[start.x, start.y, start.z]], goals, false, 0, 4096);
         return null;
     }
@@ -207,7 +238,7 @@ export class GlyphApproach {
             for (let up = 0.5; up < rise && up <= peak; up += 0.5) {
                 const feet = body.move(dx, up, dz);
                 if (!world.noBlockCollision(player, feet)) continue;
-                if (world.noBlockCollision(player, feet.move(0, -0.5, 0)) || !CombatBot.isRoamPositionSafe({ x, y: floor + up, z })) break;
+                if (world.noBlockCollision(player, feet.move(0, -0.5, 0)) || !safeStep({ x, y: floor + up, z })) break;
                 const action = glyphStride(player, dx / gap, dz / gap, gap, 1, true);
                 const cost = gap + dir.distance + (action === BLOCKED ? 5 : 0);
                 if (!best || cost < best.cost) best = { x, z, cost, action };

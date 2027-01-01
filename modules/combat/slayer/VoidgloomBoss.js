@@ -1,38 +1,44 @@
 import { ensureHeldSlot } from '../../../utils/player/Actions';
-import { ClipContext } from '../../../utils/Constants';
 import { angleToPlayer } from '../../../utils/Math';
 import Pathfinder from '../../../utils/pathfinder/PathFinder';
 import { Rotations } from '../../../utils/player/Rotations';
 import { Raytrace } from '../../../utils/Raytrace';
 import { GenericSlayerBoss } from '../../../utils/slayer/GenericSlayerBoss';
-import { setSneak } from '../../../utils/slayer/SlayerTerrain';
+import { isLineClear, setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { MeleeMovement } from '../../../utils/slayer/SlayerMovement';
 import { findAbilitySlot, pauseMelee } from '../../../utils/slayer/SlayerItems';
 import { CombatBot } from '../CombatBot';
+import { glyphWalkGoal } from './GlyphApproach';
 import { LaserMovement, protectLaserLanding } from './LaserMovement';
-import { VoidgloomGear } from './VoidgloomGear';
+import { VoidgloomGear, VoidgloomSummons } from './VoidgloomGear';
 import { VoidgloomLasers } from './VoidgloomLasers';
 import { VoidgloomMovement } from './VoidgloomMovement';
 import { isSeraphLabel, seraphLabelDistanceSq, VoidgloomTracker } from './VoidgloomTracker';
 
 const LASER_ATTACK_WINDOW_MS = 2000;
 
-function bowAim(boss, offset) {
-    const player = Player.getPlayer();
-    const world = World.getWorld();
-    const eye = player.getEyePosition();
-    const visible = (point) => {
-        const hit = world.clip(new ClipContext(eye, point, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return String(hit.getType()) === 'MISS';
-    };
+function touchingGlyph({ x, y, z }) {
+    // Include the adjacent standing position when the portal makes the top unsafe.
+    return Player.getPlayer()
+        .getBoundingBox()
+        .inflate(0.25)
+        .intersects(x, y, z, x + 1, y + 1, z + 1);
+}
+
+function bowAim(boss, offset, terrain, sneak) {
+    const eye = terrain.eye(sneak);
+    const box = boss.getBoundingBox();
+    const visible = (point) => isLineClear(eye, box.clip(eye, point).orElse(point));
 
     // The Seraph can sink into the floor, so measure the offset from the lowest exposed point.
-    const head = boss.getEyePosition();
-    let low = boss.getBoundingBox().getBottomCenter();
+    let low = box.getBottomCenter();
     let high = low;
     if (!visible(low)) {
-        if (!visible(head)) return null;
-        high = head;
+        const hit = terrain.hit(boss, 17, eye);
+        if (!hit) return null;
+        high = hit.aim || boss.getEyePosition();
+        low = high.add(0, box.minY - high.y(), 0);
+        if (visible(low)) high = low;
         while (high.y() - low.y() > 0.01) {
             const mid = low.lerp(high, 0.5);
             if (visible(mid)) high = mid;
@@ -40,7 +46,7 @@ function bowAim(boss, offset) {
         }
     }
     if (!offset) return high;
-    const aim = high.add(0, Math.min(offset, head.y() - high.y()), 0);
+    const aim = high.add(0, Math.min(offset, box.maxY - 0.01 - high.y()), 0);
     return visible(aim) ? aim : high;
 }
 
@@ -53,19 +59,26 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             bossLabelDistanceSq: seraphLabelDistanceSq,
         });
         this.mechanic = null;
+        this.combatOptions.alignBeforeMoving = (target) => {
+            const pending = this.glyphReturn;
+            this.glyphReturn = null;
+            return !!pending && pending.boss === target.toMC() && Date.now() < pending.until;
+        };
         if (config.shortbow) {
-            this.bowMovement = new MeleeMovement({ ...config, movementRange: { low: 3, high: 6 } }, (point) => this.isSpacingStepSafe(point));
+            this.bowMovement = new MeleeMovement(
+                { ...config, movementRange: { low: 3, high: 6 } },
+                (point) => this.isMeleeStepSafe(point) && this.canShootFrom(point)
+            );
         }
     }
 
     start(origin) {
         super.start(origin);
         this.status = 'Finding your Seraph';
-        this.tracker = new VoidgloomTracker(this.config.tierName);
+        this.tracker = new VoidgloomTracker(this.config.tierName, this.config.summons ? new VoidgloomSummons() : null);
         this.lasers = null;
         this.lastGround = null;
         this.movement = new VoidgloomMovement(this.config, this.gear);
-        this.gear.summonAttemptRound = 0;
         this.bowStalledRound = 0;
         this.bowProgressAt = 0;
         this.nextRecoveryAt = 0;
@@ -73,6 +86,7 @@ export class VoidgloomBoss extends GenericSlayerBoss {
     }
 
     pause() {
+        this.glyphReturn = null;
         this.lastGround = null;
         this.setMechanic(null);
         setSneak(false);
@@ -89,8 +103,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
 
     setMechanic(name) {
         if (this.mechanic === name) return;
+        this.glyphReturn = null;
         this.aim = null;
-        if (name === 'RADIATION') pauseMelee();
+        if (name === 'RADIATION' || name === 'YANG_GLYPH') pauseMelee();
         if (this.mechanic === 'HITSHIELD') {
             this.bowProgressAt = 0;
             this.bowMovement.reset();
@@ -99,7 +114,8 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         this.meleeMovement?.reset();
         this.movement?.stop();
         if (name && name !== 'HITSHIELD') setSneak(false);
-        this.laserMovement = name === 'RADIATION' ? new LaserMovement(this.config.clickDelay) : null;
+        if (name === 'RADIATION') this.laserMovement ??= new LaserMovement(this.config.clickDelay);
+        else if (name !== 'YANG_GLYPH') this.laserMovement = null;
         this.mechanic = name;
         CombatBot.setState(name || 'IDLE');
     }
@@ -122,10 +138,14 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const now = Date.now();
         const boss = target && target.toMC();
         const previousHits = this.tracker?.hits;
+        const previousGlyph = this.mechanic === 'YANG_GLYPH' && this.tracker?.glyph;
+        if (previousGlyph && touchingGlyph(previousGlyph)) previousGlyph.touchedAt = now;
         if (position && this.tracker) this.tracker.update(boss, position, now);
         // A confirmed beacon remains urgent even if the boss briefly falls out of the target list.
-        const glyph = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
+        const beacon = this.tracker && (position ? this.tracker.glyph : this.tracker.activeGlyph(now));
+        const glyph = glyphWalkGoal(beacon);
         if (!this.tracker || this.tracker.ownerMismatch || (!position && !glyph)) {
+            this.glyphReturn = null;
             this.terrain.reset();
             this.gear.pending = null;
             if (this.tracker && this.tracker.ownerMismatch) {
@@ -144,18 +164,27 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const { hits } = this.tracker;
         if (hits !== previousHits) this.bowProgressAt = 0;
         if (glyph) {
+            beacon.boss ??= boss;
             this.gear.pending = null;
+            this.tracker.focus = null;
             this.setMechanic('YANG_GLYPH');
             this.status = 'Yang Glyph ' + ((glyph.deadline - now) / 1000).toFixed(1) + 's';
-            this.movement.touchGlyph(glyph, now, startedAt !== null);
+            const lasers = startedAt !== null ? this.lasers : null;
+            if (glyph === beacon && this.movement.tryGlyphWarp(glyph, now, lasers, jump)) return true;
+            const dodging = this.laserMovement?.takeoff && !Player.getPlayer().onGround();
+            if (position && lasers && lasers.shouldDodgeForGlyph(glyph, now, jump || dodging, this.movement.approach)) {
+                this.status += ' (dodging)';
+                this.laserMovement ??= new LaserMovement(this.config.clickDelay);
+                ensureHeldSlot(this.config.combatSlot);
+                CombatBot.trackTarget();
+                this.laserMovement.move(position, lasers, jump, now);
+            } else this.movement.walkToGlyph(glyph, now);
             return true;
         }
         const radiation = startedAt !== null && now - startedAt >= LASER_ATTACK_WINDOW_MS;
         const distance = CombatBot.getDistanceToPlayer(position);
         const health = this.gear.healthRatio(now);
-        const deferGaze = startedAt !== null && !radiation && health > 0.5;
-        if (deferGaze) this.tracker.focus = null;
-        const head = deferGaze ? null : this.tracker.gazeTarget(now);
+        const head = this.tracker.gazeTarget(now, health, startedAt !== null, radiation, this.config.adaptiveHeads);
         if (radiation || head) {
             this.setMechanic(radiation ? 'RADIATION' : 'NUKEKUBI');
             this.status = radiation ? 'Radiation' : '';
@@ -192,8 +221,21 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         if (hits && this.config.shortbow && this.tryBow(target, position, distance, now)) return true;
 
         this.setMechanic(null);
+        if (previousGlyph && !beacon && previousGlyph.boss === boss && now - previousGlyph.touchedAt <= 250) {
+            this.glyphReturn = { boss, until: now + 1000 };
+        }
         this.status = hits ? 'Hitshield ' + hits + ' (melee)' : 'Seraph melee';
-        return this.fightMelee(target, position, distance, now);
+        const handled = this.fightMelee(target, position, distance, now);
+        if (CombatBot.state === 'FIGHTING') this.glyphReturn = null;
+        // The portal detour can take over as soon as the path is available, before the first turn.
+        return handled || Pathfinder.isAligning();
+    }
+
+    canShootFrom(point) {
+        if (!this.target) return false;
+        const eye = this.terrain.eye(this.config.sneak, point);
+        const boss = this.target.toMC();
+        return isLineClear(eye, boss.getBoundingBox().getBottomCenter()) || !!this.terrain.hit(boss, 17, eye);
     }
 
     tryBow(target, position, distance, now) {
@@ -204,10 +246,10 @@ export class VoidgloomBoss extends GenericSlayerBoss {
         const { hits, shieldRound } = this.tracker;
         if (this.bowStalledRound === shieldRound || distance.distance > 16) return false;
         const boss = target.toMC();
-        const visible = this.config.sneak ? this.terrain.canSeeWhileSneaking(boss) : CombatBot.canSeeTarget(target);
-        if (!visible) return false;
         const bow = findAbilitySlot('Terminator', 'Juju Shortbow');
         if (bow < 0) return false;
+        const aim = bowAim(boss, this.config.bowAimOffset, this.terrain, this.config.sneak);
+        if (!aim) return false;
         this.setMechanic('HITSHIELD');
         this.status = 'Hitshield ' + hits + ' (bow)';
         const { distanceFlat } = distance;
@@ -216,11 +258,9 @@ export class VoidgloomBoss extends GenericSlayerBoss {
             this.bowProgressAt = 0;
             return true;
         }
-        const aim = bowAim(boss, this.config.bowAimOffset);
-        if (!aim) return false;
         Rotations.lookAtVector(aim, { ...this.config.bossRotation, precision: 0.25 });
         const backingUp = this.bowMovement.observe(target, distanceFlat) || this.terrain.paneExit;
-        const steppingDown = backingUp && this.terrain.stepOffPane(position, boss);
+        const steppingDown = backingUp && this.terrain.stepOffPane(position, (point) => this.canShootFrom(point));
         setSneak(this.config.sneak && !steppingDown);
         if (!steppingDown && !this.bowMovement.move(target, position, { distance: distanceFlat, distanceFlat })) Client.stopMovement();
         if (this.gear.support(now, distance.distance, this.tracker)) {

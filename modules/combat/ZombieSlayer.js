@@ -3,6 +3,8 @@ import { HubSlayerMacro } from '../../utils/slayer/HubSlayerMacro';
 import { AtonedHorrorBoss } from './slayer/AtonedHorrorBoss';
 import { AtonedHorrorStats } from './slayer/AtonedHorrorStats';
 
+const MINIBOSSES = ['Revenant Sycophant', 'Revenant Champion', 'Deformed Revenant', 'Atoned Champion', 'Atoned Revenant'];
+
 class ZombieSlayer extends HubSlayerMacro {
     constructor() {
         super({
@@ -13,7 +15,8 @@ class ZombieSlayer extends HubSlayerMacro {
             bossModules: { 5: AtonedHorrorBoss },
             area: 'Crypts',
             destination: [-146, 56, -100],
-            names: ['Crypt Ghoul', 'Golden Ghoul', 'Revenant Sycophant', 'Revenant Champion', 'Deformed Revenant', 'Atoned Champion', 'Atoned Revenant'],
+            names: ['Crypt Ghoul', 'Golden Ghoul', ...MINIBOSSES],
+            priorityNames: MINIBOSSES,
             checkVisibility: false,
             boundaryCheck: (x, y, z) => x >= -180 && x <= -30 && y >= 30 && y <= 67 && z >= -160 && z <= -55,
         });

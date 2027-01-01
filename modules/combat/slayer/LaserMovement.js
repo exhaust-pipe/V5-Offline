@@ -15,7 +15,7 @@ const AIR_INPUT = 0.02;
 const DEFAULT_FRICTION = 0.6;
 const GROUND_DRIFT = 1 / (1 - DEFAULT_FRICTION * AIR_DRAG);
 const EDGE_MARGIN = 0.35;
-const safeStep = (point) => CombatBot.isRoamPositionSafe(point);
+const safeStep = (point) => CombatBot.terrain.safeStep(point);
 const scanOpening = (option, visit) => scanGround(option, 0.8, safeStep, MAX_DROP, visit, true);
 const frictionBelow = (world, player) => world.getBlockState(player.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
 

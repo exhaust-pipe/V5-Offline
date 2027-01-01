@@ -135,6 +135,10 @@ class PathRotations {
         return this.shouldBoostInitialTurn(yawError) ? 2.0 : 1.0;
     }
 
+    get turnAngle() {
+        return this.currentTargetPoint ? Math.abs(MathUtils.calculateAngles(this.currentTargetPoint).yaw) : null;
+    }
+
     isPointVisible(playerEyes, targetPoint, allowEndpointCollision = true) {
         const dx = targetPoint.x - playerEyes.x();
         const dy = targetPoint.y - playerEyes.y();

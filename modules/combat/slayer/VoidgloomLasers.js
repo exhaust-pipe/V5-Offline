@@ -8,6 +8,8 @@ const JUMP_BOOST = net.minecraft.world.effect.MobEffects.JUMP_BOOST;
 const RADIATION_TICKS = 160;
 const PHASE_COOLDOWN_MS = 10000;
 const MAX_STRAFE_DEGREES = 15;
+const GLYPH_DWELL_TICKS = 10;
+const GLYPH_SAFETY_MS = 1000;
 const bearing = (center, point) => (Math.atan2(point.z - center.z, point.x - center.x) * 180) / Math.PI;
 const radius = (center, point) => distance2D(center.x, center.z, point.x, point.z);
 const beamMargin = (distance) => (Math.atan2(0.45, Math.max(1, distance)) * 180) / Math.PI;
@@ -80,6 +82,10 @@ export class VoidgloomLasers {
         const boss = this.boss;
         const player = Player.getPlayer();
         const feet = { x: Player.getX(), y: Player.getY(), z: Player.getZ() };
+        this.center = center;
+        this.feet = feet;
+        this.observedAt = now;
+        this.ticksLeft = this.endTick - boss.tickCount;
         const distance = radius(center, feet);
         const angle = bearing(center, feet);
         const playerRate = this.angularRate('player', angle, now, 125);
@@ -88,8 +94,8 @@ export class VoidgloomLasers {
         this.beams.length = 0;
         let impact = Infinity;
         let spin = 0;
-        const consider = (beamAngle, rate, y = null, reach = Infinity) => {
-            const beam = { angle: beamAngle, rate, y, reach };
+        const consider = (beamAngle, rate, y = null, reach = Infinity, startY = null, endY = null) => {
+            const beam = { angle: beamAngle, rate, y, reach, startY, endY };
             this.beams.push(beam);
             const ticks = inRange(beam, distance, feet.y) ? impactTicks(wrapTo180(angle - beamAngle), rate - playerRate, margin) : Infinity;
             if (Math.abs(rate) >= 0.2 && (!spin || ticks < impact)) spin = Math.sign(rate);
@@ -102,7 +108,8 @@ export class VoidgloomLasers {
             if (!isLoadedEntity(target)) continue;
             const a = eye(guardian);
             const b = { x: target.getX(), y: target.getY() + target.getBbHeight() * 0.5, z: target.getZ() };
-            const offset = radius(center, nearestPoint(a, b, center));
+            const origin = nearestPoint(a, b, center);
+            const offset = radius(center, origin);
             if (offset > 4 || foreign.some((other) => radius(other, nearestPoint(a, b, other)) < offset)) continue;
             live = true;
             const guardianId = guardian.getId();
@@ -113,7 +120,7 @@ export class VoidgloomLasers {
                 const id = guardianId * 2 + (end === a ? 0 : 1);
                 const beamAngle = bearing(center, end);
                 const rate = this.angularRate(id, beamAngle, now);
-                consider(beamAngle, rate, height, reach);
+                consider(beamAngle, rate, height, reach, origin.y, end.y);
             }
         }
         if (!live && now - this.startedAt >= 1900) {
@@ -126,6 +133,73 @@ export class VoidgloomLasers {
         const boost = player.getEffect(JUMP_BOOST);
         this.lead = (boost ? (boost.getAmplifier() >= 2 ? 13 : 10) : 6) + Math.min(3, getPing() / 100);
         return impact <= this.lead && player.onGround() && now >= this.jumpAt;
+    }
+
+    beamAt(point, tick) {
+        if (tick >= this.ticksLeft) return false;
+        const distance = radius(this.center, point);
+        const angle = bearing(this.center, point);
+        const margin = beamMargin(distance);
+        for (const beam of this.beams) {
+            if (distance > beam.reach + 0.8) continue;
+            if (beam.startY !== null) {
+                const y = beam.startY + (beam.endY - beam.startY) * Math.min(1, distance / beam.reach);
+                if (y - point.y < -0.55 || y - point.y > 2.25) continue;
+            }
+            const gap = wrapTo180(angle - beam.angle - beam.rate * tick);
+            if (Math.abs(gap) <= margin + Math.abs(beam.rate) * 0.75) return true;
+        }
+        return false;
+    }
+
+    canWarpTo(landing, clickAt) {
+        const now = Date.now();
+        if (
+            this.startedAt === null ||
+            now - this.observedAt > 150 ||
+            !this.beams.length ||
+            this.beams.some((beam) => beam.y === null || Math.abs(beam.rate) < 0.2)
+        )
+            return false;
+        const click = Math.max(0, Math.ceil((clickAt - now) / 50));
+        const arrival = click + Math.ceil(getPing() / 50) + 2;
+        for (let tick = 0; tick <= Math.min(this.ticksLeft, arrival + GLYPH_DWELL_TICKS); tick++) {
+            if (tick <= arrival && this.beamAt(this.feet, tick)) return false;
+            if (tick >= click && this.beamAt(landing, tick)) return false;
+        }
+        return true;
+    }
+
+    shouldDodgeForGlyph(glyph, now, jump, approach) {
+        if (!this.beams.length || glyph.committed) return false;
+        const goal = { x: glyph.x + 0.5, y: glyph.y + 1, z: glyph.z + 0.5 };
+        const from = this.feet;
+        const rise = Math.abs(goal.y - from.y);
+        if (radius(from, goal) < 1.2 && rise <= 1) return false;
+        const via = approach && approach.glyph === glyph && (approach.step || approach.bypass);
+        const first = via ? radius(from, via) : 0;
+        const length = first + radius(via || from, goal);
+        const speed = clamp(Player.getPlayer().getSpeed() * 2, 0.15, 0.5);
+        const travel = Math.ceil(length / speed);
+        const reserve = GLYPH_SAFETY_MS + getPing() + 150 * rise + (approach?.isBlocked(now) ? 450 : 0);
+        if (glyph.deadline - now <= travel * 50 + reserve) {
+            glyph.committed = true;
+            return false;
+        }
+        if (jump) return true;
+        if (!Player.getPlayer().onGround()) return false;
+        // Re-evaluate the next stretch each tick. A detour need not cross the direct line to the glyph.
+        const horizon = Math.min(this.ticksLeft, travel <= 20 ? travel + GLYPH_DWELL_TICKS : 20);
+        for (let tick = 1; tick <= horizon; tick++) {
+            const d = Math.min(length, tick * speed);
+            const beforeTurn = d < first;
+            const a = beforeTurn || !via ? from : via;
+            const b = beforeTurn ? via : goal;
+            const t = beforeTurn ? d / first : (d - first) / Math.max(0.01, length - first);
+            const y = tick >= travel ? goal.y : from.y;
+            if (this.beamAt({ x: a.x + (b.x - a.x) * t, y, z: a.z + (b.z - a.z) * t }, tick)) return true;
+        }
+        return false;
     }
 
     canLand(center, takeoff, landing, ticks, drift = null) {

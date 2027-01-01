@@ -204,7 +204,7 @@ export class SlayerTerrain {
         return scanGround(dir, 1.2, this.safeStep);
     }
 
-    stepOffPane(position, bowTarget = null) {
+    stepOffPane(position, canShoot = null) {
         const player = Player.getPlayer();
         const y = player.getY();
         const height = y - position.y;
@@ -224,14 +224,14 @@ export class SlayerTerrain {
         const cost = (dir) => {
             if (continuing) return -(dir.x * previous.x + dir.z * previous.z);
             const gap = Math.hypot(dx + dir.x * 1.2, dz + dir.z * 1.2);
-            return bowTarget ? -gap : Math.abs(gap - 2);
+            return canShoot ? -gap : Math.abs(gap - 2);
         };
         const drop = continuing ? y - previous.y : Math.min(MAX_DROP, Math.ceil(height));
         let landing;
         const lower = (point, x, z) => {
             if (point.dy > -0.65) return false;
             landing = y + point.dy;
-            return !bowTarget || this.canSeeWhileSneaking(bowTarget, { x: player.getX() + x, y: landing, z: player.getZ() + z });
+            return !canShoot || canShoot({ x: player.getX() + x, y: landing, z: player.getZ() + z });
         };
         const step = movementDirections()
             .sort((a, b) => cost(a) - cost(b))
