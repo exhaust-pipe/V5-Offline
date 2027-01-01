@@ -248,15 +248,17 @@ export class GenericSlayerBoss {
     }
 
     getTargets() {
+        const { bossBody, bossLabelDistanceSq, bossLabelRange } = this.config;
         if (this.target) {
+            if (bossBody) this.target = bossBody(this.target);
             if (CombatBot.isCombatTargetCandidate(this.target, true)) return [this.target];
             this.target = null;
         }
         const previousOwner = this.pendingOwner;
         this.pendingOwner = null;
+        this.ownerStatus = null;
         const entities = World.getAllEntities();
         // Match both label rows against the same bodies, even if a neighbour's boss label has not arrived yet.
-        const { bossLabelDistanceSq } = this.config;
         const nametagMobs = bossLabelDistanceSq ? CombatBot.nametagCandidates(entities, this.config.bossClass) : null;
         let bosses = CombatBot.findMob({
             nametagMobs,
@@ -264,25 +266,33 @@ export class GenericSlayerBoss {
             entities,
             entityClass: this.config.bossClass,
             labelCheck: this.config.bossLabelCheck,
-            labelRange: this.config.bossLabelRange,
+            labelRange: bossLabelRange,
             labelDistanceSq: bossLabelDistanceSq,
+            labelTarget: bossBody && ((_, target) => bossBody(target)),
             allowInvisible: true,
             checkVisibility: false,
         });
         if (!bosses.length) return [];
         const otherBosses = new Set();
         const player = Player.getName().toLowerCase();
+        const ownerRange = this.config.requireOwner ? Math.max(2.4, bossLabelRange ?? 0) : 1;
         for (const entity of entities) {
             const owner = slayerOwner(CombatBot.getCleanEntityName(entity));
             if (!owner) continue;
-            const boss = CombatBot.resolveNametagTarget(entity, nametagMobs ?? bosses, this.config.requireOwner ? 2.4 : 1, bossLabelDistanceSq);
-            if (!boss || (nametagMobs && !bosses.includes(boss))) continue;
+            const match = CombatBot.resolveNametagTarget(entity, nametagMobs ?? bosses, ownerRange, bossLabelDistanceSq);
+            if (!match) continue;
+            const boss = bossBody ? bossBody(match) : match;
+            if (!boss || (nametagMobs && !bosses.some((candidate) => sameEntityInstance(candidate, boss)))) continue;
             if (owner === player) this.target = boss;
             else otherBosses.add(CombatBot.getTargetUuid(boss));
         }
-        if (this.target && otherBosses.has(CombatBot.getTargetUuid(this.target))) this.target = null;
+        if (this.target && otherBosses.has(CombatBot.getTargetUuid(this.target))) {
+            this.ownerStatus = 'Conflicting boss owners';
+            this.target = null;
+        } else if (!this.target && this.config.requireOwner) this.ownerStatus = 'Matching boss owner';
         // The body and its labels can arrive on different ticks in crowded spawns.
         if (this.target && this.config.requireOwner && !CombatBot.sameTarget(this.target, previousOwner)) {
+            this.ownerStatus = 'Confirming boss owner';
             this.pendingOwner = this.target;
             this.target = null;
         }

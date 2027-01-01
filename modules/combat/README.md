@@ -172,7 +172,18 @@ Spider Mound 的寻路目标是 `(-186, 87, -302)`。正常启动时，若角色
 
 刷怪阶段会给 Slayer 小 Boss 加分，在 Burning Desert 也会给 [Vanquisher](https://hypixelskyblock.minecraft.wiki/w/Vanquisher) 加分。V 级的 [Primordial Jockey](https://hypixelskyblock.minecraft.wiki/w/Primordial_Jockey) 是蜘蛛骑骷髅，模块会锁定下方的骷髅，即使名牌还没出现或暂时消失。普通 Spider Jockey 是骷髅骑蜘蛛，模块会锁定下方的蜘蛛。
 
-进入 Boss 阶段后，连续两次确认归属名牌再攻击。遇到骑乘蜘蛛时会锁定下方的本体。
+进入 Boss 阶段后，模块会把骑手和下方的蜘蛛视为同一个目标，连续两次确认归属后再攻击本体。
+
+若 Boss 已出现但浮窗仍显示 `Target: None`，可查看 `State` 判断识别进度。
+
+| State                       | 含义                                                   |
+| --------------------------- | ------------------------------------------------------ |
+| `Finding your Broodfather`  | 还没找到与 Boss 名牌匹配的蜘蛛。                       |
+| `Matching boss owner`       | 已找到候选，但还没匹配到自己的归属名牌。               |
+| `Confirming boss owner`     | 已匹配到自己的归属名牌，等待第二次确认。               |
+| `Conflicting boss owners`   | 自己和其他玩家的归属名牌指向同一只蜘蛛，等待名牌分开。 |
+| `Boss owner mismatch`       | 追踪时只匹配到了其他玩家的归属名牌，已解除锁定。       |
+| `Waiting for combat target` | 已确认归属，等待 Combat Bot 选中目标。                 |
 
 - I–II 级全程近战。III–V 级每轮 `Web of Lies` 收到孵化提示或检测到停驻的 Boss 附近有新蛛网时，开始计算 `Slayer Action Delay (s)`。期间照常近战、追击和走位，到时切弓预瞄。若约 6 秒仍未发现卵囊，本轮等待结束。
 - 卵囊提前出现或未收到预瞄信号时，只等一次 `Slayer Click Delay (ms)` 就切弓射击。已在预瞄时直接瞄准卵囊。同一轮的重复提示、连续跳跃和新增卵囊不会重置计时。Boss 重跳时，模块会检查新落点及其斜上方。

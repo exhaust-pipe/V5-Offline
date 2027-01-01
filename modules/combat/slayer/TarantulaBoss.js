@@ -6,7 +6,7 @@ import { clipMotion, setStepKeys, stepTurn, stride, WALK } from '../../../utils/
 import { setSneak } from '../../../utils/slayer/SlayerTerrain';
 import { CombatBot } from '../CombatBot';
 import { canShootEgg, exposedEggPoint, TarantulaGear } from './TarantulaGear';
-import { isBroodLabel, TarantulaTracker } from './TarantulaTracker';
+import { BROOD_LABEL_HEIGHT, broodLabelDistanceSq, isBroodLabel, TarantulaTracker } from './TarantulaTracker';
 
 const EGG_HEALTH = { III: 3, IV: 6, V: 9 };
 const BOW_REACH = 24;
@@ -28,6 +28,9 @@ export class TarantulaBoss extends GenericSlayerBoss {
             eggHealth: EGG_HEALTH[config.tierName],
             bossNames: ['Tarantula Broodfather', 'Primordial Broodfather', 'Conjoined Brood', 'Dinnerbone'],
             bossLabelCheck: (text) => isBroodLabel(text, config.tierName),
+            bossLabelRange: BROOD_LABEL_HEIGHT,
+            bossLabelDistanceSq: broodLabelDistanceSq,
+            bossBody: spiderBody,
         });
     }
 
@@ -60,13 +63,6 @@ export class TarantulaBoss extends GenericSlayerBoss {
         this.status = null;
     }
 
-    getTargets() {
-        const targets = super.getTargets();
-        if (!this.target) return targets;
-        this.target = spiderBody(this.target);
-        return [this.target];
-    }
-
     fightTarget(target) {
         const now = Date.now();
         const position = CombatBot.getTargetPosition(target);
@@ -75,9 +71,10 @@ export class TarantulaBoss extends GenericSlayerBoss {
             if (position) {
                 this.target = null;
                 CombatBot.setTarget(null);
-            }
+                this.status = 'Boss owner mismatch';
+            } else if (this.target) this.status = 'Waiting for combat target';
+            else this.status = this.ownerStatus || 'Finding your Broodfather';
             this.putAwayBow();
-            this.status = 'Finding your Broodfather';
             return super.fightTarget(null);
         }
         const distance = CombatBot.getDistanceToPlayer(position);

@@ -87,7 +87,6 @@ class SpiderSlayer extends SlayerMacro {
             maxTier: 5,
             bossModule: TarantulaBoss,
             bossClass: SpiderEntity,
-            bossLabelRange: 2.4,
             requireOwner: true,
             resumeBossImmediately: true,
             restoreDisplacedItem: true,

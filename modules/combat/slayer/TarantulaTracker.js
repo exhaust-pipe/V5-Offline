@@ -1,4 +1,4 @@
-import { ArmorStandEntity, BatEntity, Blocks, TextDisplay } from '../../../utils/Constants';
+import { ArmorStandEntity, BatEntity, Blocks, SpiderEntity, TextDisplay } from '../../../utils/Constants';
 import { getHeadTexture } from '../../../utils/HeadTexture';
 import { angleToPlayer } from '../../../utils/Math';
 import { slayerOwner } from '../../../utils/slayer/GenericSlayerBoss';
@@ -13,6 +13,8 @@ const EGG_GRACE_MS = 250;
 const EGG_LABEL_GRACE_MS = 2000;
 const BROODFATHER = /\b(tarantula|primordial) broodfather(?:\s+([ivx]+)\b)?/i;
 const CONJOINED = /\bconjoined brood\b|^dinnerbone$/i;
+export const BROOD_LABEL_HEIGHT = 5;
+const BROOD_LABEL_RADIUS = 1.5;
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const aboveNest = (point, base) => point.eyeY >= base.y && point.y <= base.y + 12 && Math.abs(point.x - base.x) <= 4.5 && Math.abs(point.z - base.z) <= 4.5;
 const nearWeb = (base, web) =>
@@ -23,6 +25,16 @@ export function isBroodLabel(text, tier) {
     const match = text.match(BROODFATHER);
     if (!match || (match[1].toLowerCase() === 'primordial' && tier !== 'V')) return false;
     return !match[2] || match[2].toUpperCase() === tier;
+}
+
+// Both rows of a stacked spider's nameplate should pick the same column despite their different heights.
+export function broodLabelDistanceSq(spider, point) {
+    const height = point.y() - spider.getY();
+    if (height > BROOD_LABEL_HEIGHT) return Infinity;
+    const flatSq = (point.x() - spider.getX()) ** 2 + (point.z() - spider.getZ()) ** 2;
+    const overhead = height >= 0 && flatSq <= BROOD_LABEL_RADIUS ** 2;
+    if (!overhead && spider.getBoundingBox().distanceToSqr(point) > 2.4 ** 2) return Infinity;
+    return flatSq + Math.min(0, height) ** 2;
 }
 
 function readEgg(columns, entity, point, text, maxHp, previous, now) {
@@ -135,7 +147,7 @@ export class TarantulaTracker {
             this.stationaryAt = now;
         }
         const landing = this.landing && flat(this.landing, position) <= 12 && Math.abs(this.landing.y - position.y) <= 8 ? this.landing : null;
-        let area = scanEggs ? boss.getBoundingBox().inflate(9, 4, 9).expandTowards(0, 9, 0) : boss.getBoundingBox().inflate(2, 5, 2);
+        let area = scanEggs ? boss.getBoundingBox().inflate(9, 4, 9).expandTowards(0, 9, 0) : boss.getBoundingBox().inflate(2, BROOD_LABEL_HEIGHT, 2);
         if (landing) area = area.expandTowards(landing.x - position.x, landing.y - position.y, landing.z - position.z);
         const foreign = [];
         const columns = new Map();
@@ -144,11 +156,22 @@ export class TarantulaTracker {
         let closestLabel = Infinity;
         let labelId = null;
         let secondForm = false;
+        let nearby;
+        const matchesBoss = (label) => {
+            if (!nearby) {
+                nearby = [];
+                for (const spider of world.getEntitiesOfClass(SpiderEntity, boss.getBoundingBox().inflate(5, 8, 5))) {
+                    if (spider.isAlive()) nearby.push(spider);
+                }
+            }
+            const match = CombatBot.resolveNametagTarget(label, nearby, BROOD_LABEL_HEIGHT, broodLabelDistanceSq);
+            return match === boss || match?.getVehicle() === boss;
+        };
         const read = (entity) => {
             const point = CombatBot.getTargetPosition(entity);
             if (!point) return;
-            const nearBody = Math.abs(point.y - position.y) <= 5;
-            const nearLanding = landing && Math.abs(point.y - landing.y) <= 5;
+            const nearBody = Math.abs(point.y - position.y) <= BROOD_LABEL_HEIGHT;
+            const nearLanding = landing && Math.abs(point.y - landing.y) <= BROOD_LABEL_HEIGHT;
             // Under a low ceiling the sac can be above the boss even when its armor stand starts below it.
             if (scanEggs) point.eyeY = entity.getEyeY();
             const egg = scanEggs && (aboveNest(point, position) || (landing && aboveNest(point, landing)));
@@ -158,15 +181,15 @@ export class TarantulaTracker {
             if (!nearBody && !nearLanding) return;
             const offset = nearBody ? flat(point, position) : Infinity;
             const owner = slayerOwner(text);
-            if (owner === username && offset < 1.5) owned = true;
+            if (owner === username && offset <= BROOD_LABEL_RADIUS && matchesBoss(entity)) owned = true;
             if (owner && owner !== username) {
-                if (offset < 0.9) otherOwner = true;
+                if (offset < 0.9 && matchesBoss(entity)) otherOwner = true;
                 foreign.push(point);
             } else if (BROODFATHER.test(text) || CONJOINED.test(text)) {
                 if (!isBroodLabel(text, this.tier)) foreign.push(point);
-                else if (offset > 1.5) {
+                else if (offset > BROOD_LABEL_RADIUS || !matchesBoss(entity)) {
                     // Our own nameplate can still be at the previous landing for several ticks.
-                    if (entity.getId() !== this.labelId) foreign.push(point);
+                    if (owner !== username && entity.getId() !== this.labelId) foreign.push(point);
                 } else if (offset < closestLabel) {
                     labelId = entity.getId();
                     closestLabel = offset;
